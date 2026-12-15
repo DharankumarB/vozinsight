@@ -1,0 +1,257 @@
+# VOZINSIGHT
+
+**Turn Data Into Decisions.** — Modern SaaS Data Analytics Platform.
+
+VOZINSIGHT is a full-stack CSV business analytics application built with React, Vite, Express, and MongoDB. It enables users to securely upload CSV datasets, automatically profile data quality with a transparent **Data Health Score**, explore interactive **VisualIQ** dashboards, ask deterministic natural-language questions via **InsightAI**, and generate print-ready executive reports or formula-safe CSV exports.
+
+---
+
+## 1. Problem Statement
+
+Small teams and analysts often rely on raw CSV spreadsheets that lack immediate visibility into data quality (missing values, duplicate rows, mixed column types), require manual pivot tables for basic KPIs, and risk spreadsheet formula-injection when re-exporting data.
+
+## 2. Solution Overview
+
+VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
+- **Secure Authentication:** Cookie-based JWT authentication (`HttpOnly`, `SameSite=Lax`) with origin checks and rate limiting.
+- **CSV Ingestion & Validation:** Strict UTF-8 CSV parsing with configurable size, row, and column limits, plus automatic rollback on batch failure.
+- **DataCore Profiling:** Automatic column type detection, identifier heuristics, duplicate/missing analysis, and a weighted **Data Health Score** (0–100).
+- **VisualIQ Dashboard:** Server-computed KPIs, category frequency breakdowns, and UTC time-series charts with exact category filtering.
+- **InsightAI:** Deterministic natural-language question answering computed directly from stored dataset rows (no external LLM/AI API).
+- **Reports & Export:** Print-ready executive reports and streaming RFC-4180 CSV exports with spreadsheet formula-injection neutralization.
+
+---
+
+## 3. Main Features
+
+- **Account Management:** Registration, login, session persistence (`/api/auth/me`), and logout.
+- **Dataset Explorer:** Paginated dataset list (10 per page), debounced name search, sorting (`createdAt` / `name`), and paginated row preview (20 per page).
+- **DataCore Profiling:** Column-level statistics (min, max, mean, median, unique count, top 5 categories), quality issues, and persisted Data Health Score.
+- **VisualIQ Analytics:** Dynamic metric, category, and date dimension selectors; KPI cards (Total, Average, Valid Metric Count, Filtered Record Count); Bar/Line charts via Recharts.
+- **InsightAI Question Engine:** Deterministic pattern matching for totals, averages, highest/lowest categories, top 5 categories, and lowest/highest time periods.
+- **Report & CSV Export:** Print-ready report view (`DatasetReport`) and streaming CSV export (`/api/datasets/:datasetId/export`).
+
+---
+
+## 4. Screenshots
+
+> [!NOTE]
+> Capture and add screenshots of the running application before final submission:
+> - `[Screenshot Placeholder: Login / Registration Page]`
+> - `[Screenshot Placeholder: Dataset Explorer & CSV Upload]`
+> - `[Screenshot Placeholder: DataCore Profile & Health Score]`
+> - `[Screenshot Placeholder: VisualIQ Analytics Dashboard]`
+> - `[Screenshot Placeholder: InsightAI Question Answering]`
+> - `[Screenshot Placeholder: Print-Ready Dataset Report]`
+
+---
+
+## 5. Technology Stack
+
+- **Frontend:** React 19, Vite 6, React Router 7, Tailwind CSS 3, Recharts 2, Axios
+- **Backend:** Node.js (20.19+ / 22.12+), Express 5, Mongoose 9, Multer 2, PapaParse 5, Zod 4, bcryptjs, jsonwebtoken, express-rate-limit, cookie-parser, cors
+- **Database:** MongoDB
+- **Testing:** Node.js built-in test runner (`node --test`), Supertest, `mongodb-memory-server` (backend); Vitest, React Testing Library, jsdom (frontend)
+
+---
+
+## 6. System Architecture
+
+VOZINSIGHT uses a three-tier architecture:
+1. **React + Vite Client** (`client/`): Communicates with `/api/*` via Vite's dev proxy (`withCredentials: true`).
+2. **Express 5 API Server** (`server/`): Enforces CORS, origin checks, rate limiting, and JWT cookie authentication before routing to controllers and domain services.
+3. **MongoDB** (`Users`, `Datasets`, `DatasetRows`): Stores user accounts, dataset metadata/profiles, and indexed row documents.
+
+See [docs/architecture.md](docs/architecture.md) for the full architecture explanation and Mermaid diagram.
+
+---
+
+## 7. Folder Structure
+
+```text
+vozinsight/
+├── client/                     # React + Vite frontend workspace
+│   ├── src/
+│   │   ├── components/         # ProtectedRoute, PublicOnlyRoute
+│   │   ├── context/            # AuthContext
+│   │   ├── layouts/            # AuthLayout, DashboardLayout
+│   │   ├── pages/              # Login, Register, Dashboard, DatasetProfile, VisualIqDashboard, AskDataset, DatasetReport
+│   │   └── services/           # Axios API client & export helpers
+│   └── package.json
+├── server/                     # Express + Mongoose backend workspace
+│   ├── src/
+│   │   ├── config/             # env.js, healthScore.js
+│   │   ├── controllers/        # auth, dataset, profiling, visualiq, analysis, export
+│   │   ├── middleware/         # auth, error, requireAllowedOrigin
+│   │   ├── models/             # User, Dataset, DatasetRow
+│   │   ├── routes/             # auth.routes.js, dataset.routes.js
+│   │   ├── services/           # profiling, visualiq, questionMatcher, analysisService, csvExport, etc.
+│   │   ├── utils/              # auth.js, dataset.constants.js
+│   │   ├── validators/         # auth.validators.js
+│   │   ├── app.js              # Express app configuration
+│   │   └── server.js           # Server bootstrap & MongoDB connection
+│   ├── test/                   # Backend unit & integration tests
+│   └── package.json
+├── docs/                       # Architecture, API, Testing, Code0, Assessment docs
+├── .env.example                # Safe environment variable template
+├── .gitignore                  # Git ignore rules
+└── package.json                # Root npm workspaces configuration
+```
+
+---
+
+## 8. Database Design
+
+- **`User`**: `name`, `email` (unique, lowercase), `passwordHash` (`select: false`), `timestamps`.
+- **`Dataset`**: `ownerId` (ref `User`), `name`, `originalFileName`, `columns`, `rowCount`, `profilingSummary`, `healthScore` (0–100), `scoreBreakdown`, `columnMetadata`, `profiledAt`, `status` (`'ready'`), `timestamps`. Indexed on `{ ownerId: 1, createdAt: -1, _id: -1 }` and `{ ownerId: 1, name: 1, _id: 1 }`.
+- **`DatasetRow`**: `datasetId` (ref `Dataset`), `rowIndex`, `rowData` (mixed), `timestamps`. Unique compound index on `{ datasetId: 1, rowIndex: 1 }`.
+
+---
+
+## 9. API Endpoint Documentation
+
+All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-documentation.md](docs/api-documentation.md) for full request/response schemas, parameters, and error codes.
+
+- **Health:** `GET /api/health`
+- **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
+- **Datasets:** `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/:datasetId`, `GET /api/datasets/:datasetId/rows`, `DELETE /api/datasets/:datasetId`
+- **Profiling:** `GET /api/datasets/:datasetId/profile`, `GET /api/datasets/:datasetId/quality`, `POST /api/datasets/:datasetId/profile`
+- **VisualIQ:** `GET /api/datasets/:datasetId/dashboard`
+- **InsightAI:** `POST /api/datasets/:datasetId/ask`
+- **Export:** `GET /api/datasets/:datasetId/export`
+
+---
+
+## 10. Authentication & Security Overview
+
+- **Password Hashing:** `bcryptjs` with `passwordHash` excluded from default Mongoose queries (`select: false`).
+- **JWT Cookies:** Signed with `JWT_SECRET` (minimum 32 characters required at startup), stored in `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production).
+- **CSRF / Origin Protection:** `requireAllowedOrigin` validates `Origin`/`Referer` on state-changing requests; CORS is restricted to `CLIENT_ORIGIN` with `credentials: true`.
+- **Rate Limiting:** Applied to registration (5/15m), login (10/15m), CSV upload (10/15m), InsightAI questions (30/15m), and CSV export (20/15m).
+- **Owner Scoping:** Every dataset, row, profile, dashboard, question, and export query filters by `ownerId === request.user.id`.
+
+---
+
+## 11. Data Profiling & Health Score Formula
+
+DataCore inspects stored rows and classifies each column (`boolean`, `date`, `number`, `string`, or `mixed`), applying identifier heuristics (`customerId`, `sku`, `code`, leading zeroes).
+
+The **Data Health Score** is:
+
+$$\text{Health Score} = \text{clamp}\left(100 - \text{missingPenalty} - \text{duplicatePenalty} - \text{mixedTypePenalty},\ 0,\ 100\right)$$
+
+- **Missing Penalty (weight 40):** `(missingCells / totalCells) * 40`
+- **Duplicate Penalty (weight 30):** `(duplicateRows / totalRows) * 30`
+- **Mixed-Type Penalty (weight 30):** `(mixedTypeColumns / totalColumns) * 30`
+
+Rounded to 2 decimal places.
+
+---
+
+## 12. Supported InsightAI Question Patterns
+
+InsightAI (`questionMatcher.js` + `analysisService.js`) deterministically answers:
+- **Total / Sum:** e.g., `"What is the total revenue?"`
+- **Average / Mean:** e.g., `"What is the average price?"`
+- **Highest / Lowest Category:** e.g., `"Which category has the highest sales?"`
+- **Top 5 Categories:** e.g., `"What are the top 5 regions by revenue?"`
+- **Lowest / Highest Time Period:** e.g., `"Which month had the lowest revenue?"` (UTC day, month, year)
+
+---
+
+## 13. CSV Upload & Export Details
+
+- **Upload:** Multipart `POST /api/datasets` (`file` + optional `name`). Accepts UTF-8 CSV only; rejects Excel files, empty files, malformed rows, empty/duplicate headers, and inconsistent column counts.
+- **Export:** `GET /api/datasets/:datasetId/export` streams rows from MongoDB in `rowIndex` order, escapes RFC-4180 CSV fields, and neutralizes spreadsheet formula injection by prefixing leading `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
+
+---
+
+## 14. Installation Instructions
+
+```bash
+# 1. Clone the repository
+git clone <your-repo-url>
+cd vozinsight
+
+# 2. Install dependencies for all workspaces
+npm install
+
+# 3. Create .env from .env.example
+cp .env.example .env
+```
+
+Generate a strong `JWT_SECRET` (at least 32 characters):
+```bash
+node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
+```
+
+---
+
+## 15. Environment Variable Documentation
+
+| Variable | Required | Default / Example | Description |
+| :--- | :--- | :--- | :--- |
+| `PORT` | No | `5000` | Express API port |
+| `MONGODB_URI` | Yes | `mongodb://127.0.0.1:27017/vozinsight` | MongoDB connection string |
+| `CLIENT_ORIGIN` | No | `http://localhost:5173` | Allowed frontend origin for CORS & origin checks |
+| `JWT_SECRET` | Yes | *(none — min 32 chars)* | Secret key for signing JWT auth cookies |
+| `MAX_CSV_FILE_SIZE_BYTES` | No | `10485760` | Max CSV upload size (10 MiB) |
+| `MAX_CSV_ROWS` | No | `100000` | Max rows per CSV upload |
+| `MAX_CSV_COLUMNS` | No | `200` | Max columns per CSV upload |
+
+---
+
+## 16. Frontend & Backend Startup Commands
+
+```bash
+# Run both client (localhost:5173) and server (localhost:5000) in development
+npm run dev
+
+# Build frontend for production
+npm run build
+
+# Start backend in production
+npm start
+```
+
+---
+
+## 17. Testing Instructions & Actual Results
+
+```bash
+# Run all tests (server + client)
+npm test
+
+# Run server tests only
+npm run test --workspace @vozinsight/server
+
+# Run client tests only
+npm run test --workspace @vozinsight/client
+```
+
+See [docs/testing.md](docs/testing.md) for the full test breakdown and actual observed results.
+
+---
+
+## 18. Known Limitations
+
+- **In-Memory Processing:** DataCore profiling and VisualIQ aggregations load owned `DatasetRow` documents into server memory; bounded by `MAX_CSV_ROWS` (100,000).
+- **Date & Number Parsing:** Numeric detection does not infer currency symbols or locale-specific separators; ambiguous slash dates (`MM/DD/YYYY` vs `DD/MM/YYYY`) default to month-first when both components are $\le 12$.
+- **Category Filter Cap:** VisualIQ category filter choices are capped at 100 distinct values.
+- **Deterministic InsightAI:** Supports structured analytical patterns only; does not answer open-ended generative queries.
+
+---
+
+## 19. Future Roadmap
+
+- MongoDB aggregation pipelines for large-scale VisualIQ and DataCore workloads.
+- Background job queue for asynchronous profiling of large datasets.
+- Saved report snapshots and scheduled email/PDF exports.
+- Additional InsightAI question patterns (multi-metric comparisons, period-over-period growth).
+
+---
+
+## 20. Attribution
+
+**VOZINSIGHT** — *Turn Data Into Decisions.*  
+Prepared for **Frigga Cloud Software Developer Intern** assessment submission.

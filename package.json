@@ -1,0 +1,18 @@
+{
+  "name": "vozinsight",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n client,server -c magenta,cyan \"npm run dev --workspace client\" \"npm run dev --workspace server\"",
+    "build": "npm run build --workspace client",
+    "start": "npm run start --workspace server",
+    "test": "npm run test --workspace @vozinsight/server && npm run test --workspace @vozinsight/client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

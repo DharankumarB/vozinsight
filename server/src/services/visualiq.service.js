@@ -1,0 +1,309 @@
+import Dataset from '../models/Dataset.js';
+import DatasetRow from '../models/DatasetRow.js';
+
+const FILTER_VALUE_LIMIT = 100;
+const CATEGORY_CHART_LIMIT = 10;
+
+function requestError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function isMissing(value) {
+  return value === null
+    || value === undefined
+    || (typeof value === 'string' && value.trim() === '');
+}
+
+function numericValue(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) {
+    return null;
+  }
+  const parsed = Number(value.trim());
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function categoryValue(value, type) {
+  if (isMissing(value)) return null;
+  const text = String(value);
+  return type === 'boolean' ? text.trim().toLowerCase() : text;
+}
+
+function isDateValue(value) {
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/.exec(text);
+  if (iso) {
+    const [, year, month, day] = iso.map(Number);
+    if (!validDateParts(year, month, day) || !Number.isFinite(Date.parse(text))) return false;
+    return true;
+  }
+
+  const yearFirst = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(text);
+  if (yearFirst) {
+    const [, year, month, day] = yearFirst.map(Number);
+    return validDateParts(year, month, day);
+  }
+
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  if (slash) {
+    const [, first, second, year] = slash.map(Number);
+    return first > 12
+      ? validDateParts(year, second, first)
+      : validDateParts(year, first, second);
+  }
+  return Number.isFinite(Date.parse(text));
+}
+
+function validDateParts(year, month, day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
+function dateValue(value) {
+  if (!isDateValue(value)) return null;
+  const text = value.trim();
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  const yearFirst = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(text);
+  if (slash || yearFirst) {
+    let year;
+    let month;
+    let day;
+    if (yearFirst) {
+      [, year, month, day] = yearFirst.map(Number);
+    } else {
+      const [, first, second, parsedYear] = slash.map(Number);
+      year = parsedYear;
+      month = first > 12 ? second : first;
+      day = first > 12 ? first : second;
+    }
+    const date = new Date(0);
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCFullYear(year, month - 1, day);
+    return date;
+  }
+  const milliseconds = Date.parse(text);
+  return Number.isFinite(milliseconds) ? new Date(milliseconds) : null;
+}
+
+function datePeriod(date, period) {
+  const year = String(date.getUTCFullYear()).padStart(4, '0');
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  if (period === 'year') return year;
+  if (period === 'month') return `${year}-${month}`;
+  return `${year}-${month}-${day}`;
+}
+
+function sortableCategoryCounts(counts) {
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((left, right) => right.count - left.count || left.value.localeCompare(right.value, 'en'));
+}
+
+function chartCategories(counts) {
+  const sorted = sortableCategoryCounts(counts);
+  if (sorted.length <= CATEGORY_CHART_LIMIT) return sorted;
+  const visible = sorted.slice(0, CATEGORY_CHART_LIMIT - 1);
+  const otherCount = sorted.slice(CATEGORY_CHART_LIMIT - 1)
+    .reduce((total, category) => total + category.count, 0);
+  return [...visible, { value: 'Other', count: otherCount }];
+}
+
+function chooseMetric(columns) {
+  return columns
+    .filter((column) => column.type === 'number' && column.isIdentifier !== true)
+    .sort((left, right) =>
+      (right.numericStatistics?.count || 0) - (left.numericStatistics?.count || 0)
+      || left.name.localeCompare(right.name, 'en'))[0]?.name || null;
+}
+
+function chooseCategory(columns) {
+  return columns
+    .filter((column) => ['string', 'boolean'].includes(column.type) && column.uniqueCount > 0)
+    .filter((column) => column.isIdentifier !== true)
+    .sort((left, right) =>
+      Math.abs((left.uniqueCount || 0) - 8) - Math.abs((right.uniqueCount || 0) - 8)
+      || (right.uniqueCount || 0) - (left.uniqueCount || 0)
+      || left.name.localeCompare(right.name, 'en'))[0]?.name || null;
+}
+
+function chooseDate(columns) {
+  return columns
+    .filter((column) => column.type === 'date' && column.uniqueCount > 0)
+    .sort((left, right) =>
+      (right.uniqueCount || 0) - (left.uniqueCount || 0)
+      || left.name.localeCompare(right.name, 'en'))[0]?.name || null;
+}
+
+function validateSelection(dataset, query) {
+  const columns = Array.isArray(dataset.columnMetadata) ? dataset.columnMetadata : [];
+  const metricOptions = columns.filter((column) => column.type === 'number' && column.isIdentifier !== true);
+  const categoryOptions = columns.filter((column) =>
+    ['string', 'boolean'].includes(column.type) && column.uniqueCount > 0 && column.isIdentifier !== true);
+  const dateOptions = columns.filter((column) => column.type === 'date' && column.uniqueCount > 0);
+
+  const metric = query.metric === 'none' ? null : query.metric ?? chooseMetric(columns);
+  const category = query.category === 'none' ? null : query.category ?? chooseCategory(columns);
+  const dateColumn = query.dateColumn === 'none' ? null : query.dateColumn ?? chooseDate(columns);
+  const period = query.period ?? 'month';
+
+  if (metric && !metricOptions.some((column) => column.name === metric)) {
+    throw requestError('Selected metric must be a profiled numeric, non-identifier column.');
+  }
+  if (category && !categoryOptions.some((column) => column.name === category)) {
+    throw requestError('Selected category must be a profiled string or boolean column with usable values.');
+  }
+  if (dateColumn && !dateOptions.some((column) => column.name === dateColumn)) {
+    throw requestError('Selected date column must be a profiled date column with usable values.');
+  }
+  if (query.filterValue !== undefined && !category) {
+    throw requestError('Select a category column before applying a category filter.');
+  }
+
+  return {
+    metric,
+    category,
+    dateColumn,
+    period,
+    filterValue: query.filterValue,
+    metricOptions: metricOptions.map(({ name }) => name),
+    categoryOptions: categoryOptions.map(({ name }) => name),
+    dateOptions: dateOptions.map(({ name }) => name),
+    categoryType: categoryOptions.find((column) => column.name === category)?.type || null,
+  };
+}
+
+export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} }) {
+  const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
+    .select('name originalFileName rowCount columns status healthScore profiledAt columnMetadata')
+    .lean();
+  if (!dataset) return null;
+  if (!dataset.profiledAt || !Array.isArray(dataset.columnMetadata)) {
+    throw requestError('Dataset profile is unavailable. Run profiling before opening VisualIQ.', 409);
+  }
+
+  const selected = validateSelection(dataset, query);
+  const columnMetadata = dataset.columnMetadata;
+  const categoryType = selected.categoryType;
+  const categoryCounts = new Map();
+  const filterValue = selected.filterValue;
+  const trendSums = new Map();
+  let includedRecordCount = 0;
+  let metricValueCount = 0;
+  let total = 0;
+  let totalIsFinite = true;
+  let average = 0;
+  let topCategory = null;
+  const filterOptions = new Map();
+
+  const rowCursor = DatasetRow.find({ datasetId: dataset._id })
+    .select('rowData')
+    .sort({ rowIndex: 1 })
+    .lean()
+    .cursor();
+
+  for await (const document of rowCursor) {
+    const row = document.rowData || {};
+    const rowCategory = selected.category
+      ? categoryValue(row[selected.category], categoryType)
+      : null;
+    if (rowCategory !== null) {
+      filterOptions.set(rowCategory, (filterOptions.get(rowCategory) || 0) + 1);
+    }
+    if (filterValue !== undefined && rowCategory !== filterValue) continue;
+
+    includedRecordCount += 1;
+    if (rowCategory !== null) {
+      categoryCounts.set(rowCategory, (categoryCounts.get(rowCategory) || 0) + 1);
+    }
+
+    const numeric = selected.metric ? numericValue(row[selected.metric]) : null;
+    if (numeric !== null) {
+      metricValueCount += 1;
+      if (totalIsFinite) {
+        const nextTotal = total + numeric;
+        if (Number.isFinite(nextTotal)) total = nextTotal;
+        else totalIsFinite = false;
+      }
+      average = average * ((metricValueCount - 1) / metricValueCount) + numeric / metricValueCount;
+    }
+
+    if (selected.metric && selected.dateColumn) {
+      const parsedDate = dateValue(row[selected.dateColumn]);
+      if (parsedDate && numeric !== null) {
+        const key = datePeriod(parsedDate, selected.period);
+        const previousSum = trendSums.has(key) ? trendSums.get(key) : 0;
+        if (previousSum === null) continue;
+        const nextSum = previousSum + numeric;
+        trendSums.set(key, Number.isFinite(nextSum) ? nextSum : null);
+      }
+    }
+  }
+
+  const sortedCategories = sortableCategoryCounts(categoryCounts);
+  topCategory = sortedCategories[0] || null;
+  const categoryBreakdown = chartCategories(categoryCounts);
+  const timeTrend = [...trendSums.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([period, sum]) => ({ period, sum }));
+  const availableFilterValues = sortableCategoryCounts(filterOptions)
+    .slice(0, FILTER_VALUE_LIMIT)
+    .map(({ value, count }) => ({ value, count }));
+
+  return {
+    dataset: {
+      id: dataset._id.toString(),
+      name: dataset.name,
+      originalFileName: dataset.originalFileName,
+      rowCount: dataset.rowCount,
+      columnCount: dataset.columns.length,
+      healthScore: dataset.healthScore,
+      profiledAt: dataset.profiledAt,
+    },
+    selectedColumns: {
+      metric: selected.metric,
+      category: selected.category,
+      dateColumn: selected.dateColumn,
+      period: selected.period,
+      metricOptions: selected.metricOptions,
+      categoryOptions: selected.categoryOptions,
+      dateOptions: selected.dateOptions,
+    },
+    kpis: {
+      total: metricValueCount > 0 && totalIsFinite ? total : null,
+      metricName: selected.metric,
+      recordCount: includedRecordCount,
+      totalDatasetRows: dataset.rowCount,
+      average: metricValueCount > 0 && Number.isFinite(average) ? average : null,
+      metricValueCount,
+      topCategory,
+    },
+    categoryBreakdown,
+    categoryBreakdownTitle: selected.category ? `${selected.category} record count` : null,
+    timeTrend,
+    timeTrendTitle: selected.metric && selected.dateColumn
+      ? `${selected.metric} by ${selected.period}`
+      : null,
+    filters: {
+      category: selected.category,
+      value: filterValue ?? null,
+      availableValues: availableFilterValues,
+      availableValuesTruncated: filterOptions.size > FILTER_VALUE_LIMIT,
+    },
+    emptyStates: {
+      metric: selected.metric ? null : 'No eligible numeric metric column is available.',
+      category: selected.category ? null : 'No eligible string or boolean category column is available.',
+      timeTrend: selected.dateColumn
+        ? selected.metric ? null : 'Select a numeric metric to calculate a time trend.'
+        : 'No valid date column is available for a time trend.',
+    },
+  };
+}

@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import api from '../services/api.js';
+
+function formatDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+export default function Dashboard() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [apiStatus, setApiStatus] = useState('checking');
+  const [datasets, setDatasets] = useState([]);
+  const [datasetLoading, setDatasetLoading] = useState(true);
+  const [datasetError, setDatasetError] = useState('');
+  const [datasetMessage, setDatasetMessage] = useState(null);
+  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [order, setOrder] = useState('desc');
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 0 });
+  const [datasetToDelete, setDatasetToDelete] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState('');
+  const fileInput = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+
+    api.get('/health')
+      .then(({ data }) => {
+        if (active) setApiStatus(data.status === 'ok' ? 'online' : 'unavailable');
+      })
+      .catch(() => {
+        if (active) setApiStatus('unavailable');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const loadDatasets = useCallback(async () => {
+    setDatasetLoading(true);
+    setDatasetError('');
+    try {
+      const { data } = await api.get('/datasets', {
+        params: { page, limit: 10, search, sortBy, order },
+      });
+      setDatasets(data.datasets);
+      setPagination(data.pagination);
+    } catch (error) {
+      setDatasetError(error.response?.data?.message || 'Could not load your datasets.');
+    } finally {
+      setDatasetLoading(false);
+    }
+  }, [order, page, search, sortBy]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setSearch(searchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    loadDatasets();
+  }, [loadDatasets]);
+
+  async function handleUpload(event) {
+    const file = event.target.files?.[0];
+    if (!file || uploading) return;
+
+    setDatasetMessage(null);
+    setUploading(true);
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const { data } = await api.post('/datasets', formData, { timeout: 60000 });
+      setSearchInput('');
+      setSearch('');
+      setSortBy('createdAt');
+      setOrder('desc');
+      setPage(1);
+      setDatasetMessage({
+        type: 'success',
+        text: `Uploaded ${data.dataset.name}: ${data.upload.rowCount.toLocaleString()} rows and ${data.upload.columnCount} columns.`,
+      });
+      if (data?.dataset?.id) {
+        navigate(`/datasets/${data.dataset.id}`);
+      }
+    } catch (error) {
+      const fallbackMessage = error.code === 'ECONNABORTED'
+        ? 'The CSV upload timed out. Please try a smaller file or try again.'
+        : !error.response
+          ? 'Network error while uploading CSV. Please check your connection and try again.'
+          : 'Could not upload this CSV. Please try again.';
+      setDatasetMessage({
+        type: 'error',
+        text: error.response?.data?.message || fallbackMessage,
+      });
+    } finally {
+      setUploading(false);
+      event.target.value = '';
+    }
+  }
+
+  async function confirmDelete() {
+    const dataset = datasetToDelete;
+    if (!dataset) return;
+    setDatasetMessage(null);
+    setDeletingId(dataset.id);
+    try {
+      await api.delete(`/datasets/${dataset.id}`);
+      setDatasetToDelete(null);
+      if (datasets.length === 1 && page > 1) setPage((current) => current - 1);
+      else await loadDatasets();
+      setDatasetMessage({ type: 'success', text: `${dataset.name} was deleted.` });
+    } catch (error) {
+      setDatasetMessage({
+        type: 'error',
+        text: error.response?.data?.message || 'Could not delete this dataset. Please try again.',
+      });
+    } finally {
+      setDeletingId('');
+    }
+  }
+
+  const pageRows = datasets.reduce((total, dataset) => total + dataset.rowCount, 0);
+  const profiledDatasets = datasets.filter((dataset) => dataset.profiledAt && Number.isFinite(dataset.healthScore)).length;
+
+  return (
+    <>
+      {location.state?.notice && <p className="auth-notice" role="status">{location.state.notice}</p>}
+      <section className="welcome-row">
+        <div>
+          <div className="eyebrow"><span className="eyebrow-line" /> YOUR DATA, IN FOCUS</div>
+          <h1>Good to have you here.</h1>
+          <p className="welcome-copy">A clearer view of your business starts with your data.</p>
+        </div>
+        <div className={`api-status api-status-${apiStatus}`} role="status">
+          <span className="status-dot" />
+          {apiStatus === 'checking' ? 'Connecting to API' : apiStatus === 'online' ? 'API connected' : 'API unavailable'}
+        </div>
+      </section>
+
+      <section className="metrics-grid" aria-label="Workspace summary">
+        <article className="metric-card">
+          <div className="metric-label">DATASETS</div>
+          <div className="metric-value">{datasetLoading ? '…' : pagination.total.toLocaleString()}</div>
+          <div className="metric-note">In your workspace</div>
+          <span className="metric-decoration decoration-violet" aria-hidden="true" />
+        </article>
+        <article className="metric-card">
+          <div className="metric-label">ROWS ON THIS PAGE</div>
+          <div className="metric-value">{datasetLoading ? '…' : pageRows.toLocaleString()}</div>
+          <div className="metric-note">Across the current dataset page</div>
+          <span className="metric-decoration decoration-gold" aria-hidden="true" />
+        </article>
+        <article className="metric-card">
+          <div className="metric-label">PROFILES READY</div>
+          <div className="metric-value">{datasetLoading ? '…' : profiledDatasets.toLocaleString()}</div>
+          <div className="metric-note">Backend-generated dataset profiles</div>
+          <span className="metric-decoration decoration-soft" aria-hidden="true" />
+        </article>
+      </section>
+
+      <section className="dataset-panel">
+        <div className="section-heading">
+          <div>
+            <div className="eyebrow">YOUR WORKSPACE</div>
+            <h2>Datasets</h2>
+          </div>
+          <div className="dataset-actions">
+            <span className="dataset-count">{pagination.total} {pagination.total === 1 ? 'dataset' : 'datasets'}</span>
+            <input
+              ref={fileInput}
+              className="visually-hidden"
+              type="file"
+              accept=".csv,text/csv"
+              aria-label="Choose a CSV file"
+              onChange={handleUpload}
+              disabled={uploading}
+            />
+            <button
+              className="primary-button upload-button"
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              disabled={uploading}
+            >
+              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : 'Upload CSV'}
+            </button>
+          </div>
+        </div>
+          <div className="dataset-toolbar">
+            <label className="dataset-search">
+              <span className="visually-hidden">Search datasets by name</span>
+              <span aria-hidden="true">⌕</span>
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search datasets"
+                maxLength={100}
+              />
+            </label>
+            <label className="dataset-sort">
+              <span>Sort by</span>
+              <select
+                value={`${sortBy}:${order}`}
+                onChange={(event) => {
+                  const [nextSortBy, nextOrder] = event.target.value.split(':');
+                  setSortBy(nextSortBy);
+                  setOrder(nextOrder);
+                  setPage(1);
+                }}
+              >
+                <option value="createdAt:desc">Newest first</option>
+                <option value="createdAt:asc">Oldest first</option>
+                <option value="name:asc">Name A–Z</option>
+                <option value="name:desc">Name Z–A</option>
+              </select>
+            </label>
+          </div>
+        {datasetMessage && (
+          <p className={`dataset-message dataset-message-${datasetMessage.type}`} role={datasetMessage.type === 'error' ? 'alert' : 'status'}>
+            {datasetMessage.text}
+          </p>
+        )}
+        {datasetLoading ? (
+          <div className="dataset-skeleton-list" role="status" aria-label="Loading datasets">
+            {Array.from({ length: 4 }, (_, index) => <div className="dataset-skeleton" key={index} />)}
+          </div>
+        ) : datasetError ? (
+          <div className="dataset-feedback dataset-error-state">
+            <span role="alert">{datasetError}</span>
+            <button className="secondary-button" type="button" onClick={loadDatasets}>Retry</button>
+          </div>
+        ) : datasets.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-art" aria-hidden="true">
+              <div className="file-shape">
+                <span className="file-fold" />
+                <span className="file-row file-row-one" />
+                <span className="file-row file-row-two" />
+                <span className="file-row file-row-three" />
+              </div>
+              <span className="empty-spark spark-one">✦</span>
+              <span className="empty-spark spark-two">✧</span>
+            </div>
+            <h3>{search ? 'No matching datasets.' : 'Your next insight starts here.'}</h3>
+            <p>{search
+              ? 'Try another name or clear your search to see all datasets.'
+              : 'Upload a CSV file to add a dataset to your private workspace.'}</p>
+            <button
+              className="primary-button upload-button"
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              disabled={uploading}
+            >
+              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : search ? 'Upload CSV' : 'Choose a CSV file'}
+            </button>
+          </div>
+        ) : (
+          <div className="dataset-list">
+            {datasets.map((dataset) => (
+              <article className="dataset-item" key={dataset.id}>
+                <div className="dataset-file-icon" aria-hidden="true">CSV</div>
+                <div className="dataset-item-info">
+                  <h3>{dataset.name}</h3>
+                  <p>{dataset.originalFileName}</p>
+                </div>
+                <div className="dataset-item-meta">
+                  <span>{dataset.rowCount.toLocaleString()} rows</span>
+                  <span>{dataset.columns.length} columns</span>
+                  <span>Health {Number.isFinite(dataset.healthScore) ? `${dataset.healthScore}/100` : 'Pending'}</span>
+                  <span>{formatDate(dataset.createdAt)}</span>
+                </div>
+                <span className="dataset-status">{dataset.status}</span>
+                <Link className="dataset-profile-link" to={`/datasets/${dataset.id}`}>View profile</Link>
+                <button
+                  className="dataset-delete"
+                  type="button"
+                  aria-label={`Delete ${dataset.name}`}
+                  onClick={() => setDatasetToDelete(dataset)}
+                  disabled={deletingId === dataset.id}
+                >
+                  {deletingId === dataset.id ? 'Deleting…' : 'Delete'}
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+        {!datasetLoading && !datasetError && pagination.pages > 0 && (
+          <div className="dataset-pagination" aria-label="Dataset pagination">
+            <span>
+              Showing {(page - 1) * pagination.limit + 1}–{Math.min(page * pagination.limit, pagination.total)} of {pagination.total}
+            </span>
+            <div>
+              <button type="button" className="secondary-button" onClick={() => setPage((current) => current - 1)} disabled={page <= 1}>Previous</button>
+              <span>Page {page} of {pagination.pages}</span>
+              <button type="button" className="secondary-button" onClick={() => setPage((current) => current + 1)} disabled={page >= pagination.pages}>Next</button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {datasetToDelete && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !deletingId) setDatasetToDelete(null);
+        }}>
+          <section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+            <div className="eyebrow">DATASET MANAGEMENT</div>
+            <h2 id="delete-title">Delete this dataset?</h2>
+            <p><strong>{datasetToDelete.name}</strong> and all its stored rows will be permanently deleted.</p>
+            <div className="confirm-actions">
+              <button type="button" className="secondary-button" onClick={() => setDatasetToDelete(null)} disabled={Boolean(deletingId)}>Cancel</button>
+              <button type="button" className="danger-button" onClick={confirmDelete} disabled={Boolean(deletingId)}>
+                {deletingId ? 'Deleting…' : 'Delete dataset'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      <footer className="page-footer">
+        <span>VOZINSIGHT <span className="footer-separator">/</span> DATA ANALYTICS PLATFORM</span>
+        <span>Turn Data Into Decisions.</span>
+      </footer>
+    </>
+  );
+}

@@ -1,0 +1,104 @@
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import multer from 'multer';
+import { askDatasetQuestion } from '../controllers/analysis.controller.js';
+import { exportDataset } from '../controllers/export.controller.js';
+import {
+  deleteOwnedDataset,
+  getOwnedDataset,
+  listDatasetRows,
+  listOwnedDatasets,
+  uploadDataset,
+} from '../controllers/dataset.controller.js';
+import {
+  getDatasetProfile,
+  getDatasetQuality,
+  rerunDatasetProfile,
+} from '../controllers/profiling.controller.js';
+import { getVisualIqDashboard } from '../controllers/visualiq.controller.js';
+import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAllowedOrigin } from '../middleware/requireAllowedOrigin.js';
+import { MAX_CSV_FILE_SIZE_BYTES } from '../utils/dataset.constants.js';
+
+const router = Router();
+const acceptedMimeTypes = new Set([
+  'text/csv',
+  'application/csv',
+  'text/plain',
+  'application/vnd.ms-excel',
+  'application/octet-stream',
+]);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_CSV_FILE_SIZE_BYTES,
+    files: 1,
+    fields: 1,
+    parts: 2,
+    fieldNameSize: 100,
+    fieldSize: 1024,
+  },
+  fileFilter: (_request, file, callback) => {
+    if (!acceptedMimeTypes.has(file.mimetype.toLowerCase())) {
+      const error = new Error('Only CSV files are supported.');
+      error.statusCode = 415;
+      callback(error);
+      return;
+    }
+    callback(null, true);
+  },
+});
+
+export const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (_request, response) => {
+    response.status(429).json({
+      success: false,
+      message: 'Too many dataset uploads. Please try again later.',
+    });
+  },
+});
+
+const questionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (_request, response) => {
+    response.status(429).json({
+      success: false,
+      message: 'Too many analytical questions. Please try again later.',
+    });
+  },
+});
+
+const exportLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (_request, response) => {
+    response.status(429).json({
+      success: false,
+      message: 'Too many dataset exports. Please try again later.',
+    });
+  },
+});
+
+router.post('/', requireAllowedOrigin, requireAuth, uploadLimiter, upload.single('file'), uploadDataset);
+router.get('/', requireAuth, listOwnedDatasets);
+router.post('/:datasetId/ask', requireAllowedOrigin, requireAuth, questionLimiter, askDatasetQuestion);
+router.get('/:datasetId/export', requireAuth, exportLimiter, exportDataset);
+router.get('/:datasetId/profile', requireAuth, getDatasetProfile);
+router.get('/:datasetId/quality', requireAuth, getDatasetQuality);
+router.get('/:datasetId/dashboard', requireAuth, getVisualIqDashboard);
+router.post('/:datasetId/profile', requireAllowedOrigin, requireAuth, rerunDatasetProfile);
+router.get('/:datasetId/rows', requireAuth, listDatasetRows);
+router.get('/:datasetId', requireAuth, getOwnedDataset);
+router.delete('/:datasetId', requireAllowedOrigin, requireAuth, deleteOwnedDataset);
+
+export default router;

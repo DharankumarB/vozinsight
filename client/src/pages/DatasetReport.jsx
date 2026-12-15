@@ -1,0 +1,306 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import api from '../services/api.js';
+import { downloadDatasetCsv } from '../services/datasetExport.js';
+
+const TREND_PREVIEW_LIMIT = 20;
+
+function formatNumber(value, maximumFractionDigits = 2) {
+  return value === null || value === undefined
+    ? 'Unavailable'
+    : Number(value).toLocaleString(undefined, { maximumFractionDigits });
+}
+
+function buildInsightQuestions(dashboard) {
+  const metric = dashboard.selectedColumns.metric;
+  if (!metric) return [];
+
+  const questions = [
+    `What is the total ${metric}?`,
+    `What is the average ${metric}?`,
+  ];
+  const category = dashboard.selectedColumns.category;
+  if (category) {
+    questions.push(
+      `Which ${category} has the highest ${metric}?`,
+      `Which ${category} has the lowest ${metric}?`,
+    );
+  }
+  return questions;
+}
+
+function ScoreBreakdown({ profile }) {
+  const { summary, scoreBreakdown } = profile;
+  const rows = [
+    { key: 'missing', label: 'Missing cells', numerator: summary.totalMissingCells, denominator: summary.totalCells },
+    { key: 'duplicates', label: 'Duplicate rows', numerator: summary.duplicateRowCount, denominator: summary.totalRows },
+    { key: 'mixedTypes', label: 'Mixed-type columns', numerator: summary.mixedTypeColumnCount, denominator: summary.totalColumns },
+  ];
+
+  return (
+    <div className="report-table-scroll">
+      <table className="report-table report-score-table">
+        <thead><tr><th>Quality factor</th><th>Observed</th><th>Weight</th><th>Penalty</th></tr></thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key}>
+              <th scope="row">{row.label}</th>
+              <td>{row.numerator.toLocaleString()} / {row.denominator.toLocaleString()}</td>
+              <td>{scoreBreakdown.weights[row.key]} points</td>
+              <td>{formatNumber(scoreBreakdown.penalties[row.key])} points</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function InsightResult({ result }) {
+  if (result === null || result === undefined) return <p className="report-muted">No valid values were available.</p>;
+  if (!Array.isArray(result)) return <strong className="report-insight-number">{formatNumber(result, 6)}</strong>;
+  if (result.length === 0) return <p className="report-muted">No comparable values were found.</p>;
+  return (
+    <ul className="report-insight-results">
+      {result.map((item, index) => (
+        <li key={`${item.category ?? item.period ?? 'result'}-${index}`}>
+          <span>{item.category ?? item.period ?? `Result ${index + 1}`}</span>
+          {item.total !== undefined && <strong>{formatNumber(item.total, 6)}</strong>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ReportSkeleton() {
+  return (
+    <div className="report-feedback" role="status" aria-label="Loading dataset report">
+      <div className="report-skeleton-line" />
+      <div className="report-skeleton-grid"><i /><i /><i /><i /></div>
+      <div className="report-skeleton-block" />
+      <span>Preparing report from saved dataset analytics…</span>
+    </div>
+  );
+}
+
+export default function DatasetReport() {
+  const { datasetId } = useParams();
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [retryVersion, setRetryVersion] = useState(0);
+
+  const loadReport = useCallback(async (signal) => {
+    const [datasetResponse, profileResponse, dashboardResponse] = await Promise.all([
+      api.get(`/datasets/${datasetId}`, { signal }),
+      api.get(`/datasets/${datasetId}/profile`, { signal }),
+      api.get(`/datasets/${datasetId}/dashboard`, { signal, timeout: 60000 }),
+    ]);
+    const dataset = datasetResponse.data.dataset;
+    const profile = profileResponse.data.profile;
+    const dashboard = dashboardResponse.data.data;
+    const questions = buildInsightQuestions(dashboard);
+    const insights = await Promise.all(questions.map(async (question) => {
+      const { data } = await api.post(`/datasets/${datasetId}/ask`, { question }, { signal, timeout: 60000 });
+      return data.data;
+    }));
+
+    return {
+      dataset,
+      profile,
+      dashboard,
+      insights,
+      generatedAt: new Date().toISOString(),
+    };
+  }, [datasetId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    loadReport(controller.signal)
+      .then(setReport)
+      .catch((requestError) => {
+        if (requestError.name !== 'CanceledError' && requestError.code !== 'ERR_CANCELED') {
+          setError(requestError.response?.data?.message || 'Could not generate this report.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [loadReport, retryVersion]);
+
+  async function handleExport() {
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadDatasetCsv(datasetId);
+    } catch (requestError) {
+      setExportError(requestError.response?.data?.message || 'Could not export this dataset.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (loading) return <ReportSkeleton />;
+  if (error || !report) {
+    return (
+      <section className="report-feedback report-error" role="alert">
+        <h1>Report unavailable</h1>
+        <p>{error || 'No report data was returned.'}</p>
+        <button type="button" className="secondary-button" onClick={() => setRetryVersion((value) => value + 1)}>Retry report</button>
+        <Link className="back-link" to="/">Back to datasets</Link>
+      </section>
+    );
+  }
+
+  const { dataset, profile, dashboard, insights, generatedAt } = report;
+  const summary = profile.summary;
+  const score = profile.healthScore;
+  const chartMaximum = Math.max(1, ...dashboard.categoryBreakdown.map((item) => item.count));
+  const trendPreview = dashboard.timeTrend.slice(0, TREND_PREVIEW_LIMIT);
+
+  return (
+    <div className="report-page">
+      <div className="report-actions no-print">
+        <Link className="back-link" to={`/datasets/${datasetId}`}>← Dataset overview</Link>
+        <div>
+          <button type="button" className="secondary-button" onClick={handleExport} disabled={exporting}>
+            {exporting ? 'Preparing CSV…' : 'Export original CSV'}
+          </button>
+          <button type="button" className="primary-button report-print-button" onClick={() => window.print()}>Print / Save as PDF</button>
+        </div>
+      </div>
+      {exportError && <p className="report-export-error no-print" role="alert">{exportError}</p>}
+
+      <header className="report-cover report-card">
+        <div className="report-brand-row">
+          <span className="report-brand-mark">V</span>
+          <span className="report-brand-word">VOZ<span>INSIGHT</span></span>
+          <span className="report-company">DATA ANALYTICS PLATFORM</span>
+        </div>
+        <div className="eyebrow report-eyebrow">DATA INTELLIGENCE REPORT</div>
+        <h1>{dataset.name}</h1>
+        <p className="report-source-name">Source file: {dataset.originalFileName}</p>
+        <div className="report-date-row">
+          <span>Generated <strong>{new Date(generatedAt).toLocaleString()}</strong></span>
+          <span>Dataset created <strong>{new Date(dataset.createdAt).toLocaleString()}</strong></span>
+        </div>
+        <p className="report-tagline">VOZINSIGHT · Turn Data Into Decisions.</p>
+      </header>
+
+      {dataset.rowCount === 0 && (
+        <div className="report-empty-data" role="status">
+          This dataset contains no records. Row-based analytics are unavailable; the report shows its saved profile and metadata only.
+        </div>
+      )}
+
+      <section className="report-section">
+        <div className="report-section-title"><div className="eyebrow">01 · DATASET OVERVIEW</div><h2>At a glance</h2></div>
+        <div className="report-overview-grid">
+          <article className="report-stat"><span>Total records</span><strong>{summary.totalRows.toLocaleString()}</strong></article>
+          <article className="report-stat"><span>Total columns</span><strong>{summary.totalColumns.toLocaleString()}</strong></article>
+          <article className="report-stat"><span>Data Health Score</span><strong>{formatNumber(score)}<small> / 100</small></strong></article>
+          <article className="report-stat"><span>Created</span><strong className="report-stat-date">{new Date(dataset.createdAt).toLocaleDateString()}</strong></article>
+        </div>
+      </section>
+
+      <section className="report-section report-quality-section">
+        <div className="report-section-title"><div className="eyebrow">02 · DATA QUALITY</div><h2>Health and quality findings</h2></div>
+        <div className="report-quality-grid">
+          <div className="report-health-card">
+            <span>DATA HEALTH SCORE</span>
+            <strong>{formatNumber(score)}<small> / 100</small></strong>
+            <p>{summary.totalMissingCells.toLocaleString()} missing cells · {formatNumber(summary.overallMissingPercentage)}% of {summary.totalCells.toLocaleString()} cells</p>
+          </div>
+          <div className="report-quality-facts">
+            <div><span>Duplicate rows</span><strong>{summary.duplicateRowCount.toLocaleString()}</strong></div>
+            <div><span>Mixed-type columns</span><strong>{summary.mixedTypeColumnCount.toLocaleString()}</strong></div>
+          </div>
+        </div>
+        <ScoreBreakdown profile={profile} />
+        <div className="report-formula">
+          <h3>Score methodology</h3>
+          <p>Health score = 100 − missing penalty − duplicate penalty − mixed-type penalty, clamped to 0–100 and rounded to two decimals.</p>
+          <p>Each penalty is its configured weight multiplied by the corresponding affected count divided by total cells, total rows, or total columns. A zero denominator contributes no penalty.</p>
+        </div>
+      </section>
+
+      <section className="report-section">
+        <div className="report-section-title"><div className="eyebrow">03 · VISUALIQ ANALYTICS</div><h2>Analytics summary</h2></div>
+        <p className="report-method-note">Backend-calculated from actual stored rows. Metric: {dashboard.selectedColumns.metric || 'No eligible numeric metric'}.</p>
+        <div className="report-overview-grid report-analytics-grid">
+          <article className="report-stat"><span>Total {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.total)}</strong></article>
+          <article className="report-stat"><span>Average {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.average)}</strong></article>
+          <article className="report-stat"><span>Records included</span><strong>{dashboard.kpis.recordCount.toLocaleString()}<small> / {dashboard.kpis.totalDatasetRows.toLocaleString()}</small></strong></article>
+          <article className="report-stat"><span>Top category · {dashboard.selectedColumns.category || 'Unavailable'}</span><strong className="report-stat-category">{dashboard.kpis.topCategory?.value ?? 'Unavailable'}</strong></article>
+        </div>
+
+        <div className="report-analytics-grid-panels">
+          <article className="report-subsection">
+            <h3>Category breakdown · record count</h3>
+            {dashboard.categoryBreakdown.length ? (
+              <div className="report-bars">
+                {dashboard.categoryBreakdown.map((item) => (
+                  <div className="report-bar-row" key={item.value}>
+                    <span title={item.value}>{item.value}</span>
+                    <div className="report-bar-track"><i style={{ width: `${(item.count / chartMaximum) * 100}%` }} /></div>
+                    <strong>{item.count.toLocaleString()}</strong>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="report-muted">{dashboard.emptyStates.category || 'No category values are available.'}</p>}
+          </article>
+          <article className="report-subsection">
+            <h3>Time trend · {dashboard.timeTrendTitle || 'unavailable'}</h3>
+            {dashboard.timeTrend.length ? (
+              <>
+                <div className="report-table-scroll">
+                  <table className="report-table">
+                    <thead><tr><th>Period</th><th>Total</th></tr></thead>
+                    <tbody>{trendPreview.map((item) => <tr key={item.period}><td>{item.period}</td><td>{formatNumber(item.sum, 6)}</td></tr>)}</tbody>
+                  </table>
+                </div>
+                {dashboard.timeTrend.length > TREND_PREVIEW_LIMIT && (
+                  <p className="report-muted">Showing the first {TREND_PREVIEW_LIMIT} of {dashboard.timeTrend.length.toLocaleString()} chronological periods.</p>
+                )}
+              </>
+            ) : <p className="report-muted">{dashboard.emptyStates.timeTrend || 'No valid date and metric values are available.'}</p>}
+          </article>
+        </div>
+      </section>
+
+      <section className="report-section report-insights-section">
+        <div className="report-section-title"><div className="eyebrow">04 · INSIGHTAI</div><h2>Key insights</h2></div>
+        <p className="report-method-note">These answers were requested from the existing deterministic question engine. Each method and source column is shown below.</p>
+        {insights.length ? (
+          <div className="report-insights">
+            {insights.map((insight, index) => (
+              <article className="report-insight-card" key={`${insight.question}-${index}`}>
+                <div className="report-insight-question">{insight.question}</div>
+                <p className="report-insight-answer">{insight.answer}</p>
+                <p className="report-insight-method"><strong>Method:</strong> {insight.calculation.description}</p>
+                <div className="report-insight-meta">
+                  <span><strong>Columns:</strong> {insight.columnsUsed.join(', ')}</span>
+                  <span><strong>Rows scanned:</strong> {insight.rowCount.toLocaleString()}</span>
+                  <span><strong>Rows included:</strong> {insight.calculation.rowsIncluded.toLocaleString()}</span>
+                </div>
+                <InsightResult result={insight.result} />
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="report-muted">No supported deterministic key-insight questions can be formed from this dataset's profiled columns.</p>
+        )}
+      </section>
+
+      <footer className="report-footer">
+        <span>VOZINSIGHT · Turn Data Into Decisions.</span>
+        <span>Turn Data Into Decisions.</span>
+      </footer>
+    </div>
+  );
+}

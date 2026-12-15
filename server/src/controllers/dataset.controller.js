@@ -1,0 +1,106 @@
+import mongoose from 'mongoose';
+import { z } from 'zod';
+import {
+  createDataset,
+  deleteDataset,
+  getDataset,
+  getDatasetRows,
+  listDatasets,
+} from '../services/dataset.service.js';
+import { buildQuestionSuggestions } from '../services/questionMatcher.js';
+
+const nameSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+});
+
+const paginationSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+const datasetListSchema = paginationSchema.extend({
+  search: z.string().trim().max(100).default(''),
+  sortBy: z.enum(['createdAt', 'name']).default('createdAt'),
+  order: z.enum(['asc', 'desc']).default('desc'),
+});
+
+function validationError(error) {
+  const responseError = new Error('Please check the provided information.');
+  responseError.statusCode = 400;
+  responseError.details = error.flatten().fieldErrors;
+  return responseError;
+}
+
+function notFoundError() {
+  const error = new Error('Dataset not found.');
+  error.statusCode = 404;
+  return error;
+}
+
+export async function uploadDataset(request, response) {
+  const nameResult = nameSchema.safeParse({ name: request.body?.name });
+  if (!nameResult.success) throw validationError(nameResult.error);
+
+  const result = await createDataset({
+    ownerId: request.authUserId,
+    requestedName: nameResult.data.name,
+    file: request.file,
+  });
+  response.status(201).json({ success: true, ...result });
+}
+
+export async function listOwnedDatasets(request, response) {
+  const paginationResult = datasetListSchema.safeParse(request.query);
+  if (!paginationResult.success) throw validationError(paginationResult.error);
+
+  const result = await listDatasets({
+    ownerId: request.authUserId,
+    ...paginationResult.data,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function listDatasetRows(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
+
+  const paginationResult = paginationSchema.extend({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  }).safeParse(request.query);
+  if (!paginationResult.success) throw validationError(paginationResult.error);
+
+  const result = await getDatasetRows({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    ...paginationResult.data,
+  });
+  if (!result) throw notFoundError();
+  response.json({ success: true, ...result });
+}
+
+export async function getOwnedDataset(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
+
+  const dataset = await getDataset({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+  });
+  if (!dataset) throw notFoundError();
+  response.json({
+    success: true,
+    dataset: {
+      ...dataset,
+      suggestedQuestions: buildQuestionSuggestions(dataset.columnMetadata || []),
+    },
+  });
+}
+
+export async function deleteOwnedDataset(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
+
+  const deleted = await deleteDataset({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+  });
+  if (!deleted) throw notFoundError();
+  response.json({ success: true, message: 'Dataset deleted successfully.' });
+}
