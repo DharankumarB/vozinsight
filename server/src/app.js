@@ -1,4 +1,5 @@
 import { clientOrigin } from './config/env.js';
+import { connectToDatabase, getMongoConnectionDiagnostics } from './config/database.js';
 import cors from 'cors';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -17,6 +18,26 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
+
+app.use(async (_request, response, next) => {
+  if (process.env.NODE_ENV === 'test' && mongoose.connection.readyState === 0) {
+    return next();
+  }
+
+  try {
+    await connectToDatabase();
+    next();
+  } catch (error) {
+    console.error(
+      'MongoDB connection failed for API request:',
+      getMongoConnectionDiagnostics(error),
+    );
+    response.status(503).json({
+      success: false,
+      message: 'Database connection is temporarily unavailable.',
+    });
+  }
+});
 
 app.get('/api/health', (_request, response) => {
   response.json({
