@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: vozinsight-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: MAX_CSV_FILE_SIZE_BYTES
+        value: "10485760"
+      - key: MAX_CSV_ROWS
+        value: "100000"
+      - key: MAX_CSV_COLUMNS
+        value: "200"

@@ -9,8 +9,8 @@ async function startServer() {
   await mongoose.connect(process.env.MONGODB_URI);
   console.log('Connected to MongoDB.');
 
-  app.listen(port, () => {
-    console.log(`VOZINSIGHT API listening on http://localhost:${port}`);
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`VOZINSIGHT API listening on http://0.0.0.0:${port}`);
   });
 }
 

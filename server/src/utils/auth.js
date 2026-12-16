@@ -26,10 +26,11 @@ export function createAuthToken(userId) {
 }
 
 export function getAuthCookieOptions(path = AUTH_COOKIE_PATH) {
+  const isProduction = process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: isProduction,
+    sameSite: isProduction ? 'none' : 'lax',
     path,
     maxAge: AUTH_TOKEN_MAX_AGE,
   };
