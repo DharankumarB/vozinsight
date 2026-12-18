@@ -4,8 +4,7 @@ export default function AuthLayout() {
   return (
     <main className="auth-page">
       <Link className="brand auth-brand" to="/" aria-label="VOZINSIGHT">
-        <span className="brand-mark">V</span>
-        <span className="brand-word">VOZ<span>INSIGHT</span></span>
+        <img className="brand-logo" src="/vozinsight-logo.png" alt="VOZINSIGHT" />
       </Link>
       <section className="auth-card">
         <div className="auth-card-heading">

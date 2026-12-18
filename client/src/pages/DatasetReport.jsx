@@ -230,7 +230,7 @@ export default function DatasetReport() {
 
       <header className="report-cover report-card">
         <div className="report-brand-row">
-          <span className="report-brand-word">VOZ<span>INSIGHT</span></span>
+          <img className="report-brand-logo" src="/vozinsight-logo.png" alt="VOZINSIGHT" />
           <span className="report-company">A VOZLOOK STUDIOS PRODUCT</span>
         </div>
         <div className="eyebrow report-eyebrow">DATA INTELLIGENCE REPORT</div>

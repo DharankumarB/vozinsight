@@ -26,8 +26,7 @@ export default function DashboardLayout() {
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="/" aria-label="VOZINSIGHT home">
-          <span className="brand-mark">V</span>
-          <span className="brand-word">VOZ<span>INSIGHT</span></span>
+          <img className="brand-logo" src="/vozinsight-logo.png" alt="VOZINSIGHT" />
         </a>
 
         <div className="workspace-label">WORKSPACE</div>
