@@ -167,6 +167,12 @@ function validateSelection(dataset, query) {
   if (query.filterValue !== undefined && !category) {
     throw requestError('Select a category column before applying a category filter.');
   }
+  if ((query.startDate || query.endDate) && !dateColumn) {
+    throw requestError('Select a date column before applying a date range.');
+  }
+  if (query.startDate && query.endDate && query.startDate > query.endDate) {
+    throw requestError('Start date must be on or before end date.');
+  }
 
   return {
     metric,
@@ -178,6 +184,8 @@ function validateSelection(dataset, query) {
     categoryOptions: categoryOptions.map(({ name }) => name),
     dateOptions: dateOptions.map(({ name }) => name),
     categoryType: categoryOptions.find((column) => column.name === category)?.type || null,
+    startDate: query.startDate,
+    endDate: query.endDate,
   };
 }
 
@@ -197,6 +205,7 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
   const filterValue = selected.filterValue;
   const trendSums = new Map();
   let includedRecordCount = 0;
+  let dateRangeExcludedCount = 0;
   let metricValueCount = 0;
   let total = 0;
   let totalIsFinite = true;
@@ -212,6 +221,15 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
 
   for await (const document of rowCursor) {
     const row = document.rowData || {};
+    if (selected.startDate || selected.endDate) {
+      const rowDate = dateValue(row[selected.dateColumn]);
+      const start = selected.startDate ? Date.parse(`${selected.startDate}T00:00:00.000Z`) : -Infinity;
+      const end = selected.endDate ? Date.parse(`${selected.endDate}T23:59:59.999Z`) : Infinity;
+      if (!rowDate || rowDate.getTime() < start || rowDate.getTime() > end) {
+        dateRangeExcludedCount += 1;
+        continue;
+      }
+    }
     const rowCategory = selected.category
       ? categoryValue(row[selected.category], categoryType)
       : null;
@@ -273,6 +291,10 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
       category: selected.category,
       dateColumn: selected.dateColumn,
       period: selected.period,
+      startDate: selected.startDate || null,
+      endDate: selected.endDate || null,
+      dateRangeExcludedCount,
+      dateRangeApplied: Boolean(selected.startDate || selected.endDate),
       metricOptions: selected.metricOptions,
       categoryOptions: selected.categoryOptions,
       dateOptions: selected.dateOptions,

@@ -14,7 +14,7 @@ export default function AuthLayout() {
         </div>
         <Outlet />
       </section>
-      <footer className="auth-footer">PRIVATE BY DESIGN <span>·</span> VOZINSIGHT</footer>
+      <footer className="auth-footer">PRIVATE BY DESIGN <span>·</span> VOZINSIGHT <span>·</span> A Product by VozLook Studios</footer>
     </main>
   );
 }

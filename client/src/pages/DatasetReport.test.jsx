@@ -46,7 +46,7 @@ const profile = {
 };
 
 const dashboard = {
-  selectedColumns: { metric: 'Revenue', category: 'Region', dateColumn: 'Order Date', period: 'month' },
+    selectedColumns: { metric: 'Revenue', category: 'Region', dateColumn: 'Order Date', period: 'month', dateOptions: ['Order Date'] },
   kpis: {
     total: 175,
     metricName: 'Revenue',
@@ -106,6 +106,12 @@ describe('DatasetReport', () => {
           headers: { 'content-disposition': 'attachment; filename="sales_sample.csv"' },
         });
       }
+      if (path === '/datasets/dataset-1/report.xlsx') {
+        return Promise.resolve({
+          data: new Blob(['workbook']),
+          headers: { 'content-disposition': 'attachment; filename="vozinsight-analysis.xlsx"' },
+        });
+      }
       throw new Error(`Unexpected API path: ${path}`);
     });
     api.post.mockImplementation((_path, { question }) => Promise.resolve({
@@ -148,7 +154,7 @@ describe('DatasetReport', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Print / Save as PDF' }));
     expect(print).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Export original CSV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download original dataset CSV' }));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(
       '/datasets/dataset-1/export',
       expect.objectContaining({ params: { format: 'csv' }, responseType: 'blob' }),
@@ -156,6 +162,36 @@ describe('DatasetReport', () => {
     await waitFor(() => expect(anchorClick).toHaveBeenCalledOnce());
     expect(createObjectURL).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:report');
+  });
+
+  it('applies a selected date column and range to dashboard analytics', async () => {
+    renderReport();
+    await screen.findByRole('heading', { name: 'Sales sample' });
+    fireEvent.change(screen.getByLabelText('Date column'), { target: { value: 'Order Date' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-01-31' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply dates' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
+      '/datasets/dataset-1/dashboard',
+      expect.objectContaining({ params: { startDate: '2026-01-01', endDate: '2026-01-31', dateColumn: 'Order Date' } }),
+    ));
+  });
+
+  it('downloads the authenticated Excel analysis workbook', async () => {
+    const createObjectURL = vi.fn(() => 'blob:workbook');
+    const revokeObjectURL = vi.fn();
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    Object.defineProperty(window.URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+    Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+    renderReport();
+    await screen.findByRole('heading', { name: 'Sales sample' });
+    fireEvent.click(screen.getByRole('button', { name: 'Download Excel report' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
+      '/datasets/dataset-1/report.xlsx',
+      expect.objectContaining({ params: { period: 'month' }, responseType: 'blob' }),
+    ));
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledOnce());
+    expect(createObjectURL).toHaveBeenCalledOnce();
   });
 
   it('renders an explicit empty dataset state and unavailable analytics', async () => {

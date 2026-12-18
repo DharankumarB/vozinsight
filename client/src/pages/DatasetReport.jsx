@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import api from '../services/api.js';
-import { downloadDatasetCsv } from '../services/datasetExport.js';
+import { downloadAnalysisCsv, downloadAnalysisWorkbook, downloadDatasetCsv } from '../services/datasetExport.js';
 
 const TREND_PREVIEW_LIMIT = 20;
 
@@ -91,12 +91,19 @@ export default function DatasetReport() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const [retryVersion, setRetryVersion] = useState(0);
+  const [dateDraft, setDateDraft] = useState({ startDate: '', endDate: '', dateColumn: '' });
+  const [dateFilter, setDateFilter] = useState(null);
 
   const loadReport = useCallback(async (signal) => {
+    const dashboardParams = dateFilter ? {
+      ...(dateFilter.startDate ? { startDate: dateFilter.startDate } : {}),
+      ...(dateFilter.endDate ? { endDate: dateFilter.endDate } : {}),
+      ...(dateFilter.dateColumn ? { dateColumn: dateFilter.dateColumn } : {}),
+    } : undefined;
     const [datasetResponse, profileResponse, dashboardResponse] = await Promise.all([
       api.get(`/datasets/${datasetId}`, { signal }),
       api.get(`/datasets/${datasetId}/profile`, { signal }),
-      api.get(`/datasets/${datasetId}/dashboard`, { signal, timeout: 60000 }),
+      api.get(`/datasets/${datasetId}/dashboard`, { signal, timeout: 60000, params: dashboardParams }),
     ]);
     const dataset = datasetResponse.data.dataset;
     const profile = profileResponse.data.profile;
@@ -114,7 +121,7 @@ export default function DatasetReport() {
       insights,
       generatedAt: new Date().toISOString(),
     };
-  }, [datasetId]);
+  }, [datasetId, dateFilter]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,6 +152,32 @@ export default function DatasetReport() {
     }
   }
 
+  async function handleWorkbookExport() {
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadAnalysisWorkbook(datasetId, report.dashboard);
+    } catch (requestError) {
+      setExportError(requestError.response?.data?.message || 'Could not generate the Excel report.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function applyDateFilter(event) {
+    event.preventDefault();
+    if (dateDraft.startDate && dateDraft.endDate && dateDraft.startDate > dateDraft.endDate) {
+      setExportError('Start date must be on or before end date.');
+      return;
+    }
+    if ((dateDraft.startDate || dateDraft.endDate) && !dateDraft.dateColumn) {
+      setExportError('Choose a date column before applying a date range.');
+      return;
+    }
+    setExportError('');
+    setDateFilter(dateDraft.startDate || dateDraft.endDate ? { ...dateDraft } : null);
+  }
+
   if (loading) return <ReportSkeleton />;
   if (error || !report) {
     return (
@@ -169,18 +202,36 @@ export default function DatasetReport() {
         <Link className="back-link" to={`/datasets/${datasetId}`}>← Dataset overview</Link>
         <div>
           <button type="button" className="secondary-button" onClick={handleExport} disabled={exporting}>
-            {exporting ? 'Preparing CSV…' : 'Export original CSV'}
+            {exporting ? 'Preparing CSV…' : 'Download original dataset CSV'}
           </button>
+          <button type="button" className="secondary-button" onClick={() => downloadAnalysisCsv(report)}>Download processed analysis CSV</button>
+          <button type="button" className="secondary-button" onClick={handleWorkbookExport} disabled={exporting}>{exporting ? 'Preparing report…' : 'Download Excel report'}</button>
           <button type="button" className="primary-button report-print-button" onClick={() => window.print()}>Print / Save as PDF</button>
         </div>
       </div>
       {exportError && <p className="report-export-error no-print" role="alert">{exportError}</p>}
 
+      <form className="report-date-controls report-card no-print" onSubmit={applyDateFilter}>
+        <div>
+          <div className="eyebrow">REPORTING PERIOD</div>
+          <p>Filter dashboard analytics by a date column from the dataset.</p>
+        </div>
+        <label><span>Date column</span>
+          <select value={dateDraft.dateColumn} onChange={(event) => setDateDraft((draft) => ({ ...draft, dateColumn: event.target.value }))}>
+            <option value="">Select a date column</option>
+            {(report?.dashboard.selectedColumns.dateOptions || []).map((column) => <option key={column} value={column}>{column}</option>)}
+          </select>
+        </label>
+        <label><span>Start date</span><input type="date" value={dateDraft.startDate} onChange={(event) => setDateDraft((draft) => ({ ...draft, startDate: event.target.value }))} /></label>
+        <label><span>End date</span><input type="date" value={dateDraft.endDate} onChange={(event) => setDateDraft((draft) => ({ ...draft, endDate: event.target.value }))} /></label>
+        <button className="secondary-button" type="submit" disabled={!report?.dashboard.selectedColumns.dateOptions?.length}>Apply dates</button>
+        {report && !report.dashboard.selectedColumns.dateOptions?.length && <span className="report-muted">No suitable date column is available for filtering.</span>}
+      </form>
+
       <header className="report-cover report-card">
         <div className="report-brand-row">
-          <span className="report-brand-mark">V</span>
           <span className="report-brand-word">VOZ<span>INSIGHT</span></span>
-          <span className="report-company">DATA ANALYTICS PLATFORM</span>
+          <span className="report-company">A VOZLOOK STUDIOS PRODUCT</span>
         </div>
         <div className="eyebrow report-eyebrow">DATA INTELLIGENCE REPORT</div>
         <h1>{dataset.name}</h1>
@@ -189,7 +240,7 @@ export default function DatasetReport() {
           <span>Generated <strong>{new Date(generatedAt).toLocaleString()}</strong></span>
           <span>Dataset created <strong>{new Date(dataset.createdAt).toLocaleString()}</strong></span>
         </div>
-        <p className="report-tagline">VOZINSIGHT · Turn Data Into Decisions.</p>
+      <p className="report-tagline">A Product by VozLook Studios · Imagine. Design. Build. Impact.</p>
       </header>
 
       {dataset.rowCount === 0 && (
@@ -210,6 +261,7 @@ export default function DatasetReport() {
 
       <section className="report-section report-quality-section">
         <div className="report-section-title"><div className="eyebrow">02 · DATA QUALITY</div><h2>Health and quality findings</h2></div>
+        <p className="report-method-note">Profile and data quality metrics describe the complete uploaded dataset.</p>
         <div className="report-quality-grid">
           <div className="report-health-card">
             <span>DATA HEALTH SCORE</span>
@@ -232,6 +284,7 @@ export default function DatasetReport() {
       <section className="report-section">
         <div className="report-section-title"><div className="eyebrow">03 · VISUALIQ ANALYTICS</div><h2>Analytics summary</h2></div>
         <p className="report-method-note">Backend-calculated from actual stored rows. Metric: {dashboard.selectedColumns.metric || 'No eligible numeric metric'}.</p>
+        {dashboard.selectedColumns.startDate || dashboard.selectedColumns.endDate ? <p className="report-method-note">Period: {dashboard.selectedColumns.startDate || 'Earliest available'} to {dashboard.selectedColumns.endDate || 'Latest available'} using {dashboard.selectedColumns.dateColumn}. Excluded {dashboard.selectedColumns.dateRangeExcludedCount.toLocaleString()} rows with missing or out-of-range dates.</p> : null}
         <div className="report-overview-grid report-analytics-grid">
           <article className="report-stat"><span>Total {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.total)}</strong></article>
           <article className="report-stat"><span>Average {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.average)}</strong></article>
@@ -275,7 +328,7 @@ export default function DatasetReport() {
 
       <section className="report-section report-insights-section">
         <div className="report-section-title"><div className="eyebrow">04 · INSIGHTAI</div><h2>Key insights</h2></div>
-        <p className="report-method-note">These answers were requested from the existing deterministic question engine. Each method and source column is shown below.</p>
+        <p className="report-method-note">These answers use the full dataset and are requested from the existing deterministic question engine. Date filters apply to dashboard metrics and trends; InsightAI does not currently accept date filters.</p>
         {insights.length ? (
           <div className="report-insights">
             {insights.map((insight, index) => (
@@ -299,7 +352,7 @@ export default function DatasetReport() {
 
       <footer className="report-footer">
         <span>VOZINSIGHT · Turn Data Into Decisions.</span>
-        <span>Turn Data Into Decisions.</span>
+        <span>A Product by VozLook Studios · © 2026 VozLook Studios. All rights reserved.</span>
       </footer>
     </div>
   );

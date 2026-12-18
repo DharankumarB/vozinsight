@@ -19,7 +19,11 @@ app.use(cors({
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
-app.use(async (_request, response, next) => {
+app.use(async (request, response, next) => {
+  if (/^\/api\/auth\/(register|login)$/.test(request.path)
+    && (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32)) {
+    return next();
+  }
   if (process.env.NODE_ENV === 'test' && mongoose.connection.readyState === 0) {
     return next();
   }

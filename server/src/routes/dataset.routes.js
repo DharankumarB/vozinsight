@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { askDatasetQuestion } from '../controllers/analysis.controller.js';
 import { exportDataset } from '../controllers/export.controller.js';
+import { exportAnalysisWorkbook } from '../controllers/reportExport.controller.js';
 import {
   deleteOwnedDataset,
   getOwnedDataset,
@@ -19,6 +20,7 @@ import { getVisualIqDashboard } from '../controllers/visualiq.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { requireAllowedOrigin } from '../middleware/requireAllowedOrigin.js';
 import { MAX_CSV_FILE_SIZE_BYTES } from '../utils/dataset.constants.js';
+import path from 'node:path';
 
 const router = Router();
 const acceptedMimeTypes = new Set([
@@ -26,6 +28,7 @@ const acceptedMimeTypes = new Set([
   'application/csv',
   'text/plain',
   'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/octet-stream',
 ]);
 
@@ -40,8 +43,11 @@ const upload = multer({
     fieldSize: 1024,
   },
   fileFilter: (_request, file, callback) => {
-    if (!acceptedMimeTypes.has(file.mimetype.toLowerCase())) {
-      const error = new Error('Only CSV files are supported.');
+    const extension = path.extname(file.originalname || '').toLowerCase();
+    const isCsv = extension === '.csv' && ['text/csv', 'application/csv', 'text/plain', 'application/octet-stream'].includes(file.mimetype.toLowerCase());
+    const isXlsx = extension === '.xlsx' && ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'].includes(file.mimetype.toLowerCase());
+    if (!acceptedMimeTypes.has(file.mimetype.toLowerCase()) || (!isCsv && !isXlsx)) {
+      const error = new Error('Only CSV and .xlsx files with matching file types are supported.');
       error.statusCode = 415;
       callback(error);
       return;
@@ -93,6 +99,7 @@ router.post('/', requireAllowedOrigin, requireAuth, uploadLimiter, upload.single
 router.get('/', requireAuth, listOwnedDatasets);
 router.post('/:datasetId/ask', requireAllowedOrigin, requireAuth, questionLimiter, askDatasetQuestion);
 router.get('/:datasetId/export', requireAuth, exportLimiter, exportDataset);
+router.get('/:datasetId/report.xlsx', requireAuth, exportLimiter, exportAnalysisWorkbook);
 router.get('/:datasetId/profile', requireAuth, getDatasetProfile);
 router.get('/:datasetId/quality', requireAuth, getDatasetQuality);
 router.get('/:datasetId/dashboard', requireAuth, getVisualIqDashboard);

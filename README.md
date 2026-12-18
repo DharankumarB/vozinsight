@@ -2,7 +2,7 @@
 
 **Turn Data Into Decisions.** — Modern SaaS Data Analytics Platform.
 
-VOZINSIGHT is a full-stack CSV business analytics application built with React, Vite, Express, and MongoDB. It enables users to securely upload CSV datasets, automatically profile data quality with a transparent **Data Health Score**, explore interactive **VisualIQ** dashboards, ask deterministic natural-language questions via **InsightAI**, and generate print-ready executive reports or formula-safe CSV exports.
+VOZINSIGHT is a full-stack business analytics application built with React, Vite, Express, and MongoDB. It enables users to securely upload CSV and XLSX datasets, automatically profile data quality with a transparent **Data Health Score**, explore interactive **VisualIQ** dashboards, ask deterministic natural-language questions via **InsightAI**, and generate print-ready reports or analysis exports. VOZINSIGHT is a VozLook Studios product.
 
 ---
 
@@ -14,11 +14,12 @@ Small teams and analysts often rely on raw CSV spreadsheets that lack immediate 
 
 VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 - **Secure Authentication:** Cookie-based JWT authentication (`HttpOnly`, `SameSite=Lax`) with origin checks and rate limiting.
-- **CSV Ingestion & Validation:** Strict UTF-8 CSV parsing with configurable size, row, and column limits, plus automatic rollback on batch failure.
+- **Dataset Ingestion & Validation:** UTF-8 CSV and XLSX parsing with configurable size, row, and column limits, plus automatic rollback on batch failure. Legacy XLS files are rejected with a conversion message.
 - **DataCore Profiling:** Automatic column type detection, identifier heuristics, duplicate/missing analysis, and a weighted **Data Health Score** (0–100).
 - **VisualIQ Dashboard:** Server-computed KPIs, category frequency breakdowns, and UTC time-series charts with exact category filtering.
 - **InsightAI:** Deterministic natural-language question answering computed directly from stored dataset rows (no external LLM/AI API).
-- **Reports & Export:** Print-ready executive reports and streaming RFC-4180 CSV exports with spreadsheet formula-injection neutralization.
+- **Reports & Export:** Print-to-PDF report layout, a formatted multi-sheet XLSX analysis report, processed analysis CSV, and a separate streaming original-data CSV export.
+- **Date Filtering:** Date-range filters apply to VisualIQ report calculations and workbook KPIs when a profiled date column is available.
 
 ---
 
@@ -29,7 +30,7 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 - **DataCore Profiling:** Column-level statistics (min, max, mean, median, unique count, top 5 categories), quality issues, and persisted Data Health Score.
 - **VisualIQ Analytics:** Dynamic metric, category, and date dimension selectors; KPI cards (Total, Average, Valid Metric Count, Filtered Record Count); Bar/Line charts via Recharts.
 - **InsightAI Question Engine:** Deterministic pattern matching for totals, averages, highest/lowest categories, top 5 categories, and lowest/highest time periods.
-- **Report & CSV Export:** Print-ready report view (`DatasetReport`) and streaming CSV export (`/api/datasets/:datasetId/export`).
+- **Report & Export:** Print-ready report view (`DatasetReport`), original CSV export (`/api/datasets/:datasetId/export`), and streamed XLSX analysis report (`/api/datasets/:datasetId/report.xlsx`).
 
 ---
 
@@ -127,7 +128,7 @@ All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-docum
 - **Password Hashing:** `bcryptjs` with `passwordHash` excluded from default Mongoose queries (`select: false`).
 - **JWT Cookies:** Signed with `JWT_SECRET` (minimum 32 characters required at startup), stored in `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production).
 - **CSRF / Origin Protection:** `requireAllowedOrigin` validates `Origin`/`Referer` on state-changing requests; CORS is restricted to `CLIENT_ORIGIN` with `credentials: true`.
-- **Rate Limiting:** Applied to registration (5/15m), login (10/15m), CSV upload (10/15m), InsightAI questions (30/15m), and CSV export (20/15m).
+- **Rate Limiting:** Applied to registration (5/15m), login (10/15m), dataset uploads (10/15m), InsightAI questions (30/15m), and dataset exports (20/15m).
 - **Owner Scoping:** Every dataset, row, profile, dashboard, question, and export query filters by `ownerId === request.user.id`.
 
 ---
@@ -159,10 +160,13 @@ InsightAI (`questionMatcher.js` + `analysisService.js`) deterministically answer
 
 ---
 
-## 13. CSV Upload & Export Details
+## 13. Dataset Upload & Report Export Details
 
-- **Upload:** Multipart `POST /api/datasets` (`file` + optional `name`). Accepts UTF-8 CSV only; rejects Excel files, empty files, malformed rows, empty/duplicate headers, and inconsistent column counts.
-- **Export:** `GET /api/datasets/:datasetId/export` streams rows from MongoDB in `rowIndex` order, escapes RFC-4180 CSV fields, and neutralizes spreadsheet formula injection by prefixing leading `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
+- **Upload:** Multipart `POST /api/datasets` (`file` + optional `name`). Accepts UTF-8 CSV and `.xlsx`; validates extension, MIME type, file structure, headers, row/column limits, and rejects legacy `.xls` files.
+- **Original export:** `GET /api/datasets/:datasetId/export` streams rows from MongoDB in `rowIndex` order, escapes RFC-4180 CSV fields, and neutralizes spreadsheet formula injection.
+- **Analysis workbook:** `GET /api/datasets/:datasetId/report.xlsx` streams an owner-scoped workbook with executive summary, KPIs, saved profile quality/statistics, categories, trends, recommendations availability, and original data. Optional `startDate`, `endDate`, and `dateColumn` parameters filter dashboard metrics and trends. Profile statistics and InsightAI remain full-dataset results and are labelled accordingly.
+- **Processed CSV:** The report page creates a CSV of available profile, dashboard, category, trend, and InsightAI results. It does not replace the original dataset export.
+- **PDF/print:** The report page uses the browser print dialog. Choose “Save as PDF” in the print destination to produce a PDF.
 
 ---
 
@@ -195,9 +199,9 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 | `MONGODB_URI` | Yes | `mongodb://127.0.0.1:27017/vozinsight` | MongoDB connection string |
 | `CLIENT_ORIGIN` | No | `http://localhost:5173` | Allowed frontend origin for CORS & origin checks |
 | `JWT_SECRET` | Yes | *(none — min 32 chars)* | Secret key for signing JWT auth cookies |
-| `MAX_CSV_FILE_SIZE_BYTES` | No | `10485760` | Max CSV upload size (10 MiB) |
-| `MAX_CSV_ROWS` | No | `100000` | Max rows per CSV upload |
-| `MAX_CSV_COLUMNS` | No | `200` | Max columns per CSV upload |
+| `MAX_CSV_FILE_SIZE_BYTES` | No | `10485760` | Max dataset upload size (10 MiB) |
+| `MAX_CSV_ROWS` | No | `100000` | Max rows per CSV/XLSX upload |
+| `MAX_CSV_COLUMNS` | No | `200` | Max columns per CSV/XLSX upload |
 
 ---
 

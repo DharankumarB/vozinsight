@@ -54,10 +54,10 @@
 - **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, Rate limited: 10 requests / 15 min per IP)
 - **Content-Type:** `multipart/form-data`
 - **Form Fields:**
-  - `file` (required): UTF-8 CSV file (max `MAX_CSV_FILE_SIZE_BYTES`, default 10 MiB).
+  - `file` (required): UTF-8 CSV or `.xlsx` workbook (max `MAX_CSV_FILE_SIZE_BYTES`, default 10 MiB). Legacy `.xls` is not supported.
   - `name` (optional): Custom dataset name (defaults to filename).
 - **Response (`201 Created`):** Returns created dataset metadata and DataCore summary.
-- **Errors:** `400` (empty/malformed CSV, invalid headers, row/column limits exceeded), `401` (unauthorized), `415` (unsupported MIME type), `429` (rate limit).
+- **Errors:** `400` (empty/malformed file, invalid headers, row/column limits exceeded), `401` (unauthorized), `415` (unsupported file type), `429` (rate limit).
 
 ### `GET /api/datasets`
 - **Auth:** Required (`requireAuth`)
@@ -139,3 +139,9 @@
 - **Query Params:** `format` (optional, must be `csv` if provided).
 - **Response (`200 OK`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="<safe-name>.csv"`. Streams rows in `rowIndex` order with spreadsheet formula-injection neutralization.
 - **Errors:** `400` (unsupported format or invalid ID), `401`, `404`, `429` (rate limit).
+
+### `GET /api/datasets/:datasetId/report.xlsx`
+- **Auth:** Required (`requireAuth`, owner-scoped, rate limited).
+- **Query Params:** `startDate` and/or `endDate` in `YYYY-MM-DD`, `dateColumn` (profiled date column, required when a date bound is supplied), and optional `period` (`day` | `month` | `year`).
+- **Response (`200 OK`):** Streamed XLSX workbook with analysis sheets and an `Original Dataset` worksheet.
+- **Errors:** `400` (invalid or reversed date bounds), `401` (unauthorized), `404` (not found or not owned), `409` (profile unavailable).

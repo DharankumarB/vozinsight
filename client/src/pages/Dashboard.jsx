@@ -97,10 +97,10 @@ export default function Dashboard() {
       }
     } catch (error) {
       const fallbackMessage = error.code === 'ECONNABORTED'
-        ? 'The CSV upload timed out. Please try a smaller file or try again.'
+        ? 'The upload timed out. Please try a smaller file or try again.'
         : !error.response
-          ? 'Network error while uploading CSV. Please check your connection and try again.'
-          : 'Could not upload this CSV. Please try again.';
+          ? 'Network error while uploading. Please check your connection and try again.'
+          : 'Could not upload this file. Please try again.';
       setDatasetMessage({
         type: 'error',
         text: error.response?.data?.message || fallbackMessage,
@@ -183,8 +183,8 @@ export default function Dashboard() {
               ref={fileInput}
               className="visually-hidden"
               type="file"
-              accept=".csv,text/csv"
-              aria-label="Choose a CSV file"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              aria-label="Choose a CSV or Excel file"
               onChange={handleUpload}
               disabled={uploading}
             />
@@ -194,7 +194,7 @@ export default function Dashboard() {
               onClick={() => fileInput.current?.click()}
               disabled={uploading}
             >
-              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : 'Upload CSV'}
+              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : 'Upload CSV / Excel'}
             </button>
           </div>
         </div>
@@ -257,14 +257,14 @@ export default function Dashboard() {
             <h3>{search ? 'No matching datasets.' : 'Your next insight starts here.'}</h3>
             <p>{search
               ? 'Try another name or clear your search to see all datasets.'
-              : 'Upload a CSV file to add a dataset to your private workspace.'}</p>
+              : 'Upload a CSV or .xlsx file to add a dataset to your private workspace.'}</p>
             <button
               className="primary-button upload-button"
               type="button"
               onClick={() => fileInput.current?.click()}
               disabled={uploading}
             >
-              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : search ? 'Upload CSV' : 'Choose a CSV file'}
+              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : search ? 'Upload CSV / Excel' : 'Choose a CSV or Excel file'}
             </button>
           </div>
         ) : (

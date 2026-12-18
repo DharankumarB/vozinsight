@@ -3,6 +3,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
+import ExcelJS from 'exceljs';
 import app from '../src/app.js';
 import Dataset from '../src/models/Dataset.js';
 import DatasetRow from '../src/models/DatasetRow.js';
@@ -62,7 +63,9 @@ function uploadCsv(user, csv, filename = 'report.csv') {
     .set('Cookie', authCookie(user))
     .attach('file', Buffer.isBuffer(csv) ? csv : Buffer.from(csv), {
       filename,
-      contentType: filename.endsWith('.csv') ? 'text/csv' : 'text/plain',
+      contentType: filename.endsWith('.csv') ? 'text/csv'
+        : filename.endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/plain',
     });
 }
 
@@ -174,13 +177,22 @@ test('does not trust a .csv filename when content is an Excel ZIP file', async (
   const xlsxSignature = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
   const response = await uploadCsv(owner, xlsxSignature).expect(415);
   assert.equal(response.body.success, false);
-  assert.match(response.body.message, /Excel files are not supported/);
+  assert.match(response.body.message, /contents do not match a CSV/);
 });
 
-test('accepts valid CSV content without relying on a .csv filename suffix', async () => {
-  const response = await uploadCsv(owner, 'label\nvalue\n', 'report.data').expect(201);
-  assert.equal(response.body.dataset.originalFileName, 'report.data');
-  assert.equal(response.body.dataset.rowCount, 1);
+test('rejects CSV content without a supported file extension', async () => {
+  await uploadCsv(owner, 'label\nvalue\n', 'report.data').expect(415);
+});
+
+test('accepts and profiles a valid XLSX upload', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  sheet.addRows([['Region', 'Revenue'], ['North', 12], ['South', 8]]);
+  const content = Buffer.from(await workbook.xlsx.writeBuffer());
+  const response = await uploadCsv(owner, content, 'report.xlsx').expect(201);
+  assert.equal(response.body.dataset.rowCount, 2);
+  assert.deepEqual(response.body.dataset.columns, ['Region', 'Revenue']);
+  assert.equal(response.body.dataset.healthScore, 100);
 });
 
 test('rejects unsupported MIME types even when the file is named .csv', async () => {
@@ -483,6 +495,20 @@ test('calculates VisualIQ KPIs, category counts, and monthly trend from stored r
     { period: '2024-01', sum: 10 },
     { period: '2024-02', sum: 30 },
   ]);
+
+  const dateFiltered = await request(app)
+    .get(`/api/datasets/${dataset._id}/dashboard?dateColumn=date&startDate=2024-01-10&endDate=2024-01-31`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.equal(dateFiltered.body.data.kpis.total, 20);
+  assert.equal(dateFiltered.body.data.kpis.recordCount, 1);
+  assert.equal(dateFiltered.body.data.selectedColumns.dateRangeApplied, true);
+  assert.equal(dateFiltered.body.data.selectedColumns.dateRangeExcludedCount, 2);
+
+  await request(app)
+    .get(`/api/datasets/${dataset._id}/dashboard?dateColumn=date&startDate=2024-02-01&endDate=2024-01-01`)
+    .set('Cookie', authCookie(owner))
+    .expect(400);
 });
 
 test('keeps an overflowing time-trend bucket unavailable instead of resuming its sum', async () => {
@@ -736,6 +762,35 @@ test('validates export format and hides missing or malformed dataset ids', async
     .get('/api/datasets/not-an-id/export?format=csv')
     .set('Cookie', authCookie(owner))
     .expect(404);
+});
+
+test('exports a formatted Excel analysis report with real profile results and original rows', async () => {
+  const upload = await uploadCsv(owner, 'region,amount,date\nNorth,10,2024-01-10\nSouth,20,2024-02-10', 'revenue.csv').expect(201);
+  const datasetId = upload.body.dataset.id;
+  await request(app).get(`/api/datasets/${datasetId}/report.xlsx`).expect(401);
+  await request(app).get(`/api/datasets/${datasetId}/report.xlsx`).set('Cookie', authCookie(otherUser)).expect(404);
+  const response = await request(app)
+    .get(`/api/datasets/${datasetId}/report.xlsx?dateColumn=date&startDate=2024-01-01&endDate=2024-01-31`)
+    .set('Cookie', authCookie(owner))
+    .buffer(true)
+    .parse((res, callback) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => callback(null, Buffer.concat(chunks)));
+    })
+    .expect(200);
+  assert.match(response.headers['content-type'], /spreadsheetml\.sheet/);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(response.body);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), [
+    'Executive Summary', 'KPI Analysis', 'Data Quality', 'Statistical Analysis',
+    'Category Analysis', 'Trends and Insights', 'Recommendations', 'Original Dataset',
+  ]);
+  assert.equal(workbook.getWorksheet('KPI Analysis').getRow(2).getCell(2).value, 10);
+  assert.equal(workbook.getWorksheet('Original Dataset').getRow(2).getCell(1).value, 'North');
+  assert.match(workbook.getWorksheet('Executive Summary').getRow(4).getCell(2).value, /2024-01-01 to 2024-01-31/);
+  assert.ok(workbook.getWorksheet('Trends and Insights').getSheetValues()
+    .some((row) => String(row?.[2] || '').includes('What is the total amount')));
 });
 
 test('exports a header-only CSV for an empty dataset', async () => {

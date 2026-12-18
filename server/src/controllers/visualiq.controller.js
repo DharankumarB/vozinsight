@@ -8,6 +8,8 @@ const dashboardQuerySchema = z.object({
   dateColumn: z.string().trim().min(1).max(100).optional(),
   period: z.enum(['day', 'month', 'year']).default('month'),
   filterValue: z.string().max(512).optional(),
+  startDate: z.string().date().optional(),
+  endDate: z.string().date().optional(),
 });
 
 function validationError(error) {

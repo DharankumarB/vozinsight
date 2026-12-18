@@ -1,5 +1,6 @@
 import path from 'node:path';
 import Papa from 'papaparse';
+import ExcelJS from 'exceljs';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import {
@@ -24,9 +25,7 @@ function getCsvText(file) {
   }
   const isZipFile = file.buffer[0] === 0x50 && file.buffer[1] === 0x4b;
   const isOleFile = file.buffer.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]));
-  if (isZipFile || isOleFile) {
-    throw requestError('Excel files are not supported. Upload a CSV file.', 415);
-  }
+  if (isZipFile || isOleFile) throw requestError('The file contents do not match a CSV file.', 415);
   if (file.buffer.includes(0)) {
     throw requestError('The file does not contain valid CSV text.');
   }
@@ -38,7 +37,35 @@ function getCsvText(file) {
   }
 }
 
+function normalizeRows(parsedRows) {
+  if (!Array.isArray(parsedRows) || parsedRows.length === 0 || !Array.isArray(parsedRows[0])) {
+    throw requestError('The file must include a header row.');
+  }
+  const columns = parsedRows[0].map((column) => String(column ?? '').trim());
+  if (columns.length === 0 || columns.some((column) => column.length === 0)) {
+    throw requestError('Column names cannot be empty.');
+  }
+  const normalizedColumns = columns.map((column) => column.toLocaleLowerCase('en-US'));
+  if (new Set(normalizedColumns).size !== normalizedColumns.length) {
+    throw requestError('Column names must be unique.');
+  }
+  if (columns.length > MAX_CSV_COLUMNS) {
+    throw requestError(`Files may contain at most ${MAX_CSV_COLUMNS} columns.`, 413);
+  }
+  const rows = parsedRows.slice(1);
+  if (rows.length === 0) throw requestError('The file must contain at least one data row.');
+  if (rows.length > MAX_CSV_ROWS) throw requestError(`Files may contain at most ${MAX_CSV_ROWS} data rows.`, 413);
+  for (let index = 0; index < rows.length; index += 1) {
+    if (!Array.isArray(rows[index]) || rows[index].length !== columns.length) {
+      throw requestError(`Row ${index + 2} has an inconsistent number of columns.`);
+    }
+  }
+  return { columns, rows };
+}
+
 export function parseCsvFile(file) {
+  const extension = path.extname(String(file?.originalname || '')).toLowerCase();
+  if (extension && extension !== '.csv') throw requestError('Choose a CSV file.', 415);
   const csvText = getCsvText(file);
   const result = Papa.parse(csvText, {
     delimiter: '',
@@ -51,39 +78,47 @@ export function parseCsvFile(file) {
     throw requestError('The CSV file is malformed.');
   }
 
-  const parsedRows = result.data;
-  if (!Array.isArray(parsedRows) || parsedRows.length === 0 || !Array.isArray(parsedRows[0])) {
-    throw requestError('The CSV file must include a header row.');
-  }
+  return normalizeRows(result.data);
+}
 
-  const columns = parsedRows[0].map((column) => String(column).trim());
-  if (columns.length === 0 || columns.some((column) => column.length === 0)) {
-    throw requestError('CSV column names cannot be empty.');
+function excelCellValue(cell) {
+  const value = cell.value;
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object') {
+    if ('result' in value) return value.result ?? '';
+    if (Array.isArray(value.richText)) return value.richText.map((part) => part.text).join('');
+    if ('text' in value) return value.text ?? '';
+    return '';
   }
+  return String(value);
+}
 
-  const normalizedColumns = columns.map((column) => column.toLocaleLowerCase('en-US'));
-  if (new Set(normalizedColumns).size !== normalizedColumns.length) {
-    throw requestError('CSV column names must be unique.');
+export async function parseDatasetFile(file) {
+  const extension = path.extname(String(file?.originalname || '')).toLowerCase();
+  if (extension === '.csv' || !extension) return parseCsvFile(file);
+  if (extension === '.xls') throw requestError('Legacy .xls files are not supported. Save the workbook as .xlsx or CSV.', 415);
+  if (extension !== '.xlsx') throw requestError('Only CSV and .xlsx files are supported.', 415);
+  if (!file || !Buffer.isBuffer(file.buffer) || file.size === 0 || file.buffer.length === 0) {
+    throw requestError('The uploaded file is empty.');
   }
-  if (columns.length > MAX_CSV_COLUMNS) {
-    throw requestError(`CSV files may contain at most ${MAX_CSV_COLUMNS} columns.`, 413);
+  if (file.buffer[0] !== 0x50 || file.buffer[1] !== 0x4b) throw requestError('The file contents do not match an .xlsx workbook.', 415);
+  let workbook;
+  try {
+    workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(file.buffer);
+  } catch {
+    throw requestError('The Excel workbook is corrupted or unsupported.');
   }
-
-  const rows = parsedRows.slice(1);
-  if (rows.length === 0) {
-    throw requestError('The CSV file must contain at least one data row.');
-  }
-  if (rows.length > MAX_CSV_ROWS) {
-    throw requestError(`CSV files may contain at most ${MAX_CSV_ROWS} data rows.`, 413);
-  }
-
-  for (let index = 0; index < rows.length; index += 1) {
-    if (!Array.isArray(rows[index]) || rows[index].length !== columns.length) {
-      throw requestError(`CSV row ${index + 2} has an inconsistent number of columns.`);
-    }
-  }
-
-  return { columns, rows };
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet) throw requestError('The Excel workbook has no worksheets.');
+  const parsedRows = [];
+  worksheet.eachRow({ includeEmpty: false }, (row) => {
+    const values = [];
+    for (let column = 1; column <= worksheet.columnCount; column += 1) values.push(excelCellValue(row.getCell(column)));
+    parsedRows.push(values);
+  });
+  return normalizeRows(parsedRows);
 }
 
 function safeOriginalFileName(originalName) {
@@ -112,7 +147,7 @@ function toDatasetSummary(dataset) {
 }
 
 export async function createDataset({ ownerId, requestedName, file }) {
-  const { columns, rows } = parseCsvFile(file);
+  const { columns, rows } = await parseDatasetFile(file);
   const originalFileName = safeOriginalFileName(file.originalname);
   const defaultName = path.parse(originalFileName).name.trim();
   const name = (requestedName || defaultName).trim();
