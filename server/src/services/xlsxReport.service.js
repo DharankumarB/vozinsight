@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { readFile } from 'node:fs/promises';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { answerDatasetQuestion } from './analysisService.js';
@@ -69,11 +70,22 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
 
   const executive = addReportSheet(workbook, 'Executive Summary', 6);
   executive.addRow(['VOZINSIGHT ANALYSIS REPORT', dataset.name]);
-  executive.addRow(['A Product by VozLook Studios', 'Imagine. Design. Build. Impact.']);
+  executive.addRow(['A VozLook Studios Product', 'Imagine. Design. Build. Impact.']);
   executive.addRow(['Generated at', new Date().toISOString()]);
   executive.addRow(['Reporting period', period]);
   executive.addRow(['Profile and data quality scope', 'Full dataset']);
   configureSheet(executive, ['Measure', 'Result'], 6);
+  executive.getColumn(1).width = 32;
+  executive.getColumn(2).width = 44;
+  executive.getColumn(3).width = 3;
+  executive.getColumn(4).width = 12;
+  executive.getColumn(5).width = 12;
+  const logo = await readFile(new URL('../assets/vozinsight-logo.png', import.meta.url));
+  const logoId = workbook.addImage({
+    base64: `data:image/png;base64,${logo.toString('base64')}`,
+    extension: 'png',
+  });
+  executive.addImage(logoId, { tl: { col: 3.1, row: 0.1 }, br: { col: 4.9, row: 3.8 } });
   executive.addRow(['Rows in dataset', summary.totalRows]);
   executive.addRow(['Columns', summary.totalColumns]);
   executive.addRow(['Data health score', valueOrUnavailable(dataset.healthScore)]);

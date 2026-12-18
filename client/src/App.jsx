@@ -8,6 +8,9 @@ import DashboardLayout from './layouts/DashboardLayout.jsx';
 import AuthLayout from './layouts/AuthLayout.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import PublicOnlyRoute from './components/PublicOnlyRoute.jsx';
+import UserProfile from './pages/UserProfile.jsx';
+import EditUserProfile from './pages/EditUserProfile.jsx';
+import About from './pages/About.jsx';
 
 const VisualIqDashboard = lazy(() => import('./pages/VisualIqDashboard.jsx'));
 const AskDataset = lazy(() => import('./pages/AskDataset.jsx'));
@@ -22,6 +25,9 @@ export default function App() {
       </Route>
       <Route element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/profile" element={<UserProfile />} />
+        <Route path="/profile/edit" element={<EditUserProfile />} />
+        <Route path="/about" element={<About />} />
         <Route path="/datasets/:datasetId/dashboard" element={<Suspense fallback={<div className="visualiq-feedback">Loading VisualIQ…</div>}><VisualIqDashboard /></Suspense>} />
         <Route path="/datasets/:datasetId/ask" element={<Suspense fallback={<div className="visualiq-feedback">Loading InsightAI…</div>}><AskDataset /></Suspense>} />
         <Route path="/datasets/:datasetId/report" element={<Suspense fallback={<div className="report-feedback">Preparing report…</div>}><DatasetReport /></Suspense>} />

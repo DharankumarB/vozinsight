@@ -231,7 +231,7 @@ export default function DatasetReport() {
       <header className="report-cover report-card">
         <div className="report-brand-row">
           <img className="report-brand-logo" src="/vozinsight-logo.png" alt="VOZINSIGHT" />
-          <span className="report-company">A VOZLOOK STUDIOS PRODUCT</span>
+          <span className="report-company">A VozLook Studios Product</span>
         </div>
         <div className="eyebrow report-eyebrow">DATA INTELLIGENCE REPORT</div>
         <h1>{dataset.name}</h1>
@@ -240,7 +240,7 @@ export default function DatasetReport() {
           <span>Generated <strong>{new Date(generatedAt).toLocaleString()}</strong></span>
           <span>Dataset created <strong>{new Date(dataset.createdAt).toLocaleString()}</strong></span>
         </div>
-      <p className="report-tagline">A Product by VozLook Studios · Imagine. Design. Build. Impact.</p>
+      <p className="report-tagline">Imagine. Design. Build. Impact.</p>
       </header>
 
       {dataset.rowCount === 0 && (

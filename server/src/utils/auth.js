@@ -42,10 +42,14 @@ export function getAuthCookieClearOptions(path = AUTH_COOKIE_PATH) {
 }
 
 export function toSafeUser(user) {
+  const updatedAt = user.updatedAt instanceof Date ? user.updatedAt.getTime() : '';
   return {
     id: user._id.toString(),
     name: user.name,
     email: user.email,
     createdAt: user.createdAt,
+    profilePhotoUrl: user.profilePhotoId
+      ? `/api/users/me/photo?v=${updatedAt}`
+      : null,
   };
 }

@@ -21,6 +21,10 @@ const userSchema = new mongoose.Schema({
     required: true,
     select: false,
   },
+  profilePhotoId: {
+    type: mongoose.Schema.Types.ObjectId,
+    default: null,
+  },
 }, {
   timestamps: true,
 });

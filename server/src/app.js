@@ -5,6 +5,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import cookieParser from 'cookie-parser';
 import authRoutes from './routes/auth.routes.js';
+import userRoutes from './routes/user.routes.js';
 import datasetRoutes from './routes/dataset.routes.js';
 import { requireAllowedOrigin } from './middleware/requireAllowedOrigin.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
@@ -52,6 +53,7 @@ app.get('/api/health', (_request, response) => {
 });
 
 app.use('/api/auth', requireAllowedOrigin, authRoutes);
+app.use('/api/users', requireAllowedOrigin, userRoutes);
 app.use('/api/datasets', datasetRoutes);
 
 app.use(notFoundHandler);

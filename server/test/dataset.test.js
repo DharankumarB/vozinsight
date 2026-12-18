@@ -789,6 +789,8 @@ test('exports a formatted Excel analysis report with real profile results and or
   assert.equal(workbook.getWorksheet('KPI Analysis').getRow(2).getCell(2).value, 10);
   assert.equal(workbook.getWorksheet('Original Dataset').getRow(2).getCell(1).value, 'North');
   assert.match(workbook.getWorksheet('Executive Summary').getRow(4).getCell(2).value, /2024-01-01 to 2024-01-31/);
+  assert.equal(workbook.getWorksheet('Executive Summary').getImages().length, 1);
+  assert.equal(workbook.getWorksheet('Executive Summary').getCell('A2').value, 'A VozLook Studios Product');
   assert.ok(workbook.getWorksheet('Trends and Insights').getSheetValues()
     .some((row) => String(row?.[2] || '').includes('What is the total amount')));
 });

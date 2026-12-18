@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import api from '../services/api.js';
 
 export const AuthContext = createContext(null);
@@ -46,8 +46,26 @@ export function AuthProvider({ children }) {
     setStatus('anonymous');
   }
 
+  const refreshUser = useCallback(async () => {
+    const { data } = await api.get('/users/me');
+    setUser(data.user);
+    setStatus('authenticated');
+    return data.user;
+  }, []);
+
+  const updateProfile = useCallback(async (profile) => {
+    const { data } = await api.patch('/users/me', profile);
+    setUser(data.user);
+    return data.user;
+  }, []);
+
+  const syncUser = useCallback((nextUser) => {
+    setUser(nextUser);
+    setStatus('authenticated');
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, status, register, login, logout }}>
+    <AuthContext.Provider value={{ user, status, register, login, logout, refreshUser, updateProfile, syncUser }}>
       {children}
     </AuthContext.Provider>
   );
