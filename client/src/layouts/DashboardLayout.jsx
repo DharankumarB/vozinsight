@@ -89,8 +89,9 @@ export default function DashboardLayout() {
             <span><strong>Personal workspace</strong><small>Your private space</small></span>
           </div>
           <Link className="company-lockup" to="/about" aria-label="About VozLook Studios">
-            <span>VOZINSIGHT</span>
-            <small>A VozLook Studios product</small>
+            <img src="/vozlook-studios-logo.png" alt="" />
+            <span>VozLook Studios</span>
+            <small>Imagine. Design. Build. Impact.</small>
           </Link>
         </div>
       </aside>

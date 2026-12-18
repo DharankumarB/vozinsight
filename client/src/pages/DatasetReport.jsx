@@ -231,7 +231,7 @@ export default function DatasetReport() {
       <header className="report-cover report-card">
         <div className="report-brand-row">
           <img className="report-brand-logo" src="/vozinsight-logo.png" alt="VOZINSIGHT" />
-          <span className="report-company">A VozLook Studios Product</span>
+          <span className="report-company"><img src="/vozlook-studios-logo.png" alt="" />A VozLook Studios Product</span>
         </div>
         <div className="eyebrow report-eyebrow">DATA INTELLIGENCE REPORT</div>
         <h1>{dataset.name}</h1>
@@ -352,7 +352,7 @@ export default function DatasetReport() {
 
       <footer className="report-footer">
         <span>VOZINSIGHT · Turn Data Into Decisions.</span>
-        <span>A Product by VozLook Studios · © 2026 VozLook Studios. All rights reserved.</span>
+        <span>© 2026 VozLook Studios. All rights reserved.</span>
       </footer>
     </div>
   );

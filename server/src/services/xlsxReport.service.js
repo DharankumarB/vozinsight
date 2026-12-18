@@ -80,12 +80,20 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
   executive.getColumn(3).width = 3;
   executive.getColumn(4).width = 12;
   executive.getColumn(5).width = 12;
+  executive.getColumn(6).width = 7;
+  executive.getColumn(7).width = 7;
   const logo = await readFile(new URL('../assets/vozinsight-logo.png', import.meta.url));
   const logoId = workbook.addImage({
     base64: `data:image/png;base64,${logo.toString('base64')}`,
     extension: 'png',
   });
-  executive.addImage(logoId, { tl: { col: 3.1, row: 0.1 }, br: { col: 4.9, row: 3.8 } });
+  executive.addImage(logoId, { tl: { col: 3.1, row: 0.1 }, ext: { width: 72, height: 72 } });
+  const parentLogo = await readFile(new URL('../assets/vozlook-studios-logo.png', import.meta.url));
+  const parentLogoId = workbook.addImage({
+    base64: `data:image/png;base64,${parentLogo.toString('base64')}`,
+    extension: 'png',
+  });
+  executive.addImage(parentLogoId, { tl: { col: 5.15, row: 1 }, ext: { width: 38, height: 42 } });
   executive.addRow(['Rows in dataset', summary.totalRows]);
   executive.addRow(['Columns', summary.totalColumns]);
   executive.addRow(['Data health score', valueOrUnavailable(dataset.healthScore)]);
