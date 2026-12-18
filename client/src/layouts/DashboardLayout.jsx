@@ -10,6 +10,7 @@ const navigation = [
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
   const location = useLocation();
+  const breadcrumbTitle = location.pathname === '/about' ? 'About VOZINSIGHT' : 'Overview';
   const profileMenuRef = useRef(null);
   const profileTriggerRef = useRef(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -98,7 +99,7 @@ export default function DashboardLayout() {
 
       <div className="main-column">
         <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-divider">/</span> Overview</div>
+          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-divider">/</span> {breadcrumbTitle}</div>
           <div className="topbar-right">
             <span className="connection-indicator"><i /> Local environment</span>
             <div className="profile-menu-anchor" ref={profileMenuRef} onKeyDown={handleProfileMenuKeyDown}>

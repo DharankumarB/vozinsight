@@ -6,12 +6,15 @@ import { AuthContext } from '../context/AuthContext.jsx';
 
 afterEach(cleanup);
 
-function renderLayout() {
+function renderLayout(initialPath = '/') {
   const logout = vi.fn().mockResolvedValue(undefined);
   render(
     <AuthContext.Provider value={{ user: { name: 'Riley Chen', email: 'riley@example.com' }, logout }}>
-      <MemoryRouter initialEntries={['/']}>
-        <Routes><Route element={<DashboardLayout />}><Route path="/" element={<h1>Overview</h1>} /></Route></Routes>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes><Route element={<DashboardLayout />}>
+          <Route path="/" element={<h1>Overview</h1>} />
+          <Route path="/about" element={<h1>About page</h1>} />
+        </Route></Routes>
       </MemoryRouter>
     </AuthContext.Provider>,
   );
@@ -19,6 +22,11 @@ function renderLayout() {
 }
 
 describe('DashboardLayout profile menu', () => {
+  it('labels the About route in the workspace breadcrumb', () => {
+    renderLayout('/about');
+    expect(screen.getByText('About VOZINSIGHT')).toBeTruthy();
+  });
+
   it('opens by click, exposes profile actions, and returns focus after Escape', () => {
     renderLayout();
     const trigger = screen.getByRole('button', { name: 'Open profile menu for Riley Chen' });
