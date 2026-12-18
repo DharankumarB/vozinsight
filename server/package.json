@@ -21,7 +21,6 @@
     "multer": "^2.5.0",
     "papaparse": "^5.7.2",
     "unzipper": "^0.12.5",
-    "uuid": "^14.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
