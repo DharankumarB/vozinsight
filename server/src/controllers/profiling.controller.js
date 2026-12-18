@@ -42,6 +42,8 @@ function profileResponse(dataset) {
     profiledAt: dataset.profiledAt,
     summary: dataset.profilingSummary,
     columns: dataset.columnMetadata,
+    insights: dataset.insights || [],
+    relationships: dataset.relationships || [],
     healthScore: dataset.healthScore,
     scoreBreakdown: dataset.scoreBreakdown,
   };

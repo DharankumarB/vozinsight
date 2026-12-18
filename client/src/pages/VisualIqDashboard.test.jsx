@@ -12,7 +12,8 @@ vi.mock('recharts', () => {
   const Mock = ({ children }) => <div>{children}</div>;
   return {
     Bar: Mock, BarChart: Mock, CartesianGrid: Mock, Cell: Mock, Line: Mock,
-    LineChart: Mock, ResponsiveContainer: Mock, Tooltip: Mock, XAxis: Mock, YAxis: Mock,
+    LineChart: Mock, Pie: Mock, PieChart: Mock, ResponsiveContainer: Mock,
+    Scatter: Mock, ScatterChart: Mock, Tooltip: Mock, XAxis: Mock, YAxis: Mock,
   };
 });
 

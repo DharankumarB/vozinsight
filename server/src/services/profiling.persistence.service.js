@@ -20,6 +20,9 @@ export async function profileStoredDataset({ datasetId, dataset: suppliedDataset
   dataset.healthScore = profile.healthScore;
   dataset.scoreBreakdown = profile.scoreBreakdown;
   dataset.columnMetadata = profile.columns;
+  dataset.insights = profile.insights;
+  dataset.relationships = profile.relationships;
+  dataset.status = 'ready';
   dataset.profiledAt = profiledAt;
   await dataset.save();
 

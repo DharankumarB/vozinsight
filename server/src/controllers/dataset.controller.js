@@ -5,6 +5,7 @@ import {
   deleteDataset,
   getDataset,
   getDatasetRows,
+  getWorkbookSheets,
   listDatasets,
 } from '../services/dataset.service.js';
 import { buildQuestionSuggestions } from '../services/questionMatcher.js';
@@ -12,6 +13,8 @@ import { buildQuestionSuggestions } from '../services/questionMatcher.js';
 const nameSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
 });
+
+const worksheetSchema = z.string().trim().min(1).max(31).optional();
 
 const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -40,13 +43,21 @@ function notFoundError() {
 export async function uploadDataset(request, response) {
   const nameResult = nameSchema.safeParse({ name: request.body?.name });
   if (!nameResult.success) throw validationError(nameResult.error);
+  const worksheetResult = worksheetSchema.safeParse(request.body?.worksheet);
+  if (!worksheetResult.success) throw validationError(worksheetResult.error);
 
   const result = await createDataset({
     ownerId: request.authUserId,
     requestedName: nameResult.data.name,
     file: request.file,
+    worksheet: worksheetResult.data,
   });
   response.status(201).json({ success: true, ...result });
+}
+
+export async function listWorkbookSheets(request, response) {
+  const sheets = await getWorkbookSheets(request.file);
+  response.json({ success: true, sheets });
 }
 
 export async function listOwnedDatasets(request, response) {

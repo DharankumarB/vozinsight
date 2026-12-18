@@ -6,7 +6,18 @@ import { openDatasetCsvExport } from '../services/csvExport.service.js';
 
 const exportQuerySchema = z.object({
   format: z.enum(['csv']).default('csv'),
-}).strict();
+  startDate: z.string().date().optional(),
+  endDate: z.string().date().optional(),
+  dateColumn: z.string().trim().min(1).max(100).optional(),
+}).strict()
+  .refine((query) => (!query.startDate && !query.endDate) || Boolean(query.dateColumn), {
+    message: 'Select a date column when filtering the CSV export.',
+    path: ['dateColumn'],
+  })
+  .refine((query) => !query.startDate || !query.endDate || query.startDate <= query.endDate, {
+    message: 'Start date must be on or before end date.',
+    path: ['startDate'],
+  });
 
 function notFoundError() {
   const error = new Error('Dataset not found.');
@@ -15,7 +26,9 @@ function notFoundError() {
 }
 
 function validationError(error) {
-  const responseError = new Error('Only CSV dataset export is supported.');
+  const responseError = new Error(error.flatten().fieldErrors.format
+    ? 'Only CSV dataset export is supported.'
+    : 'Please check the CSV export options.');
   responseError.statusCode = 400;
   responseError.details = error.flatten().fieldErrors;
   return responseError;
@@ -30,6 +43,7 @@ export async function exportDataset(request, response) {
   const file = await openDatasetCsvExport({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
+    ...parsed.data,
   });
   if (!file) throw notFoundError();
 

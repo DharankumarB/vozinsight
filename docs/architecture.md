@@ -8,7 +8,7 @@
 
 ## 1. High-Level Architecture
 
-VOZINSIGHT is a full-stack CSV business analytics application built with a React/Vite frontend, an Express 5 REST API, and MongoDB persistence via Mongoose.
+VOZINSIGHT is a general-purpose dataset analytics application built with a React/Vite frontend, an Express 5 REST API, and MongoDB persistence via Mongoose.
 
 ```mermaid
 flowchart TD
@@ -79,11 +79,12 @@ Three Mongoose models store all application data:
 
 ## 6. Dataset Upload & Storage Flow
 
-1. Client sends `multipart/form-data` (`file` + optional `name`) to `POST /api/datasets`.
-2. `multer` (`memoryStorage`) enforces `MAX_CSV_FILE_SIZE_BYTES` (default 10 MiB) and checks the supported CSV/XLSX extension and MIME type.
-3. `dataset.service.js` parses UTF-8 CSV with `papaparse` or XLSX with ExcelJS, validates headers and rows, and enforces `MAX_CSV_ROWS` (default 100,000) and `MAX_CSV_COLUMNS` (default 200). Legacy XLS is rejected.
-4. Creates `Dataset` document, then inserts `DatasetRow` documents in batches. If any batch fails, the `Dataset` and any inserted `DatasetRow` documents are rolled back.
-5. Triggers DataCore profiling and persists `profilingSummary`, `healthScore`, `scoreBreakdown`, `columnMetadata`, and `profiledAt` on the `Dataset`.
+1. For Excel files, the client uploads the workbook to `POST /api/datasets/workbook-sheets`, then lets the user select a worksheet before upload.
+2. The client sends `multipart/form-data` (`file`, optional `name`, and optional `worksheet`) to `POST /api/datasets`.
+3. `multer` (`memoryStorage`) enforces `MAX_CSV_FILE_SIZE_BYTES` (default 10 MiB). CSV is parsed with PapaParse; XLSX is parsed with ExcelJS; legacy XLS is parsed with `@e965/xlsx`.
+4. Header normalization preserves non-empty names, generates names for blank headers, disambiguates duplicates case-insensitively, pads missing trailing cells, and adds generated columns rather than dropping extra cell values. A simple leading-title/header heuristic is applied.
+5. Creates a `processing` Dataset and inserts `DatasetRow` documents in batches. If insertion or analysis fails, the Dataset and inserted rows are rolled back.
+6. Triggers DataCore profiling and marks the Dataset `ready` only after persisting `profilingSummary`, `healthScore`, `scoreBreakdown`, `columnMetadata`, calculated findings, and `profiledAt`.
 
 ---
 
@@ -93,7 +94,8 @@ Three Mongoose models store all application data:
   - Excludes missing cells (`null`, `undefined`, empty/whitespace-only strings).
   - Detects `boolean` (`true`/`false`), `date` (ISO, `YYYY/MM/DD`, slash dates, English month-name dates), `number` (strict finite numbers), or `string`. Multiple meaningful types mark the column `mixed`.
   - Identifier heuristic: column names like `customerId`, `sku`, `code`, or numeric values with leading zeroes are treated as identifier-like strings rather than numeric metrics.
-- Computes per-column statistics (min, max, mean, median, top 5 categories, unique count, missing count) and duplicate row count (stable serialization of all columns).
+- Computes numeric statistics (min, max, sum, mean, median, standard deviation, IQR outliers, and a histogram); categorical frequencies/percentages; date ranges and daily/weekly/monthly row-count trends; missing values; duplicate records; and deterministic factual findings.
+- Distinguishes long-form text from categories heuristically. Without a source schema, type inconsistencies and statistical outliers are warnings, not business-rule violations.
 - Computes **Data Health Score**: `100 - missingPenalty - duplicatePenalty - mixedTypePenalty` (weights: 40 missing, 30 duplicate, 30 mixed-type), clamped to `0–100` and rounded to 2 decimals.
 
 ---
@@ -126,4 +128,4 @@ Three Mongoose models store all application data:
 
 - **Print-Ready Report:** `DatasetReport.jsx` reuses the owner-scoped DataCore profile, VisualIQ dashboard, and InsightAI endpoints to render a structured, print-friendly executive report.
 - **Streaming CSV Export:** `GET /api/datasets/:datasetId/export` (`export.controller.js` + `csvExport.service.js`) streams `DatasetRow` documents from MongoDB in `rowIndex` order using a cursor, sanitizes cells against spreadsheet formula injection (prefixing leading `=`, `+`, `-`, `@`, `\t`, `\r` with `'`), and streams RFC-4180 CSV with `Content-Disposition: attachment`.
-- **XLSX Analysis Export:** `GET /api/datasets/:datasetId/report.xlsx` streams an ExcelJS workbook with analysis worksheets and the original rows. Optional date bounds filter VisualIQ metrics; saved quality/statistics and InsightAI remain full-dataset scope and are labelled.
+- **XLSX Analysis Export:** `GET /api/datasets/:datasetId/report.xlsx` generates branded executive, overview, numeric, categorical, quality, findings, data-quality follow-up, trends, and processed-data worksheets. Follow-ups are derived only from measured quality flags. Optional date bounds filter VisualIQ metrics/trends and processed rows; saved quality profiles and InsightAI remain full-dataset scope and are labelled.

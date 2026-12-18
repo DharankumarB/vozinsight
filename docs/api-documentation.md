@@ -50,14 +50,21 @@
 
 ## 3. Dataset & Upload Endpoints
 
+### `POST /api/datasets/workbook-sheets`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, rate limited).
+- **Content-Type:** `multipart/form-data` with a required `.xls` or `.xlsx` `file`.
+- **Response (`200 OK`):** `{ "success": true, "sheets": ["Sheet1", "..."] }`.
+- **Errors:** `400` (empty or unreadable worksheet), `401`, `415` (unsupported or mismatched workbook), `429`.
+
 ### `POST /api/datasets`
 - **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, Rate limited: 10 requests / 15 min per IP)
 - **Content-Type:** `multipart/form-data`
 - **Form Fields:**
-  - `file` (required): UTF-8 CSV or `.xlsx` workbook (max `MAX_CSV_FILE_SIZE_BYTES`, default 10 MiB). Legacy `.xls` is not supported.
+  - `file` (required): UTF-8 CSV or `.xls`/`.xlsx` workbook (max `MAX_CSV_FILE_SIZE_BYTES`, default 10 MiB).
   - `name` (optional): Custom dataset name (defaults to filename).
-- **Response (`201 Created`):** Returns created dataset metadata and DataCore summary.
-- **Errors:** `400` (empty/malformed file, invalid headers, row/column limits exceeded), `401` (unauthorized), `415` (unsupported file type), `429` (rate limit).
+  - `worksheet` (optional): Selected worksheet name for Excel files; defaults to the first sheet if omitted.
+- **Response (`201 Created`):** Returns dataset metadata, saved profile, quality score, and calculated findings. A Dataset is marked `ready` only after analysis completes.
+- **Errors:** `400` (empty/uninterpretable file, malformed CSV, invalid worksheet, or invalid row/column limits), `401`, `413` (file/row/column size limit), `415` (unsupported file type), `429`.
 
 ### `GET /api/datasets`
 - **Auth:** Required (`requireAuth`)
@@ -92,7 +99,7 @@
 
 ### `GET /api/datasets/:datasetId/profile`
 - **Auth:** Required (`requireAuth`, owner-scoped)
-- **Response (`200 OK`):** Complete column profile (`columnMetadata`, `profilingSummary`, `healthScore`, `scoreBreakdown`, `profiledAt`).
+- **Response (`200 OK`):** Complete column profile (`columnMetadata`, `profilingSummary`, deterministic `insights`, `healthScore`, `scoreBreakdown`, `profiledAt`). Numeric columns include median, standard deviation, IQR bounds/outlier count, and histogram bins; categorical columns include capped frequencies and percentages; date columns include ranges and capped daily/weekly/monthly row-count trends.
 - **Errors:** `401`, `404`.
 
 ### `GET /api/datasets/:datasetId/quality`
@@ -114,10 +121,11 @@
 - **Query Params:**
   - `metric` (optional numeric column name)
   - `category` (optional categorical column name)
-  - `date` (optional date column name)
+  - `dateColumn` (optional date column name)
   - `period` (`day` | `month` | `year`, default `month`)
-  - `categoryFilter` (optional exact category value)
-- **Response (`200 OK`):** Server-computed KPIs (`total`, `average`, `validMetricCount`, `recordCount`), `categoryBreakdown` (max 10 bars), `timeSeries`, and available dimension selectors.
+  - `filterValue` (optional exact category value)
+  - `startDate` / `endDate` (`YYYY-MM-DD`; require a profiled date column)
+- **Response (`200 OK`):** Server-computed KPIs, category frequency and metric comparisons, time series, a numeric histogram, paired numeric samples for scatter plots when available, and dimension selectors.
 - **Errors:** `400` (invalid column selection or period), `401`, `404`.
 
 ---
@@ -136,12 +144,12 @@
 
 ### `GET /api/datasets/:datasetId/export`
 - **Auth:** Required (`requireAuth`, owner-scoped, Rate limited: 20 requests / 15 min per IP)
-- **Query Params:** `format` (optional, must be `csv` if provided).
+- **Query Params:** `format` (optional, must be `csv` if provided); optional `dateColumn` with `startDate` and/or `endDate` (`YYYY-MM-DD`) to export only rows in the selected range. A date column is required when a date bound is supplied.
 - **Response (`200 OK`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="<safe-name>.csv"`. Streams rows in `rowIndex` order with spreadsheet formula-injection neutralization.
 - **Errors:** `400` (unsupported format or invalid ID), `401`, `404`, `429` (rate limit).
 
 ### `GET /api/datasets/:datasetId/report.xlsx`
 - **Auth:** Required (`requireAuth`, owner-scoped, rate limited).
 - **Query Params:** `startDate` and/or `endDate` in `YYYY-MM-DD`, `dateColumn` (profiled date column, required when a date bound is supplied), and optional `period` (`day` | `month` | `year`).
-- **Response (`200 OK`):** Streamed XLSX workbook with analysis sheets and an `Original Dataset` worksheet.
+- **Response (`200 OK`):** XLSX report with `Executive Summary`, `Dataset Overview`, `Numeric Analysis`, `Categorical Analysis`, `Data Quality`, `Insights`, `Recommendations`, and `Processed Data` sheets (plus KPI/trend tabs). Recommendations are generated only from measured quality flags. Date bounds filter dashboard results and processed rows; full-profile quality statistics and InsightAI findings remain full-dataset.
 - **Errors:** `400` (invalid or reversed date bounds), `401` (unauthorized), `404` (not found or not owned), `409` (profile unavailable).

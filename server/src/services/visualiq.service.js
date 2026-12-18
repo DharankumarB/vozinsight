@@ -67,7 +67,8 @@ function validDateParts(year, month, day) {
     && date.getUTCDate() === day;
 }
 
-function dateValue(value) {
+export function dateValue(value) {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
   if (!isDateValue(value)) return null;
   const text = value.trim();
   const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
@@ -127,7 +128,9 @@ function chooseMetric(columns) {
 
 function chooseCategory(columns) {
   return columns
-    .filter((column) => ['string', 'boolean'].includes(column.type) && column.uniqueCount > 0)
+    .filter((column) => ['string', 'boolean'].includes(column.type)
+      && column.semanticType !== 'text'
+      && column.uniqueCount > 0)
     .filter((column) => column.isIdentifier !== true)
     .sort((left, right) =>
       Math.abs((left.uniqueCount || 0) - 8) - Math.abs((right.uniqueCount || 0) - 8)
@@ -143,11 +146,21 @@ function chooseDate(columns) {
       || left.name.localeCompare(right.name, 'en'))[0]?.name || null;
 }
 
+function chooseComparisonMetric(columns, metric) {
+  return columns
+    .filter((column) => column.type === 'number' && column.isIdentifier !== true && column.name !== metric)
+    .sort((left, right) =>
+      (right.numericStatistics?.count || 0) - (left.numericStatistics?.count || 0)
+      || left.name.localeCompare(right.name, 'en'))[0]?.name || null;
+}
+
 function validateSelection(dataset, query) {
   const columns = Array.isArray(dataset.columnMetadata) ? dataset.columnMetadata : [];
   const metricOptions = columns.filter((column) => column.type === 'number' && column.isIdentifier !== true);
   const categoryOptions = columns.filter((column) =>
-    ['string', 'boolean'].includes(column.type) && column.uniqueCount > 0 && column.isIdentifier !== true);
+    ['string', 'boolean'].includes(column.type)
+      && column.semanticType !== 'text'
+      && column.uniqueCount > 0 && column.isIdentifier !== true);
   const dateOptions = columns.filter((column) => column.type === 'date' && column.uniqueCount > 0);
 
   const metric = query.metric === 'none' ? null : query.metric ?? chooseMetric(columns);
@@ -201,7 +214,9 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
   const selected = validateSelection(dataset, query);
   const columnMetadata = dataset.columnMetadata;
   const categoryType = selected.categoryType;
+  const comparisonMetric = selected.metric ? chooseComparisonMetric(columnMetadata, selected.metric) : null;
   const categoryCounts = new Map();
+  const categoryMetricGroups = new Map();
   const filterValue = selected.filterValue;
   const trendSums = new Map();
   let includedRecordCount = 0;
@@ -212,6 +227,8 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
   let average = 0;
   let topCategory = null;
   const filterOptions = new Map();
+  const scatterPoints = [];
+  const scatterStride = Math.max(1, Math.ceil(dataset.rowCount / 200));
 
   const rowCursor = DatasetRow.find({ datasetId: dataset._id })
     .select('rowData')
@@ -264,11 +281,36 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
         trendSums.set(key, Number.isFinite(nextSum) ? nextSum : null);
       }
     }
+    if (rowCategory !== null && numeric !== null) {
+      const group = categoryMetricGroups.get(rowCategory) || { sum: 0, count: 0, sumIsFinite: true };
+      group.count += 1;
+      if (group.sumIsFinite) {
+        const nextSum = group.sum + numeric;
+        if (Number.isFinite(nextSum)) group.sum = nextSum;
+        else group.sumIsFinite = false;
+      }
+      categoryMetricGroups.set(rowCategory, group);
+    }
+    if (comparisonMetric && numeric !== null) {
+      const comparisonValue = numericValue(row[comparisonMetric]);
+      if (comparisonValue !== null && ((includedRecordCount - 1) % scatterStride === 0)) {
+        scatterPoints.push({ x: numeric, y: comparisonValue });
+      }
+    }
   }
 
   const sortedCategories = sortableCategoryCounts(categoryCounts);
   topCategory = sortedCategories[0] || null;
   const categoryBreakdown = chartCategories(categoryCounts);
+  const categoryMetricBreakdown = [...categoryMetricGroups.entries()]
+    .map(([value, group]) => ({
+      value,
+      sum: group.sumIsFinite ? group.sum : null,
+      count: group.count,
+    }))
+    .sort((left, right) => (right.sum ?? -Infinity) - (left.sum ?? -Infinity)
+      || left.value.localeCompare(right.value, 'en'))
+    .slice(0, CATEGORY_CHART_LIMIT);
   const timeTrend = [...trendSums.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([period, sum]) => ({ period, sum }));
@@ -310,6 +352,18 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
     },
     categoryBreakdown,
     categoryBreakdownTitle: selected.category ? `${selected.category} record count` : null,
+    categoryMetricBreakdown,
+    categoryMetricBreakdownTitle: selected.category && selected.metric
+      ? `${selected.metric} by ${selected.category}`
+      : null,
+    metricDistribution: columnMetadata.find((column) => column.name === selected.metric)
+      ?.numericStatistics?.distribution || [],
+    scatterComparison: comparisonMetric ? {
+      xName: selected.metric,
+      yName: comparisonMetric,
+      points: scatterPoints,
+      pointsSampled: scatterStride > 1,
+    } : null,
     timeTrend,
     timeTrendTitle: selected.metric && selected.dateColumn
       ? `${selected.metric} by ${selected.period}`

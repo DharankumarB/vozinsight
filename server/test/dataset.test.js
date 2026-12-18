@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import ExcelJS from 'exceljs';
+import XLSX from '@e965/xlsx';
 import app from '../src/app.js';
 import Dataset from '../src/models/Dataset.js';
 import DatasetRow from '../src/models/DatasetRow.js';
@@ -65,6 +66,7 @@ function uploadCsv(user, csv, filename = 'report.csv') {
       filename,
       contentType: filename.endsWith('.csv') ? 'text/csv'
         : filename.endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : filename.endsWith('.xls') ? 'application/vnd.ms-excel'
           : 'text/plain',
     });
 }
@@ -94,8 +96,10 @@ test('uploads valid CSV, trims headers, stores rows separately, and returns a su
   assert.equal(response.body.dataset.name, 'Quarterly Sales');
   assert.equal(response.body.dataset.originalFileName, 'report.csv');
   assert.equal(response.body.dataset.rowCount, 2);
+  assert.equal(response.body.dataset.status, 'ready');
   assert.equal(response.body.dataset.healthScore, 100);
   assert.ok(response.body.dataset.profiledAt);
+  assert.ok(response.body.dataset.insights.some((insight) => insight.title === 'Numeric range in Revenue'));
   assert.equal(response.body.upload.columnCount, 2);
   const savedProfile = await Dataset.findById(response.body.dataset.id);
   assert.equal(savedProfile.profilingSummary.totalRows, 2);
@@ -140,6 +144,7 @@ test('serves persisted profiles and quality only to the dataset owner and suppor
     .expect(200);
   assert.equal(profileResponse.body.profile.healthScore, 100);
   assert.equal(profileResponse.body.profile.columns[0].numericStatistics.sum, 30);
+  assert.ok(profileResponse.body.profile.insights.some((insight) => insight.title === 'Numeric range in amount'));
 
   const qualityResponse = await request(app)
     .get(`/api/datasets/${datasetId}/quality`)
@@ -195,6 +200,64 @@ test('accepts and profiles a valid XLSX upload', async () => {
   assert.equal(response.body.dataset.healthScore, 100);
 });
 
+test('discovers and analyzes the selected worksheet while retaining Excel cell types', async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet('Cover').addRow(['Workbook cover']);
+  const sheet = workbook.addWorksheet('Measurements');
+  sheet.addRows([
+    ['Reading', 'Enabled', 'Recorded at'],
+    [12.5, true, new Date('2024-01-02T00:00:00.000Z')],
+    [8, false, new Date('2024-01-03T00:00:00.000Z')],
+  ]);
+  const content = Buffer.from(await workbook.xlsx.writeBuffer());
+  const sheetsResponse = await request(app)
+    .post('/api/datasets/workbook-sheets')
+    .set('Cookie', authCookie(owner))
+    .attach('file', content, {
+      filename: 'measurements.xlsx',
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    .expect(200);
+  assert.deepEqual(sheetsResponse.body.sheets, ['Cover', 'Measurements']);
+
+  const uploaded = await request(app)
+    .post('/api/datasets')
+    .set('Cookie', authCookie(owner))
+    .field('worksheet', 'Measurements')
+    .attach('file', content, {
+      filename: 'measurements.xlsx',
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    .expect(201);
+  const rows = await DatasetRow.find({ datasetId: uploaded.body.dataset.id }).sort({ rowIndex: 1 }).lean();
+  assert.equal(rows[0].rowData.Reading, 12.5);
+  assert.equal(rows[0].rowData.Enabled, true);
+  assert.ok(rows[0].rowData['Recorded at'] instanceof Date);
+  assert.equal(uploaded.body.dataset.columnMetadata.find((column) => column.name === 'Recorded at').type, 'date');
+});
+
+test('accepts legacy XLS workbooks', async () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Notes']]), 'Cover');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Name', 'Value'],
+    ['First', 5],
+    ['Second', 9],
+  ]), 'Legacy data');
+  const content = XLSX.write(workbook, { bookType: 'xls', type: 'buffer' });
+  const preview = await request(app)
+    .post('/api/datasets/workbook-sheets')
+    .set('Cookie', authCookie(owner))
+    .attach('file', content, { filename: 'legacy.xls', contentType: 'application/vnd.ms-excel' })
+    .expect(200);
+  assert.deepEqual(preview.body.sheets, ['Cover', 'Legacy data']);
+  const response = await uploadCsv(owner, content, 'legacy.xls')
+    .field('worksheet', 'Legacy data')
+    .expect(201);
+  assert.deepEqual(response.body.dataset.columns, ['Name', 'Value']);
+  assert.equal(response.body.dataset.rowCount, 2);
+});
+
 test('rejects unsupported MIME types even when the file is named .csv', async () => {
   const response = await request(app)
     .post('/api/datasets')
@@ -207,14 +270,12 @@ test('rejects unsupported MIME types even when the file is named .csv', async ()
   assert.equal(response.body.success, false);
 });
 
-test('rejects empty files, header-only CSV, empty or duplicate headers, malformed CSV, and uneven rows', async () => {
+test('rejects empty files, header-only CSV, malformed CSV, and datasets without data rows', async () => {
   const invalidFiles = [
     { content: Buffer.alloc(0), message: /empty/ },
     { content: 'name,amount', message: /at least one data row/ },
-    { content: 'name,,amount\nx,y,z', message: /cannot be empty/ },
-    { content: 'Name, name \nx,y', message: /must be unique/ },
     { content: 'name,amount\n"unclosed,1', message: /malformed/ },
-    { content: 'name,amount\nx,1\nonly-one-cell', message: /inconsistent/ },
+    { content: ', \n', message: /recognizable header row|at least one data row/ },
   ];
 
   for (const invalidFile of invalidFiles) {
@@ -224,6 +285,54 @@ test('rejects empty files, header-only CSV, empty or duplicate headers, malforme
   }
   assert.equal(await Dataset.countDocuments(), 0);
   assert.equal(await DatasetRow.countDocuments(), 0);
+});
+
+test('generates safe names for blank and duplicate headers without losing ragged row values', async () => {
+  const response = await uploadCsv(owner, 'Name,, name ,\t\nAda,1,Grace\nBob,2,Linus,extra\n').expect(201);
+  assert.deepEqual(response.body.dataset.columns, ['Name', 'Column 2', 'name (2)', 'Column 4']);
+  assert.equal(response.body.dataset.rowCount, 2);
+  const rows = await DatasetRow.find({ datasetId: response.body.dataset.id }).sort({ rowIndex: 1 }).lean();
+  assert.deepEqual(rows[0].rowData, {
+    Name: 'Ada',
+    'Column 2': '1',
+    'name (2)': 'Grace',
+    'Column 4': '',
+  });
+  assert.deepEqual(rows[1].rowData, {
+    Name: 'Bob',
+    'Column 2': '2',
+    'name (2)': 'Linus',
+    'Column 4': 'extra',
+  });
+
+  const anonymousHeaders = await uploadCsv(owner, ',,\n1,2,3\n').expect(201);
+  assert.deepEqual(anonymousHeaders.body.dataset.columns, ['Column 1', 'Column 2', 'Column 3']);
+  const anonymousSingleColumn = await uploadCsv(owner, '\nAlice\nBob\n').expect(201);
+  assert.deepEqual(anonymousSingleColumn.body.dataset.columns, ['Column 1']);
+  assert.equal(anonymousSingleColumn.body.dataset.rowCount, 2);
+
+  const raggedColumn = await uploadCsv(owner, 'Name\nAda,1\nBob,2\n').expect(201);
+  assert.deepEqual(raggedColumn.body.dataset.columns, ['Name', 'Column 2']);
+  assert.equal(raggedColumn.body.dataset.rowCount, 2);
+
+  const generatedNameCollision = await uploadCsv(owner, 'Name,,Column 2\nA,B,C\n').expect(201);
+  assert.deepEqual(generatedNameCollision.body.dataset.columns, ['Name', 'Column 2 (2)', 'Column 2']);
+});
+
+test('detects a title row above a likely tabular header', async () => {
+  const response = await uploadCsv(owner, 'Monthly Report\nRegion,Amount\nNorth,12\nSouth,15\n').expect(201);
+  assert.deepEqual(response.body.dataset.columns, ['Region', 'Amount']);
+  assert.equal(response.body.dataset.rowCount, 2);
+});
+
+test('preserves unusual non-empty column names through upload and CSV export', async () => {
+  const uploaded = await uploadCsv(owner, '"Order #","Margin, %",A-B\n001,2.5,ok\n').expect(201);
+  assert.deepEqual(uploaded.body.dataset.columns, ['Order #', 'Margin, %', 'A-B']);
+  const exported = await request(app)
+    .get(`/api/datasets/${uploaded.body.dataset.id}/export`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.equal(exported.text, 'Order #,"Margin, %",A-B\r\n001,2.5,ok\r\n');
 });
 
 test('enforces configured column, row, and file-size limits', async () => {
@@ -511,6 +620,43 @@ test('calculates VisualIQ KPIs, category counts, and monthly trend from stored r
     .expect(400);
 });
 
+test('builds category-metric comparisons, numeric distributions, and sampled scatter data when supported', async () => {
+  const dataset = await Dataset.create({
+    ownerId: owner._id,
+    name: 'Two-metric dataset',
+    originalFileName: 'metrics.csv',
+    columns: ['amount', 'cost', 'region'],
+    rowCount: 3,
+    profiledAt: new Date(),
+    columnMetadata: [
+      { name: 'amount', type: 'number', isIdentifier: false, numericStatistics: { count: 3, distribution: [{ from: 1, to: 5, count: 3 }] } },
+      { name: 'cost', type: 'number', isIdentifier: false, numericStatistics: { count: 3, distribution: [{ from: 2, to: 8, count: 3 }] } },
+      { name: 'region', type: 'string', semanticType: 'categorical', isIdentifier: false, uniqueCount: 2 },
+    ],
+  });
+  await DatasetRow.insertMany([
+    { datasetId: dataset._id, rowIndex: 0, rowData: { amount: '2', cost: '4', region: 'North' } },
+    { datasetId: dataset._id, rowIndex: 1, rowData: { amount: '3', cost: '6', region: 'North' } },
+    { datasetId: dataset._id, rowIndex: 2, rowData: { amount: '5', cost: '8', region: 'South' } },
+  ]);
+
+  const response = await request(app)
+    .get(`/api/datasets/${dataset._id}/dashboard?metric=amount`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.deepEqual(response.body.data.categoryMetricBreakdown, [
+    { value: 'North', sum: 5, count: 2 },
+    { value: 'South', sum: 5, count: 1 },
+  ]);
+  assert.deepEqual(response.body.data.metricDistribution, [{ from: 1, to: 5, count: 3 }]);
+  assert.deepEqual(response.body.data.scatterComparison, {
+    xName: 'amount',
+    yName: 'cost',
+    points: [{ x: 2, y: 4 }, { x: 3, y: 6 }, { x: 5, y: 8 }],
+    pointsSampled: false,
+  });
+});
+
 test('keeps an overflowing time-trend bucket unavailable instead of resuming its sum', async () => {
   const dataset = await Dataset.create({
     ownerId: owner._id,
@@ -748,6 +894,29 @@ test('exports authenticated original CSV with ordered headers and rows, escaping
     + "South,plain text,' \t=1+1,+5\r\n");
 });
 
+test('exports rows within a selected date range and rejects non-date filter columns', async () => {
+  const uploaded = await uploadCsv(owner, [
+    'recorded,amount',
+    '2024-01-01,10',
+    '2024-01-15,20',
+    '2024-02-01,30',
+  ].join('\n')).expect(201);
+  const response = await request(app)
+    .get(`/api/datasets/${uploaded.body.dataset.id}/export?dateColumn=recorded&startDate=2024-01-10&endDate=2024-01-31`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.equal(response.text, 'recorded,amount\r\n2024-01-15,20\r\n');
+
+  await request(app)
+    .get(`/api/datasets/${uploaded.body.dataset.id}/export?dateColumn=amount&startDate=2024-01-10`)
+    .set('Cookie', authCookie(owner))
+    .expect(400);
+  await request(app)
+    .get(`/api/datasets/${uploaded.body.dataset.id}/export?startDate=2024-01-10`)
+    .set('Cookie', authCookie(owner))
+    .expect(400);
+});
+
 test('validates export format and hides missing or malformed dataset ids', async () => {
   const validId = new mongoose.Types.ObjectId().toString();
   await request(app)
@@ -764,8 +933,8 @@ test('validates export format and hides missing or malformed dataset ids', async
     .expect(404);
 });
 
-test('exports a formatted Excel analysis report with real profile results and original rows', async () => {
-  const upload = await uploadCsv(owner, 'region,amount,date\nNorth,10,2024-01-10\nSouth,20,2024-02-10', 'revenue.csv').expect(201);
+test('exports a formatted Excel analysis report with real profile results and processed rows', async () => {
+  const upload = await uploadCsv(owner, 'region,amount,date\nNorth,10,2024-01-10\nSouth,,2024-02-10', 'revenue.csv').expect(201);
   const datasetId = upload.body.dataset.id;
   await request(app).get(`/api/datasets/${datasetId}/report.xlsx`).expect(401);
   await request(app).get(`/api/datasets/${datasetId}/report.xlsx`).set('Cookie', authCookie(otherUser)).expect(404);
@@ -783,14 +952,18 @@ test('exports a formatted Excel analysis report with real profile results and or
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(response.body);
   assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), [
-    'Executive Summary', 'KPI Analysis', 'Data Quality', 'Statistical Analysis',
-    'Category Analysis', 'Trends and Insights', 'Recommendations', 'Original Dataset',
+    'Executive Summary', 'Dataset Overview', 'KPI Analysis', 'Data Quality',
+    'Statistical Analysis', 'Numeric Analysis', 'Category Analysis', 'Categorical Analysis',
+    'Trends and Insights', 'Insights', 'Recommendations', 'Processed Data',
   ]);
   assert.equal(workbook.getWorksheet('KPI Analysis').getRow(2).getCell(2).value, 10);
-  assert.equal(workbook.getWorksheet('Original Dataset').getRow(2).getCell(1).value, 'North');
+  assert.equal(workbook.getWorksheet('Processed Data').getRow(2).getCell(1).value, 'North');
+  assert.ok(!workbook.getWorksheet('Processed Data').getRow(3).getCell(1).value);
   assert.match(workbook.getWorksheet('Executive Summary').getRow(4).getCell(2).value, /2024-01-01 to 2024-01-31/);
   assert.equal(workbook.getWorksheet('Executive Summary').getImages().length, 2);
   assert.equal(workbook.getWorksheet('Executive Summary').getCell('A2').value, 'A VozLook Studios Product');
+  assert.equal(workbook.getWorksheet('Recommendations').getRow(2).getCell(1).value, 'Review missing values in amount');
+  assert.match(workbook.getWorksheet('Recommendations').getRow(2).getCell(2).value, /1 of 2 rows/);
   assert.ok(workbook.getWorksheet('Trends and Insights').getSheetValues()
     .some((row) => String(row?.[2] || '').includes('What is the total amount')));
 });

@@ -1,8 +1,13 @@
 import api from './api.js';
 
-export async function downloadDatasetCsv(datasetId) {
+export async function downloadDatasetCsv(datasetId, dateRange) {
+  const params = dateRange ? {
+    ...(dateRange.startDate ? { startDate: dateRange.startDate } : {}),
+    ...(dateRange.endDate ? { endDate: dateRange.endDate } : {}),
+    dateColumn: dateRange.dateColumn,
+  } : { format: 'csv' };
   const response = await api.get(`/datasets/${datasetId}/export`, {
-    params: { format: 'csv' },
+    params,
     responseType: 'blob',
     timeout: 60000,
   });
@@ -48,11 +53,20 @@ export function downloadAnalysisCsv(report) {
   for (const column of profile.columns || []) {
     const stats = column.numericStatistics;
     if (stats) {
-      rows.push(['Column statistics', column.name, `min ${stats.minimum ?? ''}; max ${stats.maximum ?? ''}`, `mean ${stats.mean ?? ''}; count ${stats.count}`]);
+      rows.push(['Column statistics', column.name, `min ${stats.minimum ?? ''}; max ${stats.maximum ?? ''}; median ${stats.median ?? ''}`, `sum ${stats.sum ?? ''}; mean ${stats.mean ?? ''}; standard deviation ${stats.standardDeviation ?? ''}; outliers ${stats.outlierCount ?? ''}; count ${stats.count}`]);
     }
-    for (const category of column.categoricalSummary?.topValues || []) {
-      rows.push(['Category analysis', column.name, category.value, `count ${category.count}`]);
+    for (const category of column.categoricalSummary?.frequencies || column.categoricalSummary?.topValues || []) {
+      rows.push(['Category analysis', column.name, category.value, `count ${category.count}; percentage ${category.percentage ?? 'unavailable'}`]);
     }
+    if (column.dateStatistics) {
+      rows.push(['Date analysis', column.name, `${column.dateStatistics.minimum || ''} to ${column.dateStatistics.maximum || ''}`, `valid dates ${column.dateStatistics.validCount}`]);
+    }
+  }
+  for (const relationship of profile.relationships || []) {
+    rows.push(['Numeric relationship', `${relationship.left} vs ${relationship.right}`, relationship.correlation, `Pearson correlation across ${relationship.sampleCount} paired values; association is not causation`]);
+  }
+  for (const item of profile.insights || []) {
+    rows.push(['Automated finding', item.title, item.detail, item.column || item.columns?.join(', ') || item.severity || '']);
   }
   for (const item of dashboard.categoryBreakdown || []) rows.push(['Category analysis', item.value, item.count, dashboard.categoryBreakdownTitle || '']);
   for (const item of dashboard.timeTrend || []) rows.push(['Trends', item.period, item.sum, dashboard.timeTrendTitle || '']);

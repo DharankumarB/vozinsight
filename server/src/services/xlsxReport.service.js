@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { answerDatasetQuestion } from './analysisService.js';
-import { buildVisualIqDashboard } from './visualiq.service.js';
+import { buildVisualIqDashboard, dateValue } from './visualiq.service.js';
 
 const brandBlue = '173B78';
 
@@ -39,9 +39,44 @@ function insightQuestions(dashboard) {
   return questions;
 }
 
+function buildQualityFollowUps(summary, columns) {
+  const followUps = [];
+  for (const column of columns || []) {
+    if (column.missingCount > 0) {
+      followUps.push([
+        `Review missing values in ${column.name}`,
+        `${column.missingCount} of ${summary.totalRows} rows (${column.missingPercentage}%) are missing a value. Decide how to handle these values for analyses that require complete observations.`,
+        column.name,
+      ]);
+    }
+    if (column.invalidValueCount > 0) {
+      followUps.push([
+        `Review inconsistent values in ${column.name}`,
+        `${column.invalidValueCount} values differ from the predominant inferred type (${column.type}); compare them with the intended format. No external schema was supplied.`,
+        column.name,
+      ]);
+    }
+    if (column.numericStatistics?.outlierCount > 0) {
+      followUps.push([
+        `Review potential outliers in ${column.name}`,
+        `${column.numericStatistics.outlierCount} values fall outside the 1.5×IQR bounds; review them in context before treating them as errors.`,
+        column.name,
+      ]);
+    }
+  }
+  if (summary.duplicateRowCount > 0) {
+    followUps.push([
+      'Review duplicate records',
+      `${summary.duplicateRowCount} rows repeat a previous complete record. Confirm repeated records are unexpected before removing any.`,
+      'Dataset',
+    ]);
+  }
+  return followUps;
+}
+
 export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, output }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns rowCount profilingSummary healthScore scoreBreakdown columnMetadata profiledAt createdAt')
+    .select('name originalFileName columns rowCount profilingSummary healthScore scoreBreakdown columnMetadata insights profiledAt createdAt')
     .lean();
   if (!dataset) return false;
   if (!dataset.profiledAt || !dataset.profilingSummary) {
@@ -50,13 +85,8 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
     throw error;
   }
   const dashboard = await buildVisualIqDashboard({ ownerId, datasetId, query });
-  const insights = await Promise.all(insightQuestions(dashboard).map(async (question) => {
-    try {
-      return await answerDatasetQuestion({ ownerId, datasetId, question });
-    } catch {
-      return null;
-    }
-  }));
+  const insights = await Promise.all(insightQuestions(dashboard)
+    .map((question) => answerDatasetQuestion({ ownerId, datasetId, question })));
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'VOZINSIGHT';
   workbook.created = new Date();
@@ -102,6 +132,15 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
   executive.addRow(['Dashboard records included', dashboard.kpis.recordCount]);
   executive.addRow(['Rows excluded by date filter', dashboard.selectedColumns.dateRangeExcludedCount]);
 
+  const overview = addReportSheet(workbook, 'Dataset Overview');
+  configureSheet(overview, ['Dataset measure', 'Value']);
+  overview.addRow(['Dataset name', dataset.name]);
+  overview.addRow(['Source file', dataset.originalFileName]);
+  overview.addRow(['Rows', summary.totalRows]);
+  overview.addRow(['Columns', summary.totalColumns]);
+  overview.addRow(['Created at', dataset.createdAt?.toISOString() || 'Unavailable']);
+  overview.addRow(['Profiled at', dataset.profiledAt?.toISOString() || 'Unavailable']);
+
   const kpis = addReportSheet(workbook, 'KPI Analysis');
   configureSheet(kpis, ['KPI', 'Value', 'Metric', 'Reporting period']);
   kpis.addRow(['Total', valueOrUnavailable(dashboard.kpis.total), dashboard.kpis.metricName || 'Unavailable', period]);
@@ -115,46 +154,118 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
   quality.addRow(['Missing cells', summary.totalMissingCells, `${summary.overallMissingPercentage}% of ${summary.totalCells} total cells`]);
   quality.addRow(['Duplicate rows', summary.duplicateRowCount, '']);
   quality.addRow(['Mixed-type columns', summary.mixedTypeColumnCount, '']);
+  quality.addRow(['Type-inconsistent values', summary.totalInvalidValues || 0, "Values differing from their column's predominant inferred type; no external schema was provided."]);
+  quality.addRow(['Potential IQR outliers', summary.totalOutlierValues || 0, 'Review flagged values in context; statistical outliers are not necessarily errors.']);
 
   const statistics = addReportSheet(workbook, 'Statistical Analysis');
-  configureSheet(statistics, ['Column', 'Type', 'Count', 'Minimum', 'Maximum', 'Sum', 'Mean', 'Missing', 'Unique']);
+  configureSheet(statistics, ['Column', 'Type', 'Count', 'Minimum', 'Maximum', 'Sum', 'Mean', 'Median', 'Standard deviation', 'Outliers (IQR)', 'Missing', 'Unique']);
   for (const column of dataset.columnMetadata || []) {
     const stats = column.numericStatistics || {};
-    statistics.addRow([column.name, column.type, stats.count ?? '', stats.minimum ?? '', stats.maximum ?? '', stats.sum ?? '', stats.mean ?? '', column.missingCount, column.uniqueCount]);
+    statistics.addRow([column.name, column.type, stats.count ?? '', stats.minimum ?? '', stats.maximum ?? '', stats.sum ?? '', stats.mean ?? '', stats.median ?? '', stats.standardDeviation ?? '', stats.outlierCount ?? '', column.missingCount, column.uniqueCount]);
+    for (const bin of stats.distribution || []) {
+      statistics.addRow([`${column.name} distribution`, 'histogram bin', bin.count, bin.from, bin.to]);
+    }
+  }
+
+  const numericAnalysis = addReportSheet(workbook, 'Numeric Analysis');
+  configureSheet(numericAnalysis, ['Column', 'Valid values', 'Sum', 'Mean', 'Median', 'Minimum', 'Maximum', 'Standard deviation', 'IQR outliers']);
+  for (const column of dataset.columnMetadata || []) {
+    const stats = column.numericStatistics;
+    if (!stats) continue;
+    numericAnalysis.addRow([
+      column.name,
+      stats.count ?? '',
+      stats.sum ?? '',
+      stats.mean ?? '',
+      stats.median ?? '',
+      stats.minimum ?? '',
+      stats.maximum ?? '',
+      stats.standardDeviation ?? '',
+      stats.outlierCount ?? '',
+    ]);
   }
 
   const categories = addReportSheet(workbook, 'Category Analysis');
-  configureSheet(categories, ['Category column', 'Value', 'Records']);
+  configureSheet(categories, ['Category column', 'Value', 'Records', 'Percentage']);
   for (const item of dashboard.categoryBreakdown) categories.addRow([dashboard.selectedColumns.category, item.value, item.count]);
   for (const column of dataset.columnMetadata || []) {
-    for (const item of column.categoricalSummary?.topValues || []) categories.addRow([column.name, item.value, item.count]);
+    for (const item of column.categoricalSummary?.frequencies || column.categoricalSummary?.topValues || []) {
+      categories.addRow([column.name, item.value, item.count, item.percentage ?? '']);
+    }
+  }
+
+  const categoricalAnalysis = addReportSheet(workbook, 'Categorical Analysis');
+  configureSheet(categoricalAnalysis, ['Column', 'Value', 'Count', 'Percentage']);
+  for (const column of dataset.columnMetadata || []) {
+    for (const item of column.categoricalSummary?.frequencies || column.categoricalSummary?.topValues || []) {
+      categoricalAnalysis.addRow([column.name, item.value, item.count, item.percentage ?? '']);
+    }
   }
 
   const trends = addReportSheet(workbook, 'Trends and Insights');
   configureSheet(trends, ['Kind', 'Period or question', 'Value or answer', 'Method']);
   for (const item of dashboard.timeTrend) trends.addRow(['Trend', item.period, valueOrUnavailable(item.sum), dashboard.timeTrendTitle || '']);
+  for (const column of dataset.columnMetadata || []) {
+    for (const period of ['dailyTrend', 'weeklyTrend', 'monthlyTrend']) {
+      for (const item of column.dateStatistics?.[period]?.periods || []) {
+        trends.addRow([period, item.period, item.count, `${column.name} record count`]);
+      }
+    }
+  }
+  for (const insight of dataset.insights || []) {
+    trends.addRow(['Automated finding', insight.title, insight.detail, insight.column || 'Calculated from the saved dataset profile']);
+  }
   for (const insight of insights.filter(Boolean)) {
     trends.addRow(['InsightAI', insight.question, insight.answer, `${insight.calculation.description} (full dataset)`]);
   }
   if (!insights.some(Boolean)) trends.addRow(['InsightAI', 'Key insights', 'Unavailable', 'No supported deterministic questions can be formed from the selected profile.']);
 
-  const recommendations = addReportSheet(workbook, 'Recommendations');
-  configureSheet(recommendations, ['Status', 'Details']);
-  recommendations.addRow(['Unavailable', 'The current deterministic analysis does not generate recommendations.']);
+  const findings = addReportSheet(workbook, 'Insights');
+  configureSheet(findings, ['Finding', 'Details', 'Column', 'Severity']);
+  for (const insight of dataset.insights || []) {
+    findings.addRow([insight.title, insight.detail, insight.column || insight.columns?.join(', ') || '', insight.severity || 'info']);
+  }
+  for (const insight of insights.filter(Boolean)) {
+    findings.addRow([insight.question, insight.answer, insight.columnsUsed.join(', '), 'calculated']);
+  }
+  findings.addRow([
+    'Analysis limitations',
+    'Types are inferred from values without an external schema; type inconsistencies and IQR outliers are review flags; correlations do not establish causation; profile statistics and InsightAI use the full dataset.',
+    '',
+    'scope',
+  ]);
+  if ((dataset.insights || []).length === 0 && !insights.some(Boolean)) {
+    findings.addRow(['Limited analytical signals', 'The dataset profile did not produce supported findings.', '', 'info']);
+  }
 
-  const original = addReportSheet(workbook, 'Original Dataset');
-  configureSheet(original, dataset.columns);
+  const recommendations = addReportSheet(workbook, 'Recommendations');
+  configureSheet(recommendations, ['Follow-up', 'Evidence and guidance', 'Column']);
+  const qualityFollowUps = buildQualityFollowUps(summary, dataset.columnMetadata);
+  if (qualityFollowUps.length) {
+    for (const followUp of qualityFollowUps) recommendations.addRow(followUp);
+  } else {
+    recommendations.addRow(['No data-quality follow-up indicated', 'The measured checks did not flag missing values, duplicate rows, inconsistent value types, or potential IQR outliers.', 'Dataset']);
+  }
+
+  const processed = addReportSheet(workbook, 'Processed Data');
+  configureSheet(processed, dataset.columns);
   const cursor = DatasetRow.find({ datasetId: dataset._id })
     .select('rowData')
     .sort({ rowIndex: 1 })
     .lean()
     .cursor({ batchSize: 500 });
+  const start = query.startDate ? new Date(`${query.startDate}T00:00:00.000Z`) : new Date(-8640000000000000);
+  const end = query.endDate ? new Date(`${query.endDate}T23:59:59.999Z`) : new Date(8640000000000000);
   try {
     for await (const document of cursor) {
       const row = document.rowData || {};
-      original.addRow(dataset.columns.map((column) => {
+      if (query.startDate || query.endDate) {
+        const rowDate = dateValue(row[dashboard.selectedColumns.dateColumn]);
+        if (!rowDate || rowDate < start || rowDate > end) continue;
+      }
+      processed.addRow(dataset.columns.map((column) => {
         const value = row[column];
-        return value === null || value === undefined ? '' : String(value);
+        return value === null || value === undefined ? '' : value;
       }));
     }
   } finally {

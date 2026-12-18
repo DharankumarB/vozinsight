@@ -43,6 +43,13 @@ const profile = {
     penalties: { missing: 4.44, duplicates: 0, mixedTypes: 5.06 },
     weights: { missing: 40, duplicates: 30, mixedTypes: 30 },
   },
+  columns: [{
+    name: 'Revenue',
+    type: 'number',
+    missingCount: 1,
+    missingPercentage: 33.33,
+    invalidValueCount: 0,
+  }],
 };
 
 const dashboard = {
@@ -124,6 +131,8 @@ describe('DatasetReport', () => {
     expect(await screen.findByRole('heading', { name: 'Sales sample' })).toBeTruthy();
     expect(screen.getByText(/11\.11\s*%\s*of\s*9\s*cells/)).toBeTruthy();
     expect(screen.getByText(/Time trend.*Revenue by month/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Actionable follow-ups' })).toBeTruthy();
+    expect(screen.getByText(/Decide how to handle these values/)).toBeTruthy();
     expect(screen.getAllByText('North').length).toBeGreaterThan(0);
     expect(screen.getByText('Verified answer for: What is the total Revenue?')).toBeTruthy();
     expect(screen.getAllByText('Sum valid numeric values in Revenue.')).toHaveLength(4);

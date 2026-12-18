@@ -1,5 +1,6 @@
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
+import { dateValue } from './visualiq.service.js';
 
 const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const FORMULA_PREFIX = /^[\s\u0000-\u001f\u007f-\u009f\ufeff]*[=+\-@]/u;
@@ -43,11 +44,15 @@ export function safeCsvFilename(originalFileName, datasetName) {
   return `${stem}.csv`;
 }
 
-async function* csvChunks(columns, cursor) {
+async function* csvChunks(columns, cursor, dateFilter) {
   try {
     yield `${serializeCsvRow(columns)}\r\n`;
     for await (const document of cursor) {
       const row = document.rowData || {};
+      if (dateFilter) {
+        const date = dateValue(row[dateFilter.dateColumn]);
+        if (!date || date < dateFilter.start || date > dateFilter.end) continue;
+      }
       yield `${serializeCsvRow(columns.map((column) => row[column]))}\r\n`;
     }
   } finally {
@@ -55,11 +60,34 @@ async function* csvChunks(columns, cursor) {
   }
 }
 
-export async function openDatasetCsvExport({ ownerId, datasetId }) {
+function invalidDateColumnError() {
+  const error = new Error('Choose a profiled date column to filter this CSV export.');
+  error.statusCode = 400;
+  return error;
+}
+
+export async function openDatasetCsvExport({
+  ownerId,
+  datasetId,
+  startDate,
+  endDate,
+  dateColumn,
+}) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns')
+    .select('name originalFileName columns columnMetadata')
     .lean();
   if (!dataset) return null;
+
+  let dateFilter = null;
+  if (startDate || endDate) {
+    const metadata = dataset.columnMetadata?.find((column) => column.name === dateColumn);
+    if (!metadata || metadata.type !== 'date') throw invalidDateColumnError();
+    dateFilter = {
+      dateColumn,
+      start: startDate ? new Date(`${startDate}T00:00:00.000Z`) : new Date(-8640000000000000),
+      end: endDate ? new Date(`${endDate}T23:59:59.999Z`) : new Date(8640000000000000),
+    };
+  }
 
   const cursor = DatasetRow.find({ datasetId: dataset._id })
     .select('rowData')
@@ -68,7 +96,10 @@ export async function openDatasetCsvExport({ ownerId, datasetId }) {
     .cursor({ batchSize: 500 });
 
   return {
-    filename: safeCsvFilename(dataset.originalFileName, dataset.name),
-    csv: csvChunks(dataset.columns, cursor),
+    filename: safeCsvFilename(
+      dateFilter ? `${dataset.name}-${startDate || 'earliest'}-to-${endDate || 'latest'}.csv` : dataset.originalFileName,
+      dataset.name,
+    ),
+    csv: csvChunks(dataset.columns, cursor, dateFilter),
   };
 }

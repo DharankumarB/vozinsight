@@ -26,6 +26,7 @@ export default function Dashboard() {
   const [datasetToDelete, setDatasetToDelete] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState('');
+  const [workbookSelection, setWorkbookSelection] = useState(null);
   const fileInput = useRef(null);
 
   useEffect(() => {
@@ -72,42 +73,70 @@ export default function Dashboard() {
     loadDatasets();
   }, [loadDatasets]);
 
+  async function createDatasetFromFile(file, worksheet) {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (worksheet) formData.append('worksheet', worksheet);
+
+    const { data } = await api.post('/datasets', formData, { timeout: 120000 });
+    setSearchInput('');
+    setSearch('');
+    setSortBy('createdAt');
+    setOrder('desc');
+    setPage(1);
+    setWorkbookSelection(null);
+    setDatasetMessage({
+      type: 'success',
+      text: `Analyzed ${data.dataset.name}: ${data.upload.rowCount.toLocaleString()} rows, ${data.upload.columnCount} columns, and a data quality score of ${data.upload.healthScore}/100.`,
+    });
+    if (data?.dataset?.id) navigate(`/datasets/${data.dataset.id}`);
+  }
+
+  function uploadErrorMessage(error) {
+    const fallbackMessage = error.code === 'ECONNABORTED'
+      ? 'Processing took too long. Please try a smaller file or try again.'
+      : !error.response
+        ? 'Network error while processing the file. Please check your connection and try again.'
+        : 'Could not process this file. Please try again.';
+    return error.response?.data?.message || fallbackMessage;
+  }
+
   async function handleUpload(event) {
     const file = event.target.files?.[0];
     if (!file || uploading) return;
 
     setDatasetMessage(null);
     setUploading(true);
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      const { data } = await api.post('/datasets', formData, { timeout: 60000 });
-      setSearchInput('');
-      setSearch('');
-      setSortBy('createdAt');
-      setOrder('desc');
-      setPage(1);
-      setDatasetMessage({
-        type: 'success',
-        text: `Uploaded ${data.dataset.name}: ${data.upload.rowCount.toLocaleString()} rows and ${data.upload.columnCount} columns.`,
-      });
-      if (data?.dataset?.id) {
-        navigate(`/datasets/${data.dataset.id}`);
+      if (/\.xlsx?$/i.test(file.name)) {
+        const formData = new FormData();
+        formData.append('file', file);
+        const { data } = await api.post('/datasets/workbook-sheets', formData, { timeout: 60000 });
+        setWorkbookSelection({ file, sheets: data.sheets, selected: data.sheets[0] || '' });
+      } else {
+        await createDatasetFromFile(file);
       }
     } catch (error) {
-      const fallbackMessage = error.code === 'ECONNABORTED'
-        ? 'The upload timed out. Please try a smaller file or try again.'
-        : !error.response
-          ? 'Network error while uploading. Please check your connection and try again.'
-          : 'Could not upload this file. Please try again.';
       setDatasetMessage({
         type: 'error',
-        text: error.response?.data?.message || fallbackMessage,
+        text: uploadErrorMessage(error),
       });
     } finally {
       setUploading(false);
       event.target.value = '';
+    }
+  }
+
+  async function handleWorkbookUpload() {
+    if (!workbookSelection || !workbookSelection.selected || uploading) return;
+    setDatasetMessage(null);
+    setUploading(true);
+    try {
+      await createDatasetFromFile(workbookSelection.file, workbookSelection.selected);
+    } catch (error) {
+      setDatasetMessage({ type: 'error', text: uploadErrorMessage(error) });
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -183,7 +212,7 @@ export default function Dashboard() {
               ref={fileInput}
               className="visually-hidden"
               type="file"
-              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               aria-label="Choose a CSV or Excel file"
               onChange={handleUpload}
               disabled={uploading}
@@ -194,7 +223,7 @@ export default function Dashboard() {
               onClick={() => fileInput.current?.click()}
               disabled={uploading}
             >
-              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : 'Upload CSV / Excel'}
+              <span aria-hidden="true">＋</span> {uploading ? 'Analyzing…' : 'Upload CSV / Excel'}
             </button>
           </div>
         </div>
@@ -257,14 +286,14 @@ export default function Dashboard() {
             <h3>{search ? 'No matching datasets.' : 'Your next insight starts here.'}</h3>
             <p>{search
               ? 'Try another name or clear your search to see all datasets.'
-              : 'Upload a CSV or .xlsx file to add a dataset to your private workspace.'}</p>
+              : 'Upload a CSV, .xls, or .xlsx file to analyze a dataset in your private workspace.'}</p>
             <button
               className="primary-button upload-button"
               type="button"
               onClick={() => fileInput.current?.click()}
               disabled={uploading}
             >
-              <span aria-hidden="true">＋</span> {uploading ? 'Uploading…' : search ? 'Upload CSV / Excel' : 'Choose a CSV or Excel file'}
+              <span aria-hidden="true">＋</span> {uploading ? 'Analyzing…' : search ? 'Upload CSV / Excel' : 'Choose a CSV or Excel file'}
             </button>
           </div>
         ) : (
@@ -323,6 +352,32 @@ export default function Dashboard() {
               <button type="button" className="secondary-button" onClick={() => setDatasetToDelete(null)} disabled={Boolean(deletingId)}>Cancel</button>
               <button type="button" className="danger-button" onClick={confirmDelete} disabled={Boolean(deletingId)}>
                 {deletingId ? 'Deleting…' : 'Delete dataset'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {workbookSelection && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="confirm-modal workbook-modal" role="dialog" aria-modal="true" aria-labelledby="worksheet-title">
+            <div className="eyebrow">EXCEL WORKBOOK</div>
+            <h2 id="worksheet-title">Choose a worksheet</h2>
+            <p>{workbookSelection.file.name} contains {workbookSelection.sheets.length} worksheets. Select one to analyze.</p>
+            <label className="dataset-sort workbook-sheet-select">
+              <span>Worksheet</span>
+              <select
+                value={workbookSelection.selected}
+                onChange={(event) => setWorkbookSelection((current) => ({ ...current, selected: event.target.value }))}
+                disabled={uploading}
+              >
+                {workbookSelection.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
+              </select>
+            </label>
+            <div className="confirm-actions">
+              <button type="button" className="secondary-button" onClick={() => setWorkbookSelection(null)} disabled={uploading}>Cancel</button>
+              <button type="button" className="primary-button upload-button" onClick={handleWorkbookUpload} disabled={uploading || !workbookSelection.selected}>
+                {uploading ? 'Analyzing…' : 'Analyze worksheet'}
               </button>
             </div>
           </section>

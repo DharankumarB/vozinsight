@@ -2,7 +2,7 @@
 
 **Turn Data Into Decisions.** — Modern SaaS Data Analytics Platform.
 
-VOZINSIGHT is a full-stack business analytics application built with React, Vite, Express, and MongoDB. It enables users to securely upload CSV and XLSX datasets, automatically profile data quality with a transparent **Data Health Score**, explore interactive **VisualIQ** dashboards, ask deterministic natural-language questions via **InsightAI**, and generate print-ready reports or analysis exports. VOZINSIGHT is a VozLook Studios product.
+VOZINSIGHT is a full-stack dataset analytics application built with React, Vite, Express, and MongoDB. It enables users to securely upload CSV, XLS, and XLSX datasets, select Excel worksheets, automatically profile data quality and statistical patterns, explore interactive **VisualIQ** charts, ask deterministic questions via **InsightAI**, and generate branded reports and exports. VOZINSIGHT is a VozLook Studios product.
 
 ---
 
@@ -14,9 +14,9 @@ Small teams and analysts often rely on raw CSV spreadsheets that lack immediate 
 
 VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 - **Secure Authentication:** Cookie-based JWT authentication (`HttpOnly`, `SameSite=Lax`) with origin checks and rate limiting.
-- **Dataset Ingestion & Validation:** UTF-8 CSV and XLSX parsing with configurable size, row, and column limits, plus automatic rollback on batch failure. Legacy XLS files are rejected with a conversion message.
-- **DataCore Profiling:** Automatic column type detection, identifier heuristics, duplicate/missing analysis, and a weighted **Data Health Score** (0–100).
-- **VisualIQ Dashboard:** Server-computed KPIs, category frequency breakdowns, and UTC time-series charts with exact category filtering.
+- **Dataset Ingestion & Validation:** UTF-8 CSV plus XLS/XLSX parsing with blank/duplicate-header normalization, worksheet selection, data-type preservation, configurable limits, and rollback on analysis failure.
+- **DataCore Profiling:** Type detection, numeric distributions and outliers, categorical frequencies, date ranges/trends, duplicate/missing analysis, and a weighted **Data Health Score** (0–100).
+- **VisualIQ Dashboard:** Dataset-driven KPIs and applicable category, time-trend, histogram, pie, category-comparison, and scatter charts.
 - **InsightAI:** Deterministic natural-language question answering computed directly from stored dataset rows (no external LLM/AI API).
 - **Reports & Export:** Print-to-PDF report layout, a formatted multi-sheet XLSX analysis report, processed analysis CSV, and a separate streaming original-data CSV export.
 - **Date Filtering:** Date-range filters apply to VisualIQ report calculations and workbook KPIs when a profiled date column is available.
@@ -27,8 +27,8 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 
 - **Account Management:** Registration, login, session persistence (`/api/auth/me`), and logout.
 - **Dataset Explorer:** Paginated dataset list (10 per page), debounced name search, sorting (`createdAt` / `name`), and paginated row preview (20 per page).
-- **DataCore Profiling:** Column-level statistics (min, max, mean, median, unique count, top 5 categories), quality issues, and persisted Data Health Score.
-- **VisualIQ Analytics:** Dynamic metric, category, and date dimension selectors; KPI cards (Total, Average, Valid Metric Count, Filtered Record Count); Bar/Line charts via Recharts.
+- **DataCore Profiling:** Column-level statistics (min, max, mean, median, standard deviation, IQR outliers, distributions, unique count, and category frequencies), quality issues, and saved findings.
+- **VisualIQ Analytics:** Dynamic metric, category, and date selectors; KPI cards; Bar, Line, Pie, Histogram, category-comparison, and paired-numeric Scatter charts when applicable.
 - **InsightAI Question Engine:** Deterministic pattern matching for totals, averages, highest/lowest categories, top 5 categories, and lowest/highest time periods.
 - **Report & Export:** Print-ready report view (`DatasetReport`), original CSV export (`/api/datasets/:datasetId/export`), and streamed XLSX analysis report (`/api/datasets/:datasetId/report.xlsx`).
 
@@ -50,7 +50,7 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 ## 5. Technology Stack
 
 - **Frontend:** React 19, Vite 6, React Router 7, Tailwind CSS 3, Recharts 2, Axios
-- **Backend:** Node.js (20.19+ / 22.12+), Express 5, Mongoose 9, Multer 2, PapaParse 5, Zod 4, bcryptjs, jsonwebtoken, express-rate-limit, cookie-parser, cors
+- **Backend:** Node.js (20.19+ / 22.12+), Express 5, Mongoose 9, Multer 2, PapaParse 5, ExcelJS, `@e965/xlsx` (legacy XLS), Zod 4, bcryptjs, jsonwebtoken, express-rate-limit, cookie-parser, cors
 - **Database:** MongoDB
 - **Testing:** Node.js built-in test runner (`node --test`), Supertest, `mongodb-memory-server` (backend); Vitest, React Testing Library, jsdom (frontend)
 
@@ -115,7 +115,7 @@ All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-docum
 
 - **Health:** `GET /api/health`
 - **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
-- **Datasets:** `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/:datasetId`, `GET /api/datasets/:datasetId/rows`, `DELETE /api/datasets/:datasetId`
+- **Datasets:** `POST /api/datasets/workbook-sheets`, `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/:datasetId`, `GET /api/datasets/:datasetId/rows`, `DELETE /api/datasets/:datasetId`
 - **Profiling:** `GET /api/datasets/:datasetId/profile`, `GET /api/datasets/:datasetId/quality`, `POST /api/datasets/:datasetId/profile`
 - **VisualIQ:** `GET /api/datasets/:datasetId/dashboard`
 - **InsightAI:** `POST /api/datasets/:datasetId/ask`
@@ -162,9 +162,9 @@ InsightAI (`questionMatcher.js` + `analysisService.js`) deterministically answer
 
 ## 13. Dataset Upload & Report Export Details
 
-- **Upload:** Multipart `POST /api/datasets` (`file` + optional `name`). Accepts UTF-8 CSV and `.xlsx`; validates extension, MIME type, file structure, headers, row/column limits, and rejects legacy `.xls` files.
+- **Upload:** Multipart `POST /api/datasets` (`file` + optional `name` and `worksheet`). Accepts CSV, `.xlsx`, and legacy `.xls`; blank and duplicate headers are normalized without dropping row values. For workbooks, `POST /api/datasets/workbook-sheets` lists worksheets so the user can select one before upload.
 - **Original export:** `GET /api/datasets/:datasetId/export` streams rows from MongoDB in `rowIndex` order, escapes RFC-4180 CSV fields, and neutralizes spreadsheet formula injection.
-- **Analysis workbook:** `GET /api/datasets/:datasetId/report.xlsx` streams an owner-scoped workbook with executive summary, KPIs, saved profile quality/statistics, categories, trends, recommendations availability, and original data. Optional `startDate`, `endDate`, and `dateColumn` parameters filter dashboard metrics and trends. Profile statistics and InsightAI remain full-dataset results and are labelled accordingly.
+- **Analysis workbook:** `GET /api/datasets/:datasetId/report.xlsx` creates a branded workbook with executive summary, overview, numeric/categorical analysis, data quality, insights, data-quality follow-ups, trends, and processed rows. Follow-ups are derived only from measured quality flags. Optional `startDate`, `endDate`, and `dateColumn` parameters filter dashboard metrics, trends, and processed rows; profile statistics and InsightAI remain full-dataset results and are labelled accordingly.
 - **Processed CSV:** The report page creates a CSV of available profile, dashboard, category, trend, and InsightAI results. It does not replace the original dataset export.
 - **PDF/print:** The report page uses the browser print dialog. Choose “Save as PDF” in the print destination to produce a PDF.
 
@@ -239,7 +239,7 @@ See [docs/testing.md](docs/testing.md) for the full test breakdown and actual ob
 
 ## 18. Known Limitations
 
-- **In-Memory Processing:** DataCore profiling and VisualIQ aggregations load owned `DatasetRow` documents into server memory; bounded by `MAX_CSV_ROWS` (100,000).
+- **Synchronous, In-Memory Processing:** Upload parsing and profiling are synchronous; profiling and VisualIQ load owned `DatasetRow` documents into server memory. Uploads are bounded by 10 MiB, 100,000 rows, and 200 columns, but large valid uploads can still exceed serverless request-duration limits. No asynchronous job queue is implemented; production/serverless suitability needs load and deployment verification.
 - **Date & Number Parsing:** Numeric detection does not infer currency symbols or locale-specific separators; ambiguous slash dates (`MM/DD/YYYY` vs `DD/MM/YYYY`) default to month-first when both components are $\le 12$.
 - **Category Filter Cap:** VisualIQ category filter choices are capped at 100 distinct values.
 - **Deterministic InsightAI:** Supports structured analytical patterns only; does not answer open-ended generative queries.

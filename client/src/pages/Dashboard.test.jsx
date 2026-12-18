@@ -97,4 +97,33 @@ describe('Dashboard dataset explorer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete dataset' }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/datasets/dataset-1'));
   });
+
+  it('lets users select a worksheet before analyzing an Excel workbook', async () => {
+    api.post
+      .mockResolvedValueOnce({ data: { sheets: ['Overview', 'Transactions'] } })
+      .mockResolvedValueOnce({
+        data: {
+          dataset: { ...dataset, id: 'analyzed-dataset' },
+          upload: { rowCount: 20, columnCount: 2, healthScore: 98.5 },
+        },
+      });
+    renderDashboard();
+    await screen.findByText('Quarterly report');
+    const file = new File(['workbook content'], 'transactions.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('Choose a CSV or Excel file'), {
+      target: { files: [file] },
+    });
+
+    expect(await screen.findByRole('dialog', { name: 'Choose a worksheet' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Worksheet'), { target: { value: 'Transactions' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze worksheet' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    const uploadForm = api.post.mock.calls[1][1];
+    expect(api.post.mock.calls[1][0]).toBe('/datasets');
+    expect(uploadForm.get('worksheet')).toBe('Transactions');
+    expect(uploadForm.get('file')).toBe(file);
+  });
 });

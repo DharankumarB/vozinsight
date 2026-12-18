@@ -49,6 +49,14 @@ const datasetSchema = new mongoose.Schema({
     type: [mongoose.Schema.Types.Mixed],
     default: [],
   },
+  insights: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: [],
+  },
+  relationships: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: [],
+  },
   profiledAt: {
     type: Date,
     default: null,
@@ -56,8 +64,8 @@ const datasetSchema = new mongoose.Schema({
   status: {
     type: String,
     required: true,
-    enum: ['ready'],
-    default: 'ready',
+    enum: ['processing', 'ready'],
+    default: 'processing',
   },
 }, {
   timestamps: true,

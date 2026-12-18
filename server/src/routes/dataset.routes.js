@@ -7,6 +7,7 @@ import { exportAnalysisWorkbook } from '../controllers/reportExport.controller.j
 import {
   deleteOwnedDataset,
   getOwnedDataset,
+  listWorkbookSheets,
   listDatasetRows,
   listOwnedDatasets,
   uploadDataset,
@@ -28,6 +29,7 @@ const acceptedMimeTypes = new Set([
   'application/csv',
   'text/plain',
   'application/vnd.ms-excel',
+  'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/octet-stream',
 ]);
@@ -37,8 +39,8 @@ const upload = multer({
   limits: {
     fileSize: MAX_CSV_FILE_SIZE_BYTES,
     files: 1,
-    fields: 1,
-    parts: 2,
+    fields: 2,
+    parts: 3,
     fieldNameSize: 100,
     fieldSize: 1024,
   },
@@ -46,8 +48,9 @@ const upload = multer({
     const extension = path.extname(file.originalname || '').toLowerCase();
     const isCsv = extension === '.csv' && ['text/csv', 'application/csv', 'text/plain', 'application/octet-stream'].includes(file.mimetype.toLowerCase());
     const isXlsx = extension === '.xlsx' && ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'].includes(file.mimetype.toLowerCase());
-    if (!acceptedMimeTypes.has(file.mimetype.toLowerCase()) || (!isCsv && !isXlsx)) {
-      const error = new Error('Only CSV and .xlsx files with matching file types are supported.');
+    const isXls = extension === '.xls' && ['application/vnd.ms-excel', 'application/octet-stream'].includes(file.mimetype.toLowerCase());
+    if (!acceptedMimeTypes.has(file.mimetype.toLowerCase()) || (!isCsv && !isXlsx && !isXls)) {
+      const error = new Error('Only CSV, .xls, and .xlsx files with matching file types are supported.');
       error.statusCode = 415;
       callback(error);
       return;
@@ -65,6 +68,19 @@ export const uploadLimiter = rateLimit({
     response.status(429).json({
       success: false,
       message: 'Too many dataset uploads. Please try again later.',
+    });
+  },
+});
+
+const workbookPreviewLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (_request, response) => {
+    response.status(429).json({
+      success: false,
+      message: 'Too many workbook previews. Please try again later.',
     });
   },
 });
@@ -95,6 +111,7 @@ const exportLimiter = rateLimit({
   },
 });
 
+router.post('/workbook-sheets', requireAllowedOrigin, requireAuth, workbookPreviewLimiter, upload.single('file'), listWorkbookSheets);
 router.post('/', requireAllowedOrigin, requireAuth, uploadLimiter, upload.single('file'), uploadDataset);
 router.get('/', requireAuth, listOwnedDatasets);
 router.post('/:datasetId/ask', requireAllowedOrigin, requireAuth, questionLimiter, askDatasetQuestion);

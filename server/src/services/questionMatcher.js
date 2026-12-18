@@ -71,6 +71,9 @@ function resolveColumn(name, dataset, expectedTypes, role) {
     const expected = role === 'metric' ? 'numeric' : 'categorical (string or boolean)';
     throw requestError(`Column "${columnName}" must be a ${expected} column.`);
   }
+  if (role === 'category' && metadata.semanticType === 'text') {
+    throw requestError(`Column "${columnName}" is long-form text and cannot be used as a category in this calculation.`);
+  }
   return columnName;
 }
 
@@ -130,6 +133,7 @@ export function buildQuestionSuggestions(columnMetadata, maximum = 12) {
   );
   const categoryColumns = columnMetadata.filter(
     (column) => ['string', 'boolean'].includes(column.type)
+      && column.semanticType !== 'text'
       && column.uniqueCount > 0
       && !isIdentifierColumn(column),
   );

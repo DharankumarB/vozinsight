@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer,
-  Tooltip, XAxis, YAxis,
+  Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
+  ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import api from '../services/api.js';
 
@@ -49,6 +49,17 @@ function ChartTooltip({ active, payload, label, valueName }) {
     <div className="visualiq-tooltip">
       <strong>{label}</strong>
       <span>{valueName}: {formatNumber(payload[0].value)}</span>
+    </div>
+  );
+}
+
+function ScatterTooltip({ active, payload, xName, yName }) {
+  if (!active || !payload?.length) return null;
+  const point = payload[0].payload;
+  return (
+    <div className="visualiq-tooltip">
+      <strong>{xName}: {formatNumber(point.x)}</strong>
+      <span>{yName}: {formatNumber(point.y)}</span>
     </div>
   );
 }
@@ -224,6 +235,85 @@ export default function VisualIqDashboard() {
               </ResponsiveContainer>
             </div>
           ) : <ChartEmpty>{data.emptyStates.timeTrend || 'No valid date and metric values are available for a trend.'}</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">CATEGORY SHARE</div><h2>Records by category</h2></div>
+            <span>Top groups</span>
+          </div>
+          {data.categoryBreakdown.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Tooltip />
+                  <Pie data={data.categoryBreakdown} dataKey="count" nameKey="value" innerRadius="42%" outerRadius="76%" paddingAngle={2}>
+                    {data.categoryBreakdown.map((item, index) => <Cell key={item.value} fill={chartColors[index % chartColors.length]} />)}
+                  </Pie>
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>No category values are available for a proportional chart.</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">NUMERIC DISTRIBUTION</div><h2>{selected.metric || 'No numeric metric selected'}</h2></div>
+            <span>Histogram</span>
+          </div>
+          {data.metricDistribution?.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.metricDistribution} margin={{ top: 14, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid stroke="#302b35" vertical={false} />
+                  <XAxis dataKey="from" tickFormatter={formatNumber} tick={{ fill: '#aaa3af', fontSize: 9 }} axisLine={{ stroke: '#49414e' }} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fill: '#938c99', fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip />
+                  <Bar dataKey="count" name="Values" fill="#a88dc2" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>No valid numeric distribution is available for this dataset.</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">CATEGORY COMPARISON</div><h2>{data.categoryMetricBreakdownTitle || 'Metric by category'}</h2></div>
+            <span>Sum</span>
+          </div>
+          {data.categoryMetricBreakdown?.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.categoryMetricBreakdown.filter((item) => item.sum !== null)} margin={{ top: 14, right: 12, left: 0, bottom: 36 }}>
+                  <CartesianGrid stroke="#302b35" vertical={false} />
+                  <XAxis dataKey="value" tick={{ fill: '#aaa3af', fontSize: 10 }} axisLine={{ stroke: '#49414e' }} tickLine={false} interval={0} angle={-20} textAnchor="end" />
+                  <YAxis tick={{ fill: '#938c99', fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip valueName={selected.metric || 'Total'} />} />
+                  <Bar dataKey="sum" name={selected.metric || 'Total'} fill="#d6bd67" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>Select a numeric metric and category to compare totals.</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">NUMERIC RELATIONSHIP</div><h2>{data.scatterComparison ? `${data.scatterComparison.xName} vs ${data.scatterComparison.yName}` : 'Scatter comparison'}</h2></div>
+            <span>{data.scatterComparison?.pointsSampled ? 'Sampled points' : 'Paired values'}</span>
+          </div>
+          {data.scatterComparison?.points.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart margin={{ top: 14, right: 18, left: 0, bottom: 8 }}>
+                  <CartesianGrid stroke="#302b35" />
+                  <XAxis type="number" dataKey="x" name={data.scatterComparison.xName} tick={{ fill: '#aaa3af', fontSize: 9 }} />
+                  <YAxis type="number" dataKey="y" name={data.scatterComparison.yName} tick={{ fill: '#938c99', fontSize: 9 }} />
+                  <Tooltip content={<ScatterTooltip xName={data.scatterComparison.xName} yName={data.scatterComparison.yName} />} />
+                  <Scatter data={data.scatterComparison.points} fill="#7ca8b5" />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>A scatter plot requires two numeric columns with paired values.</ChartEmpty>}
         </article>
       </section>
     </div>

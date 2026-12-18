@@ -29,6 +29,41 @@ function buildInsightQuestions(dashboard) {
   return questions;
 }
 
+function buildQualityFollowUps(profile) {
+  const followUps = [];
+  for (const column of profile.columns || []) {
+    if (column.missingCount > 0) {
+      followUps.push({
+        title: `Review missing values in ${column.name}`,
+        detail: `${column.missingCount} of ${profile.summary.totalRows} rows (${column.missingPercentage}%) are missing a value. Decide how to handle these values for analyses that require complete observations.`,
+        column: column.name,
+      });
+    }
+    if (column.invalidValueCount > 0) {
+      followUps.push({
+        title: `Review inconsistent values in ${column.name}`,
+        detail: `${column.invalidValueCount} values differ from the predominant inferred type (${column.type}); compare them with the intended format. No external schema was supplied.`,
+        column: column.name,
+      });
+    }
+    if (column.numericStatistics?.outlierCount > 0) {
+      followUps.push({
+        title: `Review potential outliers in ${column.name}`,
+        detail: `${column.numericStatistics.outlierCount} values fall outside the 1.5×IQR bounds; review them in context before treating them as errors.`,
+        column: column.name,
+      });
+    }
+  }
+  if (profile.summary.duplicateRowCount > 0) {
+    followUps.push({
+      title: 'Review duplicate records',
+      detail: `${profile.summary.duplicateRowCount} rows repeat a previous complete record. Confirm repeated records are unexpected before removing any.`,
+      column: 'Dataset',
+    });
+  }
+  return followUps;
+}
+
 function ScoreBreakdown({ profile }) {
   const { summary, scoreBreakdown } = profile;
   const rows = [
@@ -152,6 +187,19 @@ export default function DatasetReport() {
     }
   }
 
+  async function handleFilteredExport() {
+    if (!dateFilter) return;
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadDatasetCsv(datasetId, dateFilter);
+    } catch (requestError) {
+      setExportError(requestError.response?.data?.message || 'Could not export the selected date range.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   async function handleWorkbookExport() {
     setExporting(true);
     setExportError('');
@@ -192,9 +240,15 @@ export default function DatasetReport() {
 
   const { dataset, profile, dashboard, insights, generatedAt } = report;
   const summary = profile.summary;
+  const qualityFollowUps = buildQualityFollowUps(profile);
   const score = profile.healthScore;
   const chartMaximum = Math.max(1, ...dashboard.categoryBreakdown.map((item) => item.count));
   const trendPreview = dashboard.timeTrend.slice(0, TREND_PREVIEW_LIMIT);
+  const numericColumns = profile.columns.filter((column) => column.type === 'number' && !column.isIdentifier);
+  const histogramColumn = numericColumns.find((column) => Array.isArray(column.numericStatistics?.distribution));
+  const histogramMaximum = histogramColumn
+    ? Math.max(1, ...histogramColumn.numericStatistics.distribution.map((item) => item.count))
+    : 1;
 
   return (
     <div className="report-page">
@@ -204,6 +258,11 @@ export default function DatasetReport() {
           <button type="button" className="secondary-button" onClick={handleExport} disabled={exporting}>
             {exporting ? 'Preparing CSV…' : 'Download original dataset CSV'}
           </button>
+          {dateFilter && (
+            <button type="button" className="secondary-button" onClick={handleFilteredExport} disabled={exporting}>
+              {exporting ? 'Preparing CSV…' : 'Download filtered data CSV'}
+            </button>
+          )}
           <button type="button" className="secondary-button" onClick={() => downloadAnalysisCsv(report)}>Download processed analysis CSV</button>
           <button type="button" className="secondary-button" onClick={handleWorkbookExport} disabled={exporting}>{exporting ? 'Preparing report…' : 'Download Excel report'}</button>
           <button type="button" className="primary-button report-print-button" onClick={() => window.print()}>Print / Save as PDF</button>
@@ -271,6 +330,8 @@ export default function DatasetReport() {
           <div className="report-quality-facts">
             <div><span>Duplicate rows</span><strong>{summary.duplicateRowCount.toLocaleString()}</strong></div>
             <div><span>Mixed-type columns</span><strong>{summary.mixedTypeColumnCount.toLocaleString()}</strong></div>
+            <div><span>Type-inconsistent values</span><strong>{(summary.totalInvalidValues || 0).toLocaleString()}</strong></div>
+            <div><span>Potential IQR outliers</span><strong>{(summary.totalOutlierValues || 0).toLocaleString()}</strong></div>
           </div>
         </div>
         <ScoreBreakdown profile={profile} />
@@ -323,11 +384,77 @@ export default function DatasetReport() {
               </>
             ) : <p className="report-muted">{dashboard.emptyStates.timeTrend || 'No valid date and metric values are available.'}</p>}
           </article>
+          {histogramColumn && (
+            <article className="report-subsection">
+              <h3>Numeric distribution · {histogramColumn.name}</h3>
+              <p className="report-method-note">Histogram of {histogramColumn.numericStatistics.count.toLocaleString()} valid values.</p>
+              <div className="report-bars" role="img" aria-label={`Histogram of ${histogramColumn.name}`}>
+                {histogramColumn.numericStatistics.distribution.map((bin, index) => (
+                  <div className="report-bar-row" key={`${bin.from}-${bin.to}-${index}`}>
+                    <span title={`${formatNumber(bin.from, 6)} to ${formatNumber(bin.to, 6)}`}>{formatNumber(bin.from, 4)}–{formatNumber(bin.to, 4)}</span>
+                    <div className="report-bar-track"><i style={{ width: `${(bin.count / histogramMaximum) * 100}%` }} /></div>
+                    <strong>{bin.count.toLocaleString()}</strong>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
         </div>
       </section>
 
       <section className="report-section report-insights-section">
-        <div className="report-section-title"><div className="eyebrow">04 · INSIGHTAI</div><h2>Key insights</h2></div>
+        <div className="report-section-title"><div className="eyebrow">04 · COLUMN ANALYSIS</div><h2>Statistical detail</h2></div>
+        {numericColumns.length > 0 && (
+          <div className="report-subsection">
+            <h3>Numeric analysis</h3>
+            <div className="report-table-scroll">
+              <table className="report-table">
+                <thead><tr><th>Column</th><th>Valid</th><th>Sum</th><th>Mean</th><th>Median</th><th>Min</th><th>Max</th><th>Std. dev.</th><th>IQR outliers</th></tr></thead>
+                <tbody>
+                  {numericColumns.map((column) => {
+                    const stats = column.numericStatistics || {};
+                    return <tr key={column.name}><th scope="row">{column.name}</th><td>{formatNumber(stats.count, 0)}</td><td>{formatNumber(stats.sum, 6)}</td><td>{formatNumber(stats.mean, 6)}</td><td>{formatNumber(stats.median, 6)}</td><td>{formatNumber(stats.minimum, 6)}</td><td>{formatNumber(stats.maximum, 6)}</td><td>{formatNumber(stats.standardDeviation, 6)}</td><td>{formatNumber(stats.outlierCount, 0)}</td></tr>;
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        {profile.columns.some((column) => column.categoricalSummary) && (
+          <div className="report-subsection">
+            <h3>Categorical analysis</h3>
+            <div className="report-table-scroll">
+              <table className="report-table">
+                <thead><tr><th>Column</th><th>Value</th><th>Count</th><th>Share</th></tr></thead>
+                <tbody>
+                  {profile.columns.flatMap((column) => (column.categoricalSummary?.frequencies
+                    || column.categoricalSummary?.topValues || []).map((item) => (
+                    <tr key={`${column.name}-${item.value}`}><td>{column.name}</td><td>{item.value}</td><td>{item.count.toLocaleString()}</td><td>{item.percentage === undefined ? 'Unavailable' : `${item.percentage}%`}</td></tr>
+                  )))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        {profile.columns.some((column) => column.dateStatistics) && (
+          <div className="report-subsection">
+            <h3>Date analysis</h3>
+            <div className="report-table-scroll">
+              <table className="report-table">
+                <thead><tr><th>Column</th><th>Valid dates</th><th>Earliest</th><th>Latest</th><th>Daily periods</th><th>Weekly periods</th><th>Monthly periods</th></tr></thead>
+                <tbody>
+                  {profile.columns.filter((column) => column.dateStatistics).map((column) => (
+                    <tr key={column.name}><th scope="row">{column.name}</th><td>{column.dateStatistics.validCount.toLocaleString()}</td><td>{column.dateStatistics.minimum?.slice(0, 10) || 'Unavailable'}</td><td>{column.dateStatistics.maximum?.slice(0, 10) || 'Unavailable'}</td><td>{column.dateStatistics.dailyTrend?.periods?.length ?? 'Unavailable'}</td><td>{column.dateStatistics.weeklyTrend?.periods?.length ?? 'Unavailable'}</td><td>{column.dateStatistics.monthlyTrend?.periods?.length ?? 'Unavailable'}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="report-section report-insights-section">
+        <div className="report-section-title"><div className="eyebrow">05 · INSIGHTAI</div><h2>Key insights</h2></div>
         <p className="report-method-note">These answers use the full dataset and are requested from the existing deterministic question engine. Date filters apply to dashboard metrics and trends; InsightAI does not currently accept date filters.</p>
         {insights.length ? (
           <div className="report-insights">
@@ -348,6 +475,43 @@ export default function DatasetReport() {
         ) : (
           <p className="report-muted">No supported deterministic key-insight questions can be formed from this dataset's profiled columns.</p>
         )}
+        {profile.insights?.some((item) => item.type !== 'quality') && (
+          <div className="report-insights">
+            {profile.insights.filter((item) => item.type !== 'quality').map((item, index) => (
+              <article className="report-insight-card" key={`${item.title}-${index}`}>
+                <div className="report-insight-question">{item.title}</div>
+                <p className="report-insight-answer">{item.detail}</p>
+                {item.column && <p className="report-insight-meta"><strong>Column:</strong> {item.column}</p>}
+                {item.columns?.length > 0 && <p className="report-insight-meta"><strong>Columns:</strong> {item.columns.join(', ')}</p>}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="report-section">
+        <div className="report-section-title"><div className="eyebrow">06 · DATA QUALITY FOLLOW-UPS</div><h2>Actionable follow-ups</h2></div>
+        {qualityFollowUps.length ? (
+          <div className="report-insights">
+            {qualityFollowUps.map((item, index) => (
+              <article className="report-insight-card" key={`${item.title}-${index}`}>
+                <div className="report-insight-question">{item.title}</div>
+                <p className="report-insight-answer">{item.detail}</p>
+                {item.column && <p className="report-insight-meta"><strong>Column:</strong> {item.column}</p>}
+              </article>
+            ))}
+          </div>
+        ) : <p className="report-muted">No automated data-quality follow-up was indicated by the measured checks.</p>}
+      </section>
+
+      <section className="report-section">
+        <div className="report-section-title"><div className="eyebrow">07 · SCOPE & LIMITATIONS</div><h2>How to interpret this report</h2></div>
+        <ul className="report-insight-results">
+          <li><span>Column types are inferred from observed values; no external data dictionary or business validation rules were supplied.</span></li>
+          <li><span>Type inconsistencies and IQR outliers are review flags, not proof that records are invalid.</span></li>
+          <li><span>Numeric correlations are descriptive associations and do not establish causation.</span></li>
+          <li><span>Date filters apply to VisualIQ metrics, trends, and filtered CSV/Excel row exports. Saved quality profiles and InsightAI answers use the full dataset.</span></li>
+        </ul>
       </section>
 
       <footer className="report-footer">

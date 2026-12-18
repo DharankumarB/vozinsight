@@ -40,7 +40,23 @@ function NumericStatistics({ statistics }) {
       <span>Max <strong>{formatValue(statistics.maximum)}</strong></span>
       <span>Sum <strong>{formatValue(statistics.sum)}</strong></span>
       <span>Mean <strong>{formatValue(statistics.mean)}</strong></span>
+      <span>Median <strong>{formatValue(statistics.median)}</strong></span>
+      <span>Std. dev. <strong>{formatValue(statistics.standardDeviation)}</strong></span>
+      <span>IQR outliers <strong>{formatValue(statistics.outlierCount)}</strong></span>
       <span>Valid <strong>{formatValue(statistics.count)}</strong></span>
+    </div>
+  );
+}
+
+function DateSummary({ statistics }) {
+  return (
+    <div className="profile-stat-list">
+      <span>Earliest <strong>{statistics.minimum?.slice(0, 10) || 'Unavailable'}</strong></span>
+      <span>Latest <strong>{statistics.maximum?.slice(0, 10) || 'Unavailable'}</strong></span>
+      <span>Valid dates <strong>{formatValue(statistics.validCount)}</strong></span>
+      <span>Daily periods <strong>{formatValue(statistics.dailyTrend?.periods?.length)}</strong></span>
+      <span>Weekly periods <strong>{formatValue(statistics.weeklyTrend?.periods?.length)}</strong></span>
+      <span>Monthly periods <strong>{formatValue(statistics.monthlyTrend?.periods?.length)}</strong></span>
     </div>
   );
 }
@@ -52,7 +68,7 @@ function CategoricalSummary({ summary }) {
       {summary.topValues.length > 0 && (
         <ol>
           {summary.topValues.map(({ value, count }) => (
-            <li key={value}><span>{value}</span><strong>{count.toLocaleString()}</strong></li>
+            <li key={value}><span>{value}</span><strong>{count.toLocaleString()} · {summary.topValues.find((item) => item.value === value)?.percentage ?? 0}%</strong></li>
           ))}
         </ol>
       )}
@@ -359,6 +375,7 @@ export default function DatasetProfile() {
                 <span>Unique <strong>{column.uniqueCount.toLocaleString()}</strong></span>
               </div>
               {column.numericStatistics && <NumericStatistics statistics={column.numericStatistics} />}
+              {column.dateStatistics && <DateSummary statistics={column.dateStatistics} />}
               {column.categoricalSummary && <CategoricalSummary summary={column.categoricalSummary} />}
             </section>
           ))}
@@ -369,8 +386,9 @@ export default function DatasetProfile() {
         <div className="profile-section-heading">
           <div><div className="eyebrow">DATA QUALITY</div><h2>Quality issues</h2></div>
         </div>
-        {summary.totalMissingCells === 0 && summary.duplicateRowCount === 0 && summary.mixedTypeColumnCount === 0 ? (
-          <p className="quality-clear">No missing values, duplicate rows, or mixed-type columns were detected.</p>
+        {summary.totalMissingCells === 0 && summary.duplicateRowCount === 0 && summary.mixedTypeColumnCount === 0
+          && (summary.totalInvalidValues || 0) === 0 && (summary.totalOutlierValues || 0) === 0 ? (
+          <p className="quality-clear">No missing values, duplicate rows, type inconsistencies, or IQR outliers were detected.</p>
         ) : (
           <div className="quality-issue-list">
             <div className="quality-issue">
@@ -388,6 +406,14 @@ export default function DatasetProfile() {
               <span>{summary.mixedTypeColumns.length === 0
                 ? 'No mixed-type columns.'
                 : summary.mixedTypeColumns.map((column) => `${column.name} (${column.types.join(', ')})`).join('; ')}</span>
+            </div>
+            <div className="quality-issue">
+              <strong>{(summary.totalInvalidValues || 0).toLocaleString()} type-inconsistent values</strong>
+              <span>Counts values that differ from their column's predominant inferred type; no source schema or business rules were provided.</span>
+            </div>
+            <div className="quality-issue">
+              <strong>{(summary.totalOutlierValues || 0).toLocaleString()} potential IQR outliers</strong>
+              <span>Values outside 1.5×IQR bounds are flagged for review, not assumed to be errors.</span>
             </div>
           </div>
         )}
