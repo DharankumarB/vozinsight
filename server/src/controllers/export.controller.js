@@ -9,6 +9,7 @@ const exportQuerySchema = z.object({
   startDate: z.string().date().optional(),
   endDate: z.string().date().optional(),
   dateColumn: z.string().trim().min(1).max(100).optional(),
+  search: z.string().trim().max(300).optional(),
 }).strict()
   .refine((query) => (!query.startDate && !query.endDate) || Boolean(query.dateColumn), {
     message: 'Select a date column when filtering the CSV export.',

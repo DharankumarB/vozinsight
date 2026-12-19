@@ -21,6 +21,12 @@ const paginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
+const rowQuerySchema = paginationSchema.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(300).default(''),
+  q: z.string().trim().max(300).optional(),
+});
+
 const datasetListSchema = paginationSchema.extend({
   search: z.string().trim().max(100).default(''),
   sortBy: z.enum(['createdAt', 'name']).default('createdAt'),
@@ -74,15 +80,14 @@ export async function listOwnedDatasets(request, response) {
 export async function listDatasetRows(request, response) {
   if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
 
-  const paginationResult = paginationSchema.extend({
-    limit: z.coerce.number().int().min(1).max(100).default(20),
-  }).safeParse(request.query);
+  const paginationResult = rowQuerySchema.safeParse(request.query);
   if (!paginationResult.success) throw validationError(paginationResult.error);
 
   const result = await getDatasetRows({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
     ...paginationResult.data,
+    search: paginationResult.data.search || paginationResult.data.q || '',
   });
   if (!result) throw notFoundError();
   response.json({ success: true, ...result });

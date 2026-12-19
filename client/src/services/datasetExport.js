@@ -1,11 +1,13 @@
 import api from './api.js';
 
-export async function downloadDatasetCsv(datasetId, dateRange) {
+export async function downloadDatasetCsv(datasetId, options = {}) {
+  const dateRange = options.dateRange || (options.dateColumn ? options : null);
   const params = dateRange ? {
     ...(dateRange.startDate ? { startDate: dateRange.startDate } : {}),
     ...(dateRange.endDate ? { endDate: dateRange.endDate } : {}),
     dateColumn: dateRange.dateColumn,
   } : { format: 'csv' };
+  if (options.search) params.search = options.search;
   const response = await api.get(`/datasets/${datasetId}/export`, {
     params,
     responseType: 'blob',

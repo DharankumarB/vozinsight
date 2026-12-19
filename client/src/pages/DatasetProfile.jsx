@@ -5,6 +5,17 @@ import { downloadDatasetCsv } from '../services/datasetExport.js';
 
 function formatValue(value) {
   if (value === null || value === undefined) return 'Unavailable';
+  if (typeof value === 'string') {
+    const isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/.exec(value.trim());
+    if (isoDate) {
+      const year = Number(isoDate[1]);
+      const month = Number(isoDate[2]);
+      const day = Number(isoDate[3]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`;
+      }
+    }
+  }
   return typeof value === 'number'
     ? value.toLocaleString(undefined, { maximumFractionDigits: 4 })
     : String(value);
@@ -91,6 +102,16 @@ export default function DatasetProfile() {
   const [exportError, setExportError] = useState('');
   const [error, setError] = useState('');
   const [needsProfile, setNeedsProfile] = useState(false);
+  const [rowSearch, setRowSearch] = useState('');
+  const [debouncedRowSearch, setDebouncedRowSearch] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedRowSearch(rowSearch.trim());
+      setRowPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [rowSearch]);
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -126,7 +147,7 @@ export default function DatasetProfile() {
     setRowsError('');
     try {
       const { data } = await api.get(`/datasets/${datasetId}/rows`, {
-        params: { page: rowPage, limit: 20 },
+        params: { page: rowPage, limit: 20, ...(debouncedRowSearch ? { search: debouncedRowSearch } : {}) },
       });
       setRows(data.rows);
       setRowPagination(data.pagination);
@@ -135,7 +156,7 @@ export default function DatasetProfile() {
     } finally {
       setRowsLoading(false);
     }
-  }, [datasetId, rowPage]);
+  }, [datasetId, rowPage, debouncedRowSearch]);
 
   useEffect(() => {
     loadRows();
@@ -164,7 +185,8 @@ export default function DatasetProfile() {
     setExporting(true);
     setExportError('');
     try {
-      await downloadDatasetCsv(datasetId);
+      if (debouncedRowSearch) await downloadDatasetCsv(datasetId, { search: debouncedRowSearch });
+      else await downloadDatasetCsv(datasetId);
     } catch (requestError) {
       setExportError(requestError.response?.data?.message || 'Could not export this dataset.');
     } finally {
@@ -264,7 +286,30 @@ export default function DatasetProfile() {
       <article className="profile-section preview-section">
         <div className="profile-section-heading">
           <div><div className="eyebrow">SOURCE RECORDS</div><h2>Dataset preview</h2></div>
-          <span>{rowPagination.total.toLocaleString()} total rows</span>
+          <span>{rowPagination.total.toLocaleString()} {debouncedRowSearch ? 'matching rows' : 'total rows'}</span>
+        </div>
+        <div className="dataset-search-bar" role="search">
+          <label htmlFor="dataset-preview-search">Search uploaded records</label>
+          <div className="dataset-search-input-row">
+            <input
+              id="dataset-preview-search"
+              type="search"
+              value={rowSearch}
+              onChange={(event) => setRowSearch(event.target.value)}
+              placeholder="Search name, policy number, member ID..."
+              maxLength={300}
+            />
+            {rowSearch && (
+              <button type="button" className="secondary-button" onClick={() => { setRowSearch(''); setRowPage(1); }}>
+                Clear
+              </button>
+            )}
+          </div>
+          {debouncedRowSearch && (
+            <p className="dataset-search-status">
+              {rowPagination.total.toLocaleString()} match{rowPagination.total === 1 ? '' : 'es'} for "{debouncedRowSearch}"
+            </p>
+          )}
         </div>
         {rowsError && (
           <div className="preview-error" role="alert">
@@ -288,16 +333,19 @@ export default function DatasetProfile() {
                 </thead>
                 <tbody>
                   {rows.length === 0 ? (
-                    <tr><td className="preview-empty" colSpan={dataset.columns.length + 1}>No stored rows are available.</td></tr>
+                    <tr><td className="preview-empty" colSpan={dataset.columns.length + 1}>
+                      {debouncedRowSearch ? `No records match "${debouncedRowSearch}". Try a different name or identifier.` : 'No stored rows are available.'}
+                    </td></tr>
                   ) : rows.map((row) => (
                     <tr key={row.rowIndex}>
                       <td className="preview-row-index">{row.rowIndex + 1}</td>
                       {dataset.columns.map((column) => {
                         const value = row.rowData?.[column];
                         const missing = value === null || value === undefined || (typeof value === 'string' && value.trim() === '');
+                        const isDateColumn = profile?.columns?.find((item) => item.name === column)?.type === 'date';
                         return (
                           <td key={column} title={missing ? 'Missing value' : String(value)}>
-                            {missing ? <span className="missing-cell">—</span> : String(value)}
+                            {missing ? <span className="missing-cell">—</span> : (isDateColumn ? formatValue(value) : String(value))}
                           </td>
                         );
                       })}

@@ -64,6 +64,12 @@ function ScatterTooltip({ active, payload, xName, yName }) {
   );
 }
 
+function csvCell(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  const safe = /^[\s\u0000-\u001f\u007f-\u009f\ufeff]*[=+\-@]/u.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
 export default function VisualIqDashboard() {
   const { datasetId } = useParams();
   const [dashboard, setDashboard] = useState(null);
@@ -71,6 +77,46 @@ export default function VisualIqDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [recordSearch, setRecordSearch] = useState('');
+  const [recordResults, setRecordResults] = useState([]);
+  const [recordPagination, setRecordPagination] = useState({ total: 0, pages: 0 });
+  const [recordLoading, setRecordLoading] = useState(false);
+  const [selectedRecord, setSelectedRecord] = useState(null);
+  const [recordError, setRecordError] = useState('');
+  const [recordPage, setRecordPage] = useState(1);
+
+  useEffect(() => {
+    if (!recordSearch.trim()) {
+      setRecordResults([]);
+      setRecordPagination({ total: 0, pages: 0 });
+      setRecordLoading(false);
+      setRecordError('');
+      return undefined;
+    }
+    const controller = new AbortController();
+    setRecordLoading(true);
+    setRecordError('');
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data } = await api.get(`/datasets/${datasetId}/rows`, {
+          params: { page: recordPage, limit: 20, search: recordSearch.trim() },
+          signal: controller.signal,
+        });
+        setRecordResults(data.rows || []);
+        setRecordPagination(data.pagination || { total: 0, pages: 0 });
+      } catch (requestError) {
+        if (requestError.name !== 'CanceledError' && requestError.code !== 'ERR_CANCELED') {
+          setRecordError(requestError.response?.data?.message || 'Could not search this dataset.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setRecordLoading(false);
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [datasetId, recordSearch, recordPage]);
 
   const fetchDashboard = useCallback(async (signal) => {
     const params = {};
@@ -109,6 +155,25 @@ export default function VisualIqDashboard() {
       [key]: value,
       ...(key === 'category' ? { filterValue: '' } : {}),
     }));
+  }
+
+  function exportSelectedRecord() {
+    if (!selectedRecord) return;
+    const columns = data?.dataset?.columns || Object.keys(selectedRecord.rowData || {});
+    const content = `\uFEFF${[columns.join(','), columns.map((column) => csvCell(selectedRecord.rowData?.[column])).join(',')].join('\r\n')}\r\n`;
+    const url = window.URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'selected-record.csv';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
+  }
+
+  function printSelectedRecord() {
+    if (!selectedRecord) return;
+    window.print();
   }
 
   const data = dashboard;
@@ -152,6 +217,65 @@ export default function VisualIqDashboard() {
           </button>
         </div>
       </header>
+
+      <section className="visualiq-record-search" aria-label="Individual record search">
+        <div className="visualiq-record-search-heading">
+          <div><div className="eyebrow">INDIVIDUAL RECORD INTELLIGENCE</div><h2>Find a person or policy</h2></div>
+          {recordSearch && <span>{recordPagination.total?.toLocaleString() || 0} match(es)</span>}
+        </div>
+        <div className="visualiq-record-search-row" role="search">
+          <input
+            type="search"
+            value={recordSearch}
+            onChange={(event) => { setRecordSearch(event.target.value); setRecordPage(1); setSelectedRecord(null); }}
+            placeholder="Search name, policy number, member ID..."
+            maxLength={300}
+            aria-label="Search individual records"
+          />
+          {recordSearch && (
+            <button type="button" className="secondary-button" onClick={() => { setRecordSearch(''); setSelectedRecord(null); setRecordPage(1); }}>
+              Clear search
+            </button>
+          )}
+        </div>
+        {recordLoading && <p className="visualiq-record-status" role="status">Searching records…</p>}
+        {recordError && <p className="visualiq-inline-error" role="alert">{recordError}</p>}
+        {recordSearch && !recordLoading && recordResults.length === 0 && (
+          <div className="visualiq-record-empty">No records match "{recordSearch}".</div>
+        )}
+        {recordResults.length > 0 && (
+          <div className="visualiq-record-results">
+            {recordResults.map((result) => (
+              <button
+                type="button"
+                className={`visualiq-record-result${selectedRecord?.rowIndex === result.rowIndex ? ' selected' : ''}`}
+                key={result.rowIndex}
+                onClick={() => setSelectedRecord(result)}
+              >
+                {Object.entries(result.rowData || {}).slice(0, 5).map(([key, value]) => (
+                  <span key={key}><small>{key}</small><strong>{value === null || value === undefined || value === '' ? 'Unavailable' : String(value)}</strong></span>
+                ))}
+              </button>
+            ))}
+          </div>
+        )}
+        {selectedRecord && (
+          <article className="visualiq-individual-profile" aria-label="Selected individual profile">
+            <div className="visualiq-individual-heading">
+              <div><div className="eyebrow">SELECTED INDIVIDUAL</div><h3>Individual profile</h3></div>
+              <div className="visualiq-individual-actions">
+                <button type="button" className="secondary-button" onClick={exportSelectedRecord}>Export CSV</button>
+                <button type="button" className="secondary-button" onClick={printSelectedRecord}>Print / PDF</button>
+              </div>
+            </div>
+            <div className="visualiq-individual-fields">
+              {(data?.dataset?.columns || Object.keys(selectedRecord.rowData || {})).map((column) => (
+                <div key={column}><small>{column}</small><strong>{selectedRecord.rowData?.[column] === null || selectedRecord.rowData?.[column] === undefined || selectedRecord.rowData?.[column] === '' ? 'Unavailable' : String(selectedRecord.rowData?.[column])}</strong></div>
+              ))}
+            </div>
+          </article>
+        )}
+      </section>
 
       <section className="visualiq-controls" aria-label="Dashboard controls">
         <SelectControl label="Numeric metric" value={effectiveMetric} options={selected.metricOptions || []} noneLabel="No metric" onChange={(value) => updateOption('metric', value)} />

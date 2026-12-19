@@ -153,6 +153,112 @@ export async function calculateAnalysis({ question, intent, rows }) {
   let total = 0;
   let average = 0;
 
+  const specialOperations = new Set(['countRecords', 'findRecords', 'findValue', 'filterNumeric', 'filterCategory', 'missingCount', 'datasetSummary']);
+  if (specialOperations.has(intent.operation)) {
+    const matches = [];
+    let rowCount = 0;
+    for await (const document of rows) {
+      rowCount += 1;
+      counts.rowsConsidered += 1;
+      const row = document.rowData || document;
+
+      if (intent.operation === 'countRecords') continue;
+      if (intent.operation === 'datasetSummary') continue;
+      if (intent.operation === 'findRecords') {
+        const term = String(intent.searchTerm || '').trim().toLocaleLowerCase('en-US');
+        const found = Object.values(row).some((value) =>
+          !isMissing(value) && String(value).trim().toLocaleLowerCase('en-US').includes(term));
+        if (found) matches.push(row);
+        continue;
+      }
+      if (intent.operation === 'findValue') {
+        const term = String(intent.searchTerm || '').trim().toLocaleLowerCase('en-US');
+        const identityValues = Object.entries(row).filter(([key]) => /name|member|policy|customer|id|la/i.test(key));
+        const identityMatch = identityValues.some(([, value]) =>
+          !isMissing(value) && String(value).trim().toLocaleLowerCase('en-US').includes(term));
+        if (identityMatch) matches.push(row);
+        continue;
+      }
+      if (intent.operation === 'filterNumeric') {
+        const metric = numericValue(row[intent.metricColumn]);
+        if (metric !== null && (intent.operator === 'gt' ? metric > intent.threshold : metric < intent.threshold)) matches.push(row);
+        continue;
+      }
+      if (intent.operation === 'filterCategory') {
+        const category = row[intent.categoryColumn];
+        if (!isMissing(category) && String(category).trim().toLocaleLowerCase('en-US').includes(String(intent.value).trim().toLocaleLowerCase('en-US'))) matches.push(row);
+        continue;
+      }
+      if (intent.operation === 'missingCount') {
+        if (isMissing(row[intent.column])) counts.missingMetricValuesExcluded += 1;
+      }
+    }
+
+    counts.rowsIncluded = intent.operation === 'missingCount'
+      ? counts.missingMetricValuesExcluded
+      : matches.length;
+    let result;
+    let answer;
+    if (intent.operation === 'countRecords') {
+      result = rowCount;
+      answer = `This dataset contains ${rowCount.toLocaleString('en-US')} records.`;
+    } else if (intent.operation === 'datasetSummary') {
+      result = { rowCount };
+      answer = `The complete dataset contains ${rowCount.toLocaleString('en-US')} records and ${Object.keys(rows?.model?.schema?.paths || {}).length || ''} available fields shown by the dataset profile.`.replace(' and  available fields', '');
+    } else if (intent.operation === 'missingCount') {
+      result = counts.missingMetricValuesExcluded;
+      answer = `${counts.missingMetricValuesExcluded.toLocaleString('en-US')} records have a missing ${intent.column}.`;
+    } else if (intent.operation === 'findValue') {
+      const values = [...new Set(matches.map((row) => row[intent.identifierColumn]).filter((value) => !isMissing(value)).map(String))];
+      result = values;
+      answer = values.length
+        ? `The ${intent.identifierColumn} for "${intent.searchTerm}" is ${values.join(', ')}.`
+        : `No matching record was found for "${intent.searchTerm}".`;
+    } else {
+      result = matches;
+      answer = matches.length
+        ? `Found ${matches.length.toLocaleString('en-US')} matching record${matches.length === 1 ? '' : 's'} in this dataset.`
+        : 'No matching records were found.';
+    }
+
+    const operationLabel = {
+      countRecords: 'Record count',
+      findRecords: 'Individual record retrieval',
+      findValue: 'Identifier lookup',
+      filterNumeric: 'Numeric filtering',
+      filterCategory: 'Categorical filtering',
+      missingCount: 'Missing-value count',
+      datasetSummary: 'Dataset summary',
+    }[intent.operation];
+    const description = {
+      countRecords: 'Count every stored row in the authenticated dataset.',
+      findRecords: `Search stored record values for "${intent.searchTerm}".`,
+      findValue: `Match identity fields for "${intent.searchTerm}" and read ${intent.identifierColumn}.`,
+      filterNumeric: `Keep rows where ${intent.metricColumn} is ${intent.operator === 'gt' ? 'greater than' : 'less than'} ${intent.threshold}.`,
+      filterCategory: `Keep rows where ${intent.categoryColumn} contains "${intent.value}".`,
+      missingCount: `Count rows with null, undefined, or whitespace-only values in ${intent.column}.`,
+      datasetSummary: 'Count the stored rows and use the saved dataset profile.',
+    }[intent.operation];
+
+    return {
+      question,
+      answer,
+      operation: operationLabel,
+      columnsUsed: [intent.identifierColumn, intent.metricColumn, intent.categoryColumn, intent.column].filter(Boolean),
+      rowCount,
+      calculation: {
+        description,
+        operation: intent.operation,
+        groupingColumn: intent.categoryColumn || null,
+        metricColumn: intent.metricColumn || null,
+        dateColumn: null,
+        period: null,
+        ...counts,
+      },
+      result,
+    };
+  }
+
   for await (const document of rows) {
     counts.rowsConsidered += 1;
     const row = document.rowData || document;

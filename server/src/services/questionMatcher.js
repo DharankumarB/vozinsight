@@ -5,6 +5,13 @@ export const SUPPORTED_QUESTION_PATTERNS = [
   'What is the average {metric}?',
   'What are the top 5 {category} by {metric}?',
   'Which {day|month|year} had the lowest {metric}?',
+  'How many members are in this dataset?',
+  'Find all records belonging to {name}.',
+  'What is the {identifier} of {name}?',
+  'Show members where {numeric column} is above {number}.',
+  'Show members with {categorical value} in {categorical column}.',
+  'How many records have missing {date column}?',
+  'Summarize the complete dataset.',
 ];
 
 const QUESTION_PATTERNS = [
@@ -79,6 +86,51 @@ function resolveColumn(name, dataset, expectedTypes, role) {
 
 export function matchQuestion(question, dataset) {
   const normalized = normalizeQuestion(question);
+  let match;
+
+  match = /^how many (?:members|records|rows)(?: are in this (?:dataset|data))?\??$/i.exec(normalized);
+  if (match) return { operation: 'countRecords' };
+
+  match = /^find\s+(?:all\s+)?(?:records?\s+(?:belonging\s+)?(?:to\s+)?)?(.+?)\??$/i.exec(normalized);
+  if (match) {
+    return { operation: 'findRecords', searchTerm: match[1].replace(/^records?\s+(?:belonging\s+)?(?:to\s+)?/i, '').trim() };
+  }
+
+  match = /^what is the (.+?) (?:of|for) (.+?)\??$/i.exec(normalized);
+  if (match) {
+    const identifier = dataset.columns.find((column) => normalizeColumnName(column) === normalizeColumnName(match[1]));
+    if (!identifier) throw requestError(`Column "${match[1]}" was not found in this dataset.`);
+    return { operation: 'findValue', identifierColumn: identifier, searchTerm: match[2].trim() };
+  }
+
+  match = /^show (?:all )?members (?:where|whose|with) (.+?) (?:is )?(above|below|over|under) ([+-]?(?:\d+(?:\.\d*)?|\.\d+))\??$/i.exec(normalized);
+  if (match) {
+    const column = resolveColumn(match[1], dataset, ['number'], 'metric');
+    return { operation: 'filterNumeric', metricColumn: column, operator: /above|over/i.test(match[2]) ? 'gt' : 'lt', threshold: Number(match[3]) };
+  }
+
+  match = /^show (?:all )?members (?:with|where) (.+?) (?:in )?(.+?)\??$/i.exec(normalized);
+  if (match) {
+    const value = match[1].trim();
+    let categoryColumn = dataset.columns.find((column) => normalizeColumnName(column) === normalizeColumnName(match[2]));
+    if (categoryColumn) return { operation: 'filterCategory', categoryColumn, value };
+  }
+
+  match = /^how many (?:records|rows|members) (?:have|contain) missing (.+?)\??$/i.exec(normalized);
+  if (match) {
+    let column = dataset.columns.find((item) => normalizeColumnName(item) === normalizeColumnName(match[1]));
+    if (!column && /date/i.test(match[1])) {
+      column = dataset.columnMetadata?.find((item) => item.type === 'date')?.name;
+    }
+    if (!column) throw requestError(`Column "${match[1]}" was not found in this dataset.`);
+    return { operation: 'missingCount', column };
+  }
+
+  if (/^(summarize|summar(y|ise)).*(dataset|data)\??$/i.test(normalized)
+    || /^summarize the complete dataset\??$/i.test(normalized)) {
+    return { operation: 'datasetSummary' };
+  }
+
   for (const pattern of QUESTION_PATTERNS) {
     const match = pattern.expression.exec(normalized);
     if (!match) continue;

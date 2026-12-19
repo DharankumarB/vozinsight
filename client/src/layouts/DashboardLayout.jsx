@@ -10,6 +10,11 @@ const navigation = [
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
   const location = useLocation();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('vozinsight.sidebarCollapsed') === 'true'; }
+    catch { return false; }
+  });
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const breadcrumbTitle = location.pathname === '/about' ? 'About VOZINSIGHT' : 'Overview';
   const profileMenuRef = useRef(null);
   const profileTriggerRef = useRef(null);
@@ -63,8 +68,22 @@ export default function DashboardLayout() {
     }
   }
 
+  function toggleSidebar() {
+    if (window.matchMedia('(max-width: 640px)').matches) {
+      setMobileSidebarOpen((open) => !open);
+      return;
+    }
+    setSidebarCollapsed((collapsed) => {
+      const next = !collapsed;
+      try { window.localStorage.setItem('vozinsight.sidebarCollapsed', String(next)); }
+      catch {}
+      return next;
+    });
+  }
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${mobileSidebarOpen ? ' mobile-sidebar-open' : ''}`}>
+      {mobileSidebarOpen && <button className="sidebar-mobile-backdrop" type="button" aria-label="Close sidebar" onClick={() => setMobileSidebarOpen(false)} />}
       <aside className="sidebar">
         <Link className="brand" to="/" aria-label="VOZINSIGHT home">
           <img className="brand-logo" src="/vozinsight-logo.png" alt="VOZINSIGHT" />
@@ -77,9 +96,10 @@ export default function DashboardLayout() {
               className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
               key={item.label}
               to={item.to}
+              title={sidebarCollapsed ? item.label : undefined}
             >
               <span className="nav-symbol" aria-hidden="true">{item.symbol}</span>
-              {item.label}
+              <span className="nav-label">{item.label}</span>
             </NavLink>
           ))}
         </nav>
@@ -99,7 +119,19 @@ export default function DashboardLayout() {
 
       <div className="main-column">
         <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-divider">/</span> {breadcrumbTitle}</div>
+          <div className="topbar-left">
+            <button
+              className="sidebar-toggle"
+              type="button"
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!sidebarCollapsed}
+              onClick={toggleSidebar}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              <span aria-hidden="true">☰</span>
+            </button>
+            <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-divider">/</span> {breadcrumbTitle}</div>
+          </div>
           <div className="topbar-right">
             <span className="connection-indicator"><i /> Local environment</span>
             <div className="profile-menu-anchor" ref={profileMenuRef} onKeyDown={handleProfileMenuKeyDown}>

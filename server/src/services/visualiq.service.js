@@ -1,5 +1,6 @@
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
+import { parseDateValue } from '../utils/date.js';
 
 const FILTER_VALUE_LIMIT = 100;
 const CATEGORY_CHART_LIMIT = 10;
@@ -68,30 +69,7 @@ function validDateParts(year, month, day) {
 }
 
 export function dateValue(value) {
-  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
-  if (!isDateValue(value)) return null;
-  const text = value.trim();
-  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
-  const yearFirst = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(text);
-  if (slash || yearFirst) {
-    let year;
-    let month;
-    let day;
-    if (yearFirst) {
-      [, year, month, day] = yearFirst.map(Number);
-    } else {
-      const [, first, second, parsedYear] = slash.map(Number);
-      year = parsedYear;
-      month = first > 12 ? second : first;
-      day = first > 12 ? first : second;
-    }
-    const date = new Date(0);
-    date.setUTCHours(0, 0, 0, 0);
-    date.setUTCFullYear(year, month - 1, day);
-    return date;
-  }
-  const milliseconds = Date.parse(text);
-  return Number.isFinite(milliseconds) ? new Date(milliseconds) : null;
+  return parseDateValue(value, { allowSerial: true });
 }
 
 function datePeriod(date, period) {

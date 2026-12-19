@@ -1,4 +1,5 @@
 import { calculateHealthScore } from '../config/healthScore.js';
+import { parseDateValue, validCalendarDate } from '../utils/date.js';
 
 const TYPE_ORDER = ['number', 'date', 'boolean', 'string'];
 const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
@@ -63,9 +64,9 @@ function isDateValue(value) {
   match = SLASH_DATE_PATTERN.exec(trimmed);
   if (match) {
     const [, first, second, year] = match.map(Number);
-    const month = first > 12 ? second : first;
-    const day = first > 12 ? first : second;
-    return isValidCalendarDate(year, month, day);
+    if (first > 12 && second <= 12) return isValidCalendarDate(year, second, first);
+    if (second > 12 && first <= 12) return isValidCalendarDate(year, first, second);
+    return false;
   }
 
   const monthNameMatch = /^(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s,-]+(\d{4})$/.exec(trimmed)
@@ -130,6 +131,15 @@ function analyzeColumnType(name, values) {
   const invalidValueCount = valueTypes.length > 1
     ? meaningfulValues.length - Math.max(...typeCounts.values())
     : 0;
+  const looksLikeDateName = /(?:^|[^a-z])(date|dob|birth|expiry|expire|issued|effective|maturity)(?:[^a-z]|$)/i.test(name);
+  const isSerialDateColumn = looksLikeDateName
+    && valueTypes.length === 1
+    && valueTypes[0] === 'number'
+    && meaningfulValues.every((value) => typeof value === 'number'
+      && Number.isFinite(value) && value >= 1 && value <= 2958465);
+  if (isSerialDateColumn) {
+    return { type: 'date', semanticType: 'date', detectedTypes: ['date'], isIdentifier: false, invalidValueCount: 0 };
+  }
   const isNumericIdentifier = valueTypes.length === 1
     && valueTypes[0] === 'number'
     && (looksLikeIdentifierName(name) || hasLeadingZeroIdentifier(meaningfulValues));
@@ -306,10 +316,7 @@ function summarizeCategories(values, type) {
 }
 
 function dateValue(value) {
-  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
-  if (typeof value !== 'string' || !isDateValue(value)) return null;
-  const milliseconds = Date.parse(value.trim());
-  return Number.isFinite(milliseconds) ? new Date(milliseconds) : null;
+  return parseDateValue(value, { allowSerial: true });
 }
 
 function datePeriod(date, period) {

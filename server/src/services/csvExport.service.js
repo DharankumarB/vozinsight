@@ -16,7 +16,7 @@ function isValidNumericCell(value) {
 export function sanitizeCsvCell(value) {
   if (value === null || value === undefined) return '';
   const text = value instanceof Date
-    ? value.toISOString()
+    ? `${String(value.getUTCDate()).padStart(2, '0')}/${String(value.getUTCMonth() + 1).padStart(2, '0')}/${value.getUTCFullYear()}`
     : typeof value === 'object'
       ? JSON.stringify(value)
       : String(value);
@@ -44,7 +44,7 @@ export function safeCsvFilename(originalFileName, datasetName) {
   return `${stem}.csv`;
 }
 
-async function* csvChunks(columns, cursor, dateFilter) {
+async function* csvChunks(columns, cursor, dateFilter, searchTerms) {
   try {
     yield `${serializeCsvRow(columns)}\r\n`;
     for await (const document of cursor) {
@@ -52,6 +52,10 @@ async function* csvChunks(columns, cursor, dateFilter) {
       if (dateFilter) {
         const date = dateValue(row[dateFilter.dateColumn]);
         if (!date || date < dateFilter.start || date > dateFilter.end) continue;
+      }
+      if (searchTerms?.length) {
+        const searchable = columns.map((column) => String(row[column] ?? '')).join(' ').toLocaleLowerCase('en-US');
+        if (!searchTerms.every((term) => searchable.includes(term))) continue;
       }
       yield `${serializeCsvRow(columns.map((column) => row[column]))}\r\n`;
     }
@@ -72,6 +76,7 @@ export async function openDatasetCsvExport({
   startDate,
   endDate,
   dateColumn,
+  search = '',
 }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
     .select('name originalFileName columns columnMetadata')
@@ -100,6 +105,11 @@ export async function openDatasetCsvExport({
       dateFilter ? `${dataset.name}-${startDate || 'earliest'}-to-${endDate || 'latest'}.csv` : dataset.originalFileName,
       dataset.name,
     ),
-    csv: csvChunks(dataset.columns, cursor, dateFilter),
+    csv: csvChunks(
+      dataset.columns,
+      cursor,
+      dateFilter,
+      search ? search.split(/\s+/).filter(Boolean).map((term) => term.toLocaleLowerCase('en-US')).slice(0, 20) : [],
+    ),
   };
 }

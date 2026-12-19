@@ -391,25 +391,41 @@ export async function getDataset({ ownerId, datasetId }) {
   return dataset ? toDatasetSummary(dataset) : null;
 }
 
-export async function getDatasetRows({ ownerId, datasetId, page, limit }) {
+export async function getDatasetRows({ ownerId, datasetId, page, limit, search = '' }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('_id rowCount')
+    .select('_id rowCount columns')
     .lean();
   if (!dataset) return null;
 
-  const rows = await DatasetRow.find({ datasetId: dataset._id })
-    .select('rowIndex rowData')
-    .sort({ rowIndex: 1, _id: 1 })
-    .skip((page - 1) * limit)
-    .limit(limit)
-    .lean();
+  const filter = { datasetId: dataset._id };
+  if (search) {
+    const terms = search.split(/\s+/).filter(Boolean).slice(0, 20);
+    filter.$and = terms.map((term) => ({
+      $or: dataset.columns.map((column) => ({
+        [`rowData.${column}`]: { $regex: escapeRegex(term), $options: 'i' },
+      })),
+    }));
+  }
+
+  const [rows, total] = await Promise.all([
+    DatasetRow.find(filter)
+      .select('rowIndex rowData')
+      .sort({ rowIndex: 1, _id: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    DatasetRow.countDocuments(filter),
+  ]);
   return {
     rows: rows.map((row) => ({ rowIndex: row.rowIndex, rowData: row.rowData })),
     pagination: {
       page,
       limit,
-      total: dataset.rowCount,
-      pages: Math.ceil(dataset.rowCount / limit),
+      total,
+      pages: Math.ceil(total / limit),
+      datasetTotal: dataset.rowCount,
+      search: search || '',
+      columnsSearched: dataset.columns,
     },
   };
 }
