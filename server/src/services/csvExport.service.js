@@ -44,7 +44,13 @@ export function safeCsvFilename(originalFileName, datasetName) {
   return `${stem}.csv`;
 }
 
-async function* csvChunks(columns, cursor, dateFilter, searchTerms) {
+function formatDate(value) {
+  const date = dateValue(value);
+  if (!date) return String(value ?? '');
+  return `${String(date.getUTCDate()).padStart(2, '0')}/${String(date.getUTCMonth() + 1).padStart(2, '0')}/${date.getUTCFullYear()}`;
+}
+
+async function* csvChunks(columns, cursor, dateFilter, searchTerms, dateColumns = new Set()) {
   try {
     yield `${serializeCsvRow(columns)}\r\n`;
     for await (const document of cursor) {
@@ -54,10 +60,12 @@ async function* csvChunks(columns, cursor, dateFilter, searchTerms) {
         if (!date || date < dateFilter.start || date > dateFilter.end) continue;
       }
       if (searchTerms?.length) {
-        const searchable = columns.map((column) => String(row[column] ?? '')).join(' ').toLocaleLowerCase('en-US');
+        const searchable = columns.map((column) => String(row[column] ?? '').replace(/\s+/g, ' ').trim()).join(' ').toLocaleLowerCase('en-US');
         if (!searchTerms.every((term) => searchable.includes(term))) continue;
       }
-      yield `${serializeCsvRow(columns.map((column) => row[column]))}\r\n`;
+      yield `${serializeCsvRow(columns.map((column) => dateColumns.has(column)
+        ? (dateValue(row[column]) ? formatDate(row[column]) : row[column])
+        : row[column]))}\r\n`;
     }
   } finally {
     await cursor.close();
@@ -99,6 +107,9 @@ export async function openDatasetCsvExport({
     .sort({ rowIndex: 1 })
     .lean()
     .cursor({ batchSize: 500 });
+  const dateColumns = new Set((dataset.columnMetadata || [])
+    .filter((column) => column.type === 'date')
+    .map((column) => column.name));
 
   return {
     filename: safeCsvFilename(
@@ -110,6 +121,7 @@ export async function openDatasetCsvExport({
       cursor,
       dateFilter,
       search ? search.split(/\s+/).filter(Boolean).map((term) => term.toLocaleLowerCase('en-US')).slice(0, 20) : [],
+      dateColumns,
     ),
   };
 }

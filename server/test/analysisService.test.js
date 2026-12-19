@@ -105,6 +105,34 @@ test('returns a clear empty result for a dataset with no rows or valid metric va
   assert.match(empty.answer, /No valid numeric values/);
 });
 
+test('supports dynamic search, min, max, and category comparisons', async () => {
+  const maximum = await calculateAnalysis({
+    question: 'What is the maximum Revenue?',
+    intent: matchQuestion('What is the maximum Revenue?', dataset),
+    rows,
+  });
+  assert.equal(maximum.result, 100);
+
+  const search = await calculateAnalysis({
+    question: 'Find records matching North',
+    intent: matchQuestion('Find records matching North', dataset),
+    rows,
+  });
+  assert.equal(search.result.length, 2);
+
+  const compare = await calculateAnalysis({
+    question: 'Compare Revenue across Region',
+    intent: matchQuestion('Compare Revenue across Region', dataset),
+    rows,
+  });
+  assert.deepEqual(compare.result, [
+    { category: 'North', total: 125 },
+    { category: 'South', total: 125 },
+    { category: 'East', total: 50 },
+    { category: 'West', total: 4 },
+  ]);
+});
+
 test('rejects totals that exceed finite numeric range instead of returning Infinity', async () => {
   const intent = matchQuestion('What is the total revenue?', dataset);
   await assert.rejects(

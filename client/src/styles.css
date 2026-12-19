@@ -506,6 +506,10 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 @keyframes visualiq-skeleton { to { background-position: -200% 0; } }
 
 .ask-page { display: grid; gap: 16px; }
+.ask-result-table-scroll { width:100%; overflow:auto; }
+.ask-result-table { width:100%; border-collapse:collapse; font-size:12px; }
+.ask-result-table th, .ask-result-table td { padding:8px 10px; border:1px solid var(--border-subtle); text-align:left; white-space:nowrap; }
+.ask-result-table th { color:#5ed4e9; background:#142747; }
 .ask-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
 .ask-heading h1 { margin: 8px 0 6px; color: #eeeaf1; font-size: 27px; }
 .ask-heading p { margin: 0; color: #938d99; font-size: 13px; }
@@ -764,4 +768,10 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
   .visualiq-chart-grid { grid-template-columns: 1fr; }
   .visualiq-skeleton-charts { grid-template-columns: 1fr; }
   .visualiq-chart { height: 260px; }
+  .visualiq-record-search-row, .visualiq-individual-heading { align-items:stretch; flex-direction:column; }
+  .visualiq-record-search-row input { width:100%; }
+  .visualiq-record-results { grid-template-columns:1fr; }
+  .visualiq-individual-fields { grid-template-columns:1fr; }
+  .visualiq-individual-actions { width:100%; }
+  .visualiq-individual-actions button { flex:1; justify-content:center; }
 }

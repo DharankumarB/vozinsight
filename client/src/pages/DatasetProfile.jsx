@@ -296,7 +296,7 @@ export default function DatasetProfile() {
               type="search"
               value={rowSearch}
               onChange={(event) => setRowSearch(event.target.value)}
-              placeholder="Search name, policy number, member ID..."
+              placeholder="Search here..."
               maxLength={300}
             />
             {rowSearch && (

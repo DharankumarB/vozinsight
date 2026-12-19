@@ -207,7 +207,7 @@ export default function About() {
       <section className="about-perspective about-section" data-reveal aria-labelledby="about-perspective-title">
         <div className="about-perspective-copy">
           <div className="about-section-label">05 / WHY VOZINSIGHT?</div>
-          <h2 id="about-perspective-title">More Than Data.<br /><span>A Clearer Perspective.</span></h2>
+          <h2 id="about-perspective-title">More Than Data.{' '}<br /><span>A Clearer Perspective.</span></h2>
           <p>
             Because data is more than numbers. It&apos;s an opportunity to understand, discover and
             grow.

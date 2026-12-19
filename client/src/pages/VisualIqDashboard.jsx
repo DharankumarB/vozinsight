@@ -173,7 +173,18 @@ export default function VisualIqDashboard() {
 
   function printSelectedRecord() {
     if (!selectedRecord) return;
-    window.print();
+    const columns = data?.dataset?.columns || Object.keys(selectedRecord.rowData || {});
+    const rows = columns.map((column) => {
+      const value = selectedRecord.rowData?.[column];
+      const display = value === null || value === undefined || value === '' ? 'Unavailable' : String(value);
+      return `<tr><th>${column.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[character])}</th><td>${display.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[character])}</td></tr>`;
+    }).join('');
+    const reportWindow = window.open('', '_blank', 'noopener,noreferrer');
+    if (!reportWindow) return;
+    reportWindow.document.write(`<!doctype html><html><head><title>Individual record report</title><style>@page{margin:14mm}body{font-family:Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left;vertical-align:top}th{width:35%;background:#f2f2f2}</style></head><body><h1>VOZINSIGHT Individual Record Report</h1><p>Dataset: ${String(data?.dataset?.name || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[character])}</p><table>${rows}</table></body></html>`);
+    reportWindow.document.close();
+    reportWindow.focus();
+    reportWindow.onload = () => reportWindow.print();
   }
 
   const data = dashboard;
@@ -228,7 +239,7 @@ export default function VisualIqDashboard() {
             type="search"
             value={recordSearch}
             onChange={(event) => { setRecordSearch(event.target.value); setRecordPage(1); setSelectedRecord(null); }}
-            placeholder="Search name, policy number, member ID..."
+            placeholder="Search here..."
             maxLength={300}
             aria-label="Search individual records"
           />

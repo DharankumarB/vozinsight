@@ -153,7 +153,11 @@ export async function calculateAnalysis({ question, intent, rows }) {
   let total = 0;
   let average = 0;
 
-  const specialOperations = new Set(['countRecords', 'findRecords', 'findValue', 'filterNumeric', 'filterCategory', 'missingCount', 'datasetSummary']);
+  const specialOperations = new Set([
+    'countRecords', 'findRecords', 'findValue', 'recordField', 'filterNumeric',
+    'filterCategory', 'filterDate', 'missingCount', 'datasetSummary',
+    'minimum', 'maximum', 'compareCategories',
+  ]);
   if (specialOperations.has(intent.operation)) {
     const matches = [];
     let rowCount = 0;
@@ -164,6 +168,22 @@ export async function calculateAnalysis({ question, intent, rows }) {
 
       if (intent.operation === 'countRecords') continue;
       if (intent.operation === 'datasetSummary') continue;
+      if (intent.operation === 'minimum' || intent.operation === 'maximum') {
+        const metric = numericValue(row[intent.metricColumn]);
+        if (metric !== null) matches.push({ value: metric });
+        continue;
+      }
+      if (intent.operation === 'compareCategories') {
+        const category = row[intent.categoryColumn];
+        const metric = numericValue(row[intent.metricColumn]);
+        if (!isMissing(category) && metric !== null) {
+          const key = String(category).trim();
+          const existing = matches.find((item) => item.category === key);
+          if (existing) existing.total += metric;
+          else matches.push({ category: key, total: metric });
+        }
+        continue;
+      }
       if (intent.operation === 'findRecords') {
         const term = String(intent.searchTerm || '').trim().toLocaleLowerCase('en-US');
         const found = Object.values(row).some((value) =>
@@ -187,6 +207,12 @@ export async function calculateAnalysis({ question, intent, rows }) {
       if (intent.operation === 'filterCategory') {
         const category = row[intent.categoryColumn];
         if (!isMissing(category) && String(category).trim().toLocaleLowerCase('en-US').includes(String(intent.value).trim().toLocaleLowerCase('en-US'))) matches.push(row);
+        continue;
+      }
+      if (intent.operation === 'filterDate') {
+        const date = dateValue(row[intent.dateColumn]);
+        const target = dateValue(intent.value);
+        if (date && target && (intent.operator === 'before' ? date < target : date > target)) matches.push(row);
         continue;
       }
       if (intent.operation === 'missingCount') {
@@ -214,6 +240,23 @@ export async function calculateAnalysis({ question, intent, rows }) {
       answer = values.length
         ? `The ${intent.identifierColumn} for "${intent.searchTerm}" is ${values.join(', ')}.`
         : `No matching record was found for "${intent.searchTerm}".`;
+    } else if (intent.operation === 'recordField') {
+      const value = intent.record?.[intent.fieldColumn];
+      result = isMissing(value) ? null : value;
+      answer = isMissing(value)
+        ? `The selected record has no available value for ${intent.fieldColumn}.`
+        : `The ${intent.fieldColumn} is ${String(value)}.`;
+    } else if (intent.operation === 'minimum' || intent.operation === 'maximum') {
+      const values = matches.map((item) => item.value);
+      result = values.length ? (intent.operation === 'minimum' ? Math.min(...values) : Math.max(...values)) : null;
+      answer = result === null
+        ? `No valid numeric values were found for ${intent.metricColumn}.`
+        : `The ${intent.operation === 'minimum' ? 'minimum' : 'maximum'} ${intent.metricColumn} is ${formatNumber(result)}.`;
+    } else if (intent.operation === 'compareCategories') {
+      result = matches.sort((left, right) => right.total - left.total || categoryOrder(left.category, right.category));
+      answer = result.length
+        ? `Comparison of ${intent.metricColumn} across ${intent.categoryColumn}: ${result.map((item) => `${item.category} (${formatNumber(item.total)})`).join(', ')}.`
+        : `No comparable ${intent.metricColumn} values were found.`;
     } else {
       result = matches;
       answer = matches.length
@@ -225,24 +268,35 @@ export async function calculateAnalysis({ question, intent, rows }) {
       countRecords: 'Record count',
       findRecords: 'Individual record retrieval',
       findValue: 'Identifier lookup',
+      recordField: 'Selected-record field lookup',
       filterNumeric: 'Numeric filtering',
       filterCategory: 'Categorical filtering',
+      filterDate: 'Date filtering',
       missingCount: 'Missing-value count',
       datasetSummary: 'Dataset summary',
+      minimum: 'Minimum value',
+      maximum: 'Maximum value',
+      compareCategories: 'Category comparison',
     }[intent.operation];
     const description = {
       countRecords: 'Count every stored row in the authenticated dataset.',
       findRecords: `Search stored record values for "${intent.searchTerm}".`,
       findValue: `Match identity fields for "${intent.searchTerm}" and read ${intent.identifierColumn}.`,
+      recordField: `Read ${intent.fieldColumn} from the most recently selected matching record.`,
       filterNumeric: `Keep rows where ${intent.metricColumn} is ${intent.operator === 'gt' ? 'greater than' : 'less than'} ${intent.threshold}.`,
       filterCategory: `Keep rows where ${intent.categoryColumn} contains "${intent.value}".`,
+      filterDate: `Keep rows where ${intent.dateColumn} is ${intent.operator} ${intent.value}.`,
       missingCount: `Count rows with null, undefined, or whitespace-only values in ${intent.column}.`,
       datasetSummary: 'Count the stored rows and use the saved dataset profile.',
+      minimum: `Find the minimum valid numeric value in ${intent.metricColumn}.`,
+      maximum: `Find the maximum valid numeric value in ${intent.metricColumn}.`,
+      compareCategories: `Sum ${intent.metricColumn} for every value in ${intent.categoryColumn}.`,
     }[intent.operation];
 
     return {
       question,
       answer,
+      selectedRecord: (intent.operation === 'findRecords' && matches.length === 1) ? matches[0] : null,
       operation: operationLabel,
       columnsUsed: [intent.identifierColumn, intent.metricColumn, intent.categoryColumn, intent.column].filter(Boolean),
       rowCount,
@@ -384,7 +438,7 @@ export async function calculateAnalysis({ question, intent, rows }) {
   };
 }
 
-export async function answerDatasetQuestion({ ownerId, datasetId, question }) {
+export async function answerDatasetQuestion({ ownerId, datasetId, question, context = [] }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
     .select('name columns rowCount profiledAt columnMetadata')
     .lean();
@@ -395,7 +449,7 @@ export async function answerDatasetQuestion({ ownerId, datasetId, question }) {
     throw error;
   }
 
-  const intent = matchQuestion(question, dataset);
+  const intent = matchQuestion(question, dataset, context);
   const rows = DatasetRow.find({ datasetId: dataset._id })
     .select('rowData')
     .sort({ rowIndex: 1 })

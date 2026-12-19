@@ -4,6 +4,10 @@ import { answerDatasetQuestion } from '../services/analysisService.js';
 
 const questionSchema = z.object({
   question: z.string().trim().min(1).max(300),
+  context: z.array(z.object({
+    question: z.string().trim().max(300).optional(),
+    result: z.unknown().optional(),
+  }).strict()).max(10).optional(),
 }).strict();
 
 function validationError(error) {
@@ -29,6 +33,7 @@ export async function askDatasetQuestion(request, response) {
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
     question: parsed.data.question,
+    context: parsed.data.context || [],
   });
   if (!data) throw notFoundError();
 

@@ -8,6 +8,19 @@ function ResultView({ result }) {
   }
   if (!Array.isArray(result)) return <strong className="ask-single-result">{String(result)}</strong>;
   if (result.length === 0) return <p className="ask-no-result">No comparable values were found.</p>;
+  if (typeof result[0] === 'object' && result[0] !== null) {
+    const columns = [...new Set(result.flatMap((item) => Object.keys(item)))].slice(0, 8);
+    return (
+      <div className="ask-result-table-scroll">
+        <table className="ask-result-table">
+          <thead><tr>{columns.map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
+          <tbody>{result.slice(0, 50).map((item, index) => (
+            <tr key={index}>{columns.map((column) => <td key={column}>{item[column] === null || item[column] === undefined || item[column] === '' ? 'Unavailable' : String(item[column])}</td>)}</tr>
+          ))}</tbody>
+        </table>
+      </div>
+    );
+  }
 
   return (
     <ol className="ask-result-list">
@@ -105,9 +118,19 @@ export default function AskDataset() {
     setSupportedPatterns([]);
     setAnswer(null);
     try {
+      const body = history.length
+        ? {
+            question: submittedQuestion,
+            context: history.slice(0, 10).map((item) => ({
+              question: item.question,
+              result: item.result,
+              selectedRecord: item.selectedRecord || null,
+            })),
+          }
+        : { question: submittedQuestion };
       const { data } = await api.post(
         `/datasets/${datasetId}/ask`,
-        { question: submittedQuestion },
+        body,
         { timeout: 60000 },
       );
       setAnswer(data.data);
@@ -162,7 +185,7 @@ export default function AskDataset() {
             id="insight-question"
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
-            placeholder="e.g. Which region has the highest revenue?"
+            placeholder="Ask a question about this dataset..."
             maxLength={300}
             rows={3}
             required
@@ -196,7 +219,7 @@ export default function AskDataset() {
             ))}
           </div>
         ) : (
-          <p className="ask-no-suggestions">No supported suggestions are available. This dataset needs profiled numeric values and, for grouped questions, categorical or date columns.</p>
+          <p className="ask-no-suggestions">No supported suggestions are available. You can still ask a custom question about this dataset.</p>
         )}
       </section>
 

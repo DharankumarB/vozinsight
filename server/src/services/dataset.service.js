@@ -10,6 +10,7 @@ import {
   MAX_CSV_ROWS,
 } from '../utils/dataset.constants.js';
 import { profileStoredDataset } from './profiling.persistence.service.js';
+import { excelSerialToUtcDate } from '../utils/date.js';
 
 function requestError(message, statusCode = 400) {
   const error = new Error(message);
@@ -141,10 +142,16 @@ export function parseCsvFile(file) {
   return normalizeRows(result.data);
 }
 
-function excelCellValue(cell) {
+function excelCellValue(cell, date1904 = false) {
   const value = cell.value;
   if (value === null || value === undefined) return '';
   if (value instanceof Date) return value;
+  if (typeof value === 'number'
+    && typeof cell.numFmt === 'string'
+    && /(?:d|m|y)(?:-|\/|\\|\\.)|\b\d{1,2}:\d{2}\b/i.test(cell.numFmt)) {
+    const converted = excelSerialToUtcDate(value, date1904);
+    if (converted) return converted;
+  }
   if (typeof value === 'object') {
     if ('formula' in value || 'sharedFormula' in value) {
       if (value.result !== null && value.result !== undefined) return value.result;
@@ -219,6 +226,7 @@ export async function parseDatasetFile(file, requestedWorksheet) {
   }
   if (extension === '.xls') {
     const sheet = workbook.Sheets[worksheetName];
+    const date1904 = workbook.Workbook?.WBProps?.date1904 === true;
     let range = null;
     if (sheet['!ref']) {
       range = XLSX.utils.decode_range(sheet['!ref']);
@@ -239,6 +247,12 @@ export async function parseDatasetFile(file, requestedWorksheet) {
             c: range.s.c + columnOffset,
           });
           const cell = sheet[address];
+          if (cell?.t === 'n'
+            && typeof cell.v === 'number'
+            && typeof cell.z === 'string'
+            && /(?:d|m|y)(?:-|\/|\\|\\.)|\b\d{1,2}:\d{2}\b/i.test(cell.z)) {
+            return excelSerialToUtcDate(cell.v, date1904) || (cell?.v ?? '');
+          }
           return cell?.v ?? (cell?.f ? `=${cell.f}` : '');
         },
       ),
@@ -254,9 +268,10 @@ export async function parseDatasetFile(file, requestedWorksheet) {
     throw requestError(`Files may contain at most ${MAX_CSV_COLUMNS} columns.`, 413);
   }
   const parsedRows = [];
+  const date1904 = workbook.properties?.date1904 === true;
   worksheet.eachRow({ includeEmpty: false }, (row) => {
     const values = [];
-    for (let column = 1; column <= worksheet.columnCount; column += 1) values.push(excelCellValue(row.getCell(column)));
+    for (let column = 1; column <= worksheet.columnCount; column += 1) values.push(excelCellValue(row.getCell(column), date1904));
     parsedRows.push(values);
   });
   return normalizeRows(parsedRows);
@@ -401,9 +416,10 @@ export async function getDatasetRows({ ownerId, datasetId, page, limit, search =
   if (search) {
     const terms = search.split(/\s+/).filter(Boolean).slice(0, 20);
     filter.$and = terms.map((term) => ({
-      $or: dataset.columns.map((column) => ({
-        [`rowData.${column}`]: { $regex: escapeRegex(term), $options: 'i' },
-      })),
+      $or: dataset.columns.map((column) => {
+        const normalizedTerm = escapeRegex(term.trim()).replace(/\s+/g, '\\s+');
+        return { [`rowData.${column}`]: { $regex: normalizedTerm, $options: 'i' } };
+      }),
     }));
   }
 

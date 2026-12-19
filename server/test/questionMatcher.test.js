@@ -109,3 +109,29 @@ test('only suggests patterns supported by the available profiled column types', 
   assert.ok(!suggestions.includes('What is the total Region?'));
   assert.ok(!suggestions.includes('Which day had the lowest Region?'));
 });
+
+test('supports dynamic natural-language operations beyond fixed templates', () => {
+  const sales = dataset();
+  assert.deepEqual(matchQuestion('What is the maximum Revenue?', sales), {
+    operation: 'maximum',
+    metricColumn: 'Revenue',
+  });
+  assert.deepEqual(matchQuestion('Find records matching North', sales), {
+    operation: 'findRecords',
+    searchTerm: 'North',
+  });
+  assert.deepEqual(matchQuestion('How many records are in this dataset?', sales), {
+    operation: 'countRecords',
+  });
+  assert.deepEqual(matchQuestion('Show records Revenue above 50', sales), {
+    operation: 'filterNumeric',
+    metricColumn: 'Revenue',
+    operator: 'gt',
+    threshold: 50,
+  });
+  assert.deepEqual(matchQuestion('Compare Revenue across Region', sales), {
+    operation: 'compareCategories',
+    categoryColumn: 'Region',
+    metricColumn: 'Revenue',
+  });
+});

@@ -905,7 +905,7 @@ test('exports rows within a selected date range and rejects non-date filter colu
     .get(`/api/datasets/${uploaded.body.dataset.id}/export?dateColumn=recorded&startDate=2024-01-10&endDate=2024-01-31`)
     .set('Cookie', authCookie(owner))
     .expect(200);
-  assert.equal(response.text, 'recorded,amount\r\n2024-01-15,20\r\n');
+  assert.equal(response.text, 'recorded,amount\r\n15/01/2024,20\r\n');
 
   await request(app)
     .get(`/api/datasets/${uploaded.body.dataset.id}/export?dateColumn=amount&startDate=2024-01-10`)
@@ -1072,7 +1072,7 @@ test('completes the authenticated dataset workflow from registration through log
 
     const exported = await agent.get(`/api/datasets/${datasetId}/export?format=csv`).expect(200);
     assert.equal(exported.headers['content-type'], 'text/csv; charset=utf-8');
-    assert.match(exported.text, /^Region,Revenue,Date,Note\r\nNorth,100,2024-01-01,'=1\+1\r\n/);
+    assert.match(exported.text, /^Region,Revenue,Date,Note\r\nNorth,100,01\/01\/2024,'=1\+1\r\n/);
 
     await agent
       .delete(`/api/datasets/${datasetId}`)

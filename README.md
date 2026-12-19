@@ -17,7 +17,7 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 - **Dataset Ingestion & Validation:** UTF-8 CSV plus XLS/XLSX parsing with blank/duplicate-header normalization, worksheet selection, data-type preservation, configurable limits, and rollback on analysis failure.
 - **DataCore Profiling:** Type detection, numeric distributions and outliers, categorical frequencies, date ranges/trends, duplicate/missing analysis, and a weighted **Data Health Score** (0–100).
 - **VisualIQ Dashboard:** Dataset-driven KPIs and applicable category, time-trend, histogram, pie, category-comparison, and scatter charts.
-- **InsightAI:** Deterministic natural-language question answering computed directly from stored dataset rows (no external LLM/AI API).
+- **InsightAI:** Dataset-aware natural-language question answering computed directly from stored dataset rows. It supports dynamic columns, filtering, aggregation, ranking, record retrieval, and follow-up context without sending entire datasets to an external AI service.
 - **Reports & Export:** Print-to-PDF report layout, a formatted multi-sheet XLSX analysis report, processed analysis CSV, and a separate streaming original-data CSV export.
 - **Date Filtering:** Date-range filters apply to VisualIQ report calculations and workbook KPIs when a profiled date column is available.
 
@@ -149,9 +149,9 @@ Rounded to 2 decimal places.
 
 ---
 
-## 12. Supported InsightAI Question Patterns
+## 12. Supported InsightAI Questions
 
-InsightAI (`questionMatcher.js` + `analysisService.js`) deterministically answers:
+InsightAI (`questionMatcher.js` + `analysisService.js`) dynamically maps natural-language questions to actual dataset columns and deterministically answers:
 - **Total / Sum:** e.g., `"What is the total revenue?"`
 - **Average / Mean:** e.g., `"What is the average price?"`
 - **Highest / Lowest Category:** e.g., `"Which category has the highest sales?"`
