@@ -60,7 +60,7 @@ Three Mongoose models store all application data:
 1. **User (`server/src/models/User.js`)**:
    - `name`, `email` (unique, lowercase), `passwordHash` (`select: false`), `timestamps`.
 2. **Dataset (`server/src/models/Dataset.js`)**:
-   - `ownerId` (ref `User`), `name`, `originalFileName`, `columns` (`[String]`), `rowCount`, `profilingSummary`, `healthScore` (0–100), `scoreBreakdown`, `columnMetadata`, `profiledAt`, `status` (`'ready'`), `timestamps`.
+   - `ownerId` (ref `User`), `name`, `originalFileName`, `columns` (`[String]`), `rowCount`, `profilingSummary`, `healthScore` (0–100 or unavailable), `scoreBreakdown`, `columnMetadata`, `qualityIssues`, `qualityProfileVersion`, `profiledAt`, `status` (`'ready'`), `timestamps`.
    - Indexed by `{ ownerId: 1, createdAt: -1, _id: -1 }` and `{ ownerId: 1, name: 1, _id: 1 }` (case-insensitive collation).
 3. **DatasetRow (`server/src/models/DatasetRow.js`)**:
    - `datasetId` (ref `Dataset`), `rowIndex`, `rowData` (mixed object of original column values), `timestamps`.
@@ -96,7 +96,9 @@ Three Mongoose models store all application data:
   - Identifier heuristic: column names like `customerId`, `sku`, `code`, or numeric values with leading zeroes are treated as identifier-like strings rather than numeric metrics.
 - Computes numeric statistics (min, max, sum, mean, median, standard deviation, IQR outliers, and a histogram); categorical frequencies/percentages; date ranges and daily/weekly/monthly row-count trends; missing values; duplicate records; and deterministic factual findings.
 - Distinguishes long-form text from categories heuristically. Without a source schema, type inconsistencies and statistical outliers are warnings, not business-rule violations.
-- Computes **Data Health Score**: `100 - missingPenalty - duplicatePenalty - mixedTypePenalty` (weights: 40 missing, 30 duplicate, 30 mixed-type), clamped to `0–100` and rounded to 2 decimals.
+- Computes completeness (non-missing cells / total cells), uniqueness (duplicate identifier occurrences, or complete duplicate rows when no identifier-like column exists), validity (type/date-valid values / non-missing values), and consistency (format-variant categorical values / eligible categorical values).
+- Computes **Data Health Score** as the weighted mean of available metrics, with weights of 40% completeness, 25% uniqueness, 25% validity, and 10% consistency. Unavailable metrics are excluded and the remaining weights are normalized; if all metrics are unavailable, the score is unavailable rather than fabricated. Scores are clamped to `0–100` and rounded to 2 decimals.
+- Stores issue counts, explanations, recommended review actions, example values, and up to 10 stable affected-row references per issue group. Original source values are never modified by profiling.
 
 ---
 

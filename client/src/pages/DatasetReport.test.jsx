@@ -28,7 +28,7 @@ const dataset = {
 const profile = {
   dataset,
   profiledAt: '2026-01-02T00:00:00.000Z',
-  healthScore: 90.5,
+  healthScore: 91.59,
   summary: {
     totalRows: 3,
     totalColumns: 3,
@@ -39,9 +39,16 @@ const profile = {
     mixedTypeColumnCount: 1,
   },
   scoreBreakdown: {
-    score: 90.5,
-    penalties: { missing: 4.44, duplicates: 0, mixedTypes: 5.06 },
-    weights: { missing: 40, duplicates: 30, mixedTypes: 30 },
+    score: 91.59,
+    metrics: {
+      completeness: { score: 88.89, affected: 1, total: 9, weight: 40, available: true, method: 'Non-missing cells / total cells' },
+      uniqueness: { score: 100, affected: 0, total: 3, weight: 25, available: true, method: 'Duplicate occurrences of complete rows' },
+      validity: { score: 87.5, affected: 1, total: 8, weight: 25, available: true, method: 'Values matching the predominant inferred type and valid inferred dates / non-missing cells' },
+      consistency: { score: null, affected: 0, total: 0, weight: 10, available: false, method: 'Categorical values in formatting-variant groups / non-missing categorical values' },
+    },
+    weights: { completeness: 40, uniqueness: 25, validity: 25, consistency: 10 },
+    availableWeight: 90,
+    unavailableMetrics: ['consistency'],
   },
   columns: [{
     name: 'Revenue',

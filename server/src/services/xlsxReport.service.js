@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { answerDatasetQuestion } from './analysisService.js';
+import { profileStoredDataset } from './profiling.persistence.service.js';
 import { buildVisualIqDashboard, dateValue } from './visualiq.service.js';
 
 const brandBlue = '173B78';
@@ -76,13 +77,15 @@ function buildQualityFollowUps(summary, columns) {
 
 export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, output }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns rowCount profilingSummary healthScore scoreBreakdown columnMetadata insights profiledAt createdAt')
-    .lean();
+    .select('name originalFileName columns rowCount profilingSummary healthScore scoreBreakdown columnMetadata insights qualityIssues qualityProfileVersion profiledAt createdAt');
   if (!dataset) return false;
   if (!dataset.profiledAt || !dataset.profilingSummary) {
     const error = new Error('Dataset profile is unavailable. Run profiling first.');
     error.statusCode = 409;
     throw error;
+  }
+  if (dataset.qualityProfileVersion < 2) {
+    await profileStoredDataset({ datasetId: dataset._id, dataset });
   }
   const dashboard = await buildVisualIqDashboard({ ownerId, datasetId, query });
   const insights = await Promise.all(insightQuestions(dashboard)
@@ -151,11 +154,34 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
   const quality = addReportSheet(workbook, 'Data Quality');
   configureSheet(quality, ['Quality measure', 'Value', 'Details']);
   quality.addRow(['Health score', valueOrUnavailable(dataset.healthScore), 'Calculated by the saved profile']);
+  for (const [name, metric] of Object.entries(dataset.scoreBreakdown?.metrics || {})) {
+    quality.addRow([
+      name,
+      metric.available ? metric.score : 'Unavailable',
+      `${metric.affected ?? 'Unavailable'} affected of ${metric.total ?? 'Unavailable'} eligible; weight ${metric.weight}; ${metric.method}`,
+    ]);
+  }
   quality.addRow(['Missing cells', summary.totalMissingCells, `${summary.overallMissingPercentage}% of ${summary.totalCells} total cells`]);
   quality.addRow(['Duplicate rows', summary.duplicateRowCount, '']);
+  quality.addRow(['Duplicate identifiers', summary.duplicateIdentifierCount || 0, `Identifier-like columns: ${(summary.identifierColumns || []).join(', ') || 'None detected'}`]);
+  quality.addRow(['Formatting inconsistencies', summary.totalFormatInconsistencies || 0, 'Case or surrounding-whitespace variants within categories']);
   quality.addRow(['Mixed-type columns', summary.mixedTypeColumnCount, '']);
   quality.addRow(['Type-inconsistent values', summary.totalInvalidValues || 0, "Values differing from their column's predominant inferred type; no external schema was provided."]);
+  quality.addRow(['Invalid date values', summary.totalInvalidDateValues || 0, 'Non-missing values in inferred date columns that could not be parsed']);
   quality.addRow(['Potential IQR outliers', summary.totalOutlierValues || 0, 'Review flagged values in context; statistical outliers are not necessarily errors.']);
+  const issues = addReportSheet(workbook, 'Quality Issues');
+  configureSheet(issues, ['Issue', 'Column', 'Affected records', 'Affected record IDs', 'Example values', 'Explanation', 'Recommended action']);
+  for (const issue of dataset.qualityIssues || []) {
+    issues.addRow([
+      issue.type,
+      issue.column || 'Dataset',
+      issue.affectedRecordCount,
+      (issue.affectedRows || []).map((row) => row.recordId || (row.rowIndex === null ? '' : `row-${row.rowIndex + 1}`)).filter(Boolean).join('; '),
+      (issue.exampleValues || []).join('; '),
+      issue.explanation,
+      issue.recommendation,
+    ]);
+  }
 
   const statistics = addReportSheet(workbook, 'Statistical Analysis');
   configureSheet(statistics, ['Column', 'Type', 'Count', 'Minimum', 'Maximum', 'Sum', 'Mean', 'Median', 'Standard deviation', 'Outliers (IQR)', 'Missing', 'Unique']);

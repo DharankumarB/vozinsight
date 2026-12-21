@@ -104,7 +104,7 @@ vozinsight/
 ## 8. Database Design
 
 - **`User`**: `name`, `email` (unique, lowercase), `passwordHash` (`select: false`), `timestamps`.
-- **`Dataset`**: `ownerId` (ref `User`), `name`, `originalFileName`, `columns`, `rowCount`, `profilingSummary`, `healthScore` (0–100), `scoreBreakdown`, `columnMetadata`, `profiledAt`, `status` (`'ready'`), `timestamps`. Indexed on `{ ownerId: 1, createdAt: -1, _id: -1 }` and `{ ownerId: 1, name: 1, _id: 1 }`.
+- **`Dataset`**: `ownerId` (ref `User`), `name`, `originalFileName`, `columns`, `rowCount`, `profilingSummary`, `healthScore` (0–100 or unavailable), `scoreBreakdown`, `columnMetadata`, `qualityIssues`, `qualityProfileVersion`, `profiledAt`, `status` (`'ready'`), `timestamps`. The score is a weighted mean of completeness (40%), uniqueness (25%), validity (25%), and consistency (10%); unavailable metrics are excluded and the remaining weights are normalized. Indexed on `{ ownerId: 1, createdAt: -1, _id: -1 }` and `{ ownerId: 1, name: 1, _id: 1 }`.
 - **`DatasetRow`**: `datasetId` (ref `Dataset`), `rowIndex`, `rowData` (mixed), `timestamps`. Unique compound index on `{ datasetId: 1, rowIndex: 1 }`.
 
 ---
@@ -137,15 +137,14 @@ All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-docum
 
 DataCore inspects stored rows and classifies each column (`boolean`, `date`, `number`, `string`, or `mixed`), applying identifier heuristics (`customerId`, `sku`, `code`, leading zeroes).
 
-The **Data Health Score** is:
+The **Data Health Score** is a weighted mean of four independently reported metrics:
 
-$$\text{Health Score} = \text{clamp}\left(100 - \text{missingPenalty} - \text{duplicatePenalty} - \text{mixedTypePenalty},\ 0,\ 100\right)$$
+- **Completeness (40%):** `(non-missing cells / total cells) * 100`
+- **Uniqueness (25%):** `100 - (duplicate identifier occurrences / total rows) * 100`; when no identifier-like column exists, complete duplicate-row occurrences are used instead.
+- **Validity (25%):** `(type- and date-valid values / non-missing values) * 100`
+- **Consistency (10%):** `100 - (format-variant categorical values / eligible categorical cells) * 100`
 
-- **Missing Penalty (weight 40):** `(missingCells / totalCells) * 40`
-- **Duplicate Penalty (weight 30):** `(duplicateRows / totalRows) * 30`
-- **Mixed-Type Penalty (weight 30):** `(mixedTypeColumns / totalColumns) * 30`
-
-Rounded to 2 decimal places.
+Metrics with no eligible denominator are reported as unavailable; available weights are normalized before averaging. If every metric is unavailable, the overall score is also unavailable. Scores are bounded to 0–100 and rounded to two decimal places. Profiling flags are advisory and do not modify source records.
 
 ---
 

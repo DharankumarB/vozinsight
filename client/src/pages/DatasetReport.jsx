@@ -65,26 +65,30 @@ function buildQualityFollowUps(profile) {
 }
 
 function ScoreBreakdown({ profile }) {
-  const { summary, scoreBreakdown } = profile;
+  const { scoreBreakdown } = profile;
   const rows = [
-    { key: 'missing', label: 'Missing cells', numerator: summary.totalMissingCells, denominator: summary.totalCells },
-    { key: 'duplicates', label: 'Duplicate rows', numerator: summary.duplicateRowCount, denominator: summary.totalRows },
-    { key: 'mixedTypes', label: 'Mixed-type columns', numerator: summary.mixedTypeColumnCount, denominator: summary.totalColumns },
+    { key: 'completeness', label: 'Completeness' },
+    { key: 'uniqueness', label: 'Uniqueness' },
+    { key: 'validity', label: 'Validity' },
+    { key: 'consistency', label: 'Consistency' },
   ];
 
   return (
     <div className="report-table-scroll">
       <table className="report-table report-score-table">
-        <thead><tr><th>Quality factor</th><th>Observed</th><th>Weight</th><th>Penalty</th></tr></thead>
+        <thead><tr><th>Quality factor</th><th>Affected / eligible</th><th>Weight</th><th>Score</th></tr></thead>
         <tbody>
-          {rows.map((row) => (
+          {rows.map((row) => {
+            const metric = scoreBreakdown.metrics?.[row.key];
+            return (
             <tr key={row.key}>
               <th scope="row">{row.label}</th>
-              <td>{row.numerator.toLocaleString()} / {row.denominator.toLocaleString()}</td>
-              <td>{scoreBreakdown.weights[row.key]} points</td>
-              <td>{formatNumber(scoreBreakdown.penalties[row.key])} points</td>
+              <td>{metric?.available ? `${metric.affected.toLocaleString()} / ${metric.total.toLocaleString()}` : 'Unavailable'}</td>
+              <td>{metric?.weight ?? scoreBreakdown.weights[row.key]} points</td>
+              <td>{metric?.available ? `${formatNumber(metric.score)} / 100` : 'Unavailable'}</td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -337,8 +341,28 @@ export default function DatasetReport() {
         <ScoreBreakdown profile={profile} />
         <div className="report-formula">
           <h3>Score methodology</h3>
-          <p>Health score = 100 − missing penalty − duplicate penalty − mixed-type penalty, clamped to 0–100 and rounded to two decimals.</p>
-          <p>Each penalty is its configured weight multiplied by the corresponding affected count divided by total cells, total rows, or total columns. A zero denominator contributes no penalty.</p>
+          <p>Score = weighted average of completeness (40), uniqueness (25), validity (25), and consistency (10), normalized across available metrics.</p>
+          <p>Each available metric is 100 × (1 − affected / eligible). Unavailable metrics are reported as unavailable and excluded from the normalized weight total.</p>
+        </div>
+        <div className="report-subsection">
+          <h3>Detected issues and recommendations</h3>
+          {(profile.qualityIssues || []).length === 0 ? <p className="report-muted">No measured data-quality issues were detected.</p> : (
+            <div className="report-table-scroll">
+              <table className="report-table">
+                <thead><tr><th>Issue</th><th>Affected records</th><th>Examples and explanation</th><th>Recommended action</th></tr></thead>
+                <tbody>
+                  {profile.qualityIssues.map((issue, index) => (
+                    <tr key={`${issue.type}-${issue.column || 'dataset'}-${index}`}>
+                      <th scope="row">{issue.type.replace(/_/g, ' ')}{issue.column ? ` · ${issue.column}` : ''}</th>
+                      <td>{issue.affectedRecordCount.toLocaleString()}</td>
+                      <td>{(issue.affectedRows || []).map((row) => row.recordId || (row.rowIndex === null ? '' : `row ${row.rowIndex + 1}`)).filter(Boolean).join(', ')}{issue.exampleValues?.length ? ` · ${issue.exampleValues.join(', ')}` : ''} · {issue.explanation}</td>
+                      <td>{issue.recommendation}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </section>
 

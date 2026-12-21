@@ -57,6 +57,14 @@ const datasetSchema = new mongoose.Schema({
     type: [mongoose.Schema.Types.Mixed],
     default: [],
   },
+  qualityIssues: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: [],
+  },
+  qualityProfileVersion: {
+    type: Number,
+    default: 0,
+  },
   profiledAt: {
     type: Date,
     default: null,

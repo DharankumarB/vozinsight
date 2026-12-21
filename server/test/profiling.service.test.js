@@ -134,8 +134,15 @@ test('assigns a perfect health score to complete, unique, unmixed data', () => {
   assert.equal(result.healthScore, 100);
   assert.deepEqual(result.scoreBreakdown, {
     score: 100,
-    penalties: { missing: 0, duplicates: 0, mixedTypes: 0 },
-    weights: { missing: 40, duplicates: 30, mixedTypes: 30 },
+    metrics: {
+      completeness: { score: 100, affected: 0, total: 2, weight: 40, available: true, method: 'Non-missing cells / total cells' },
+      uniqueness: { score: 100, affected: 0, total: 2, weight: 25, available: true, method: 'Duplicate occurrences of complete rows' },
+      validity: { score: 100, affected: 0, total: 2, weight: 25, available: true, method: 'Values matching the predominant inferred type and valid inferred dates / non-missing cells' },
+      consistency: { score: null, affected: 0, total: 0, weight: 10, available: false, method: 'Categorical values in formatting-variant groups / non-missing categorical values' },
+    },
+    weights: { completeness: 40, uniqueness: 25, validity: 25, consistency: 10 },
+    availableWeight: 90,
+    unavailableMetrics: ['consistency'],
   });
 });
 
@@ -144,8 +151,8 @@ test('applies the missing-value health penalty using total cells', () => {
     columns: ['amount'],
     rows: [{ amount: '10' }, { amount: '' }],
   });
-  assert.equal(result.scoreBreakdown.penalties.missing, 20);
-  assert.equal(result.healthScore, 80);
+  assert.equal(result.scoreBreakdown.metrics.completeness.score, 50);
+  assert.equal(result.healthScore, 77.78);
 });
 
 test('applies the duplicate-row health penalty using total rows', () => {
@@ -153,8 +160,8 @@ test('applies the duplicate-row health penalty using total rows', () => {
     columns: ['value'],
     rows: ['A', 'B', 'A'].map((value) => ({ value })),
   });
-  assert.equal(result.scoreBreakdown.penalties.duplicates, 10);
-  assert.equal(result.healthScore, 90);
+  assert.equal(result.scoreBreakdown.metrics.uniqueness.score, 66.67);
+  assert.equal(result.healthScore, 91.67);
 });
 
 test('applies the mixed-type health penalty using total columns', () => {
@@ -163,15 +170,50 @@ test('applies the mixed-type health penalty using total columns', () => {
     rows: [{ value: '1' }, { value: 'not numeric' }],
   });
   assert.equal(result.summary.mixedTypeColumnCount, 1);
-  assert.equal(result.scoreBreakdown.penalties.mixedTypes, 30);
-  assert.equal(result.healthScore, 70);
+  assert.equal(result.scoreBreakdown.metrics.validity.score, 50);
+  assert.equal(result.healthScore, 86.11);
+});
+
+test('computes independently checkable four-part quality metrics and identifies affected records', () => {
+  const columns = ['customerId', 'amount', 'recorded', 'region'];
+  const sourceRows = [
+    { customerId: 'A', amount: '10', recorded: '2024-01-01', region: 'North' },
+    { customerId: 'B', amount: 'bad', recorded: '2024-02-31', region: 'north' },
+    { customerId: 'B', amount: '20', recorded: '2024-03-01', region: 'South' },
+    { customerId: 'D', amount: '', recorded: '2024-04-01', region: 'South' },
+  ];
+  const result = profileDataset({
+    columns,
+    rows: sourceRows.map((rowData, rowIndex) => ({
+      __recordId: `source-record-${rowIndex + 1}`,
+      __rowIndex: rowIndex,
+      rowData,
+    })),
+  });
+
+  assert.equal(result.summary.totalMissingCells, 1);
+  assert.equal(result.summary.duplicateIdentifierCount, 1);
+  assert.equal(result.summary.totalInvalidValues, 2);
+  assert.equal(result.summary.totalFormatInconsistencies, 2);
+  assert.equal(result.scoreBreakdown.metrics.completeness.score, 93.75);
+  assert.equal(result.scoreBreakdown.metrics.uniqueness.score, 75);
+  assert.equal(result.scoreBreakdown.metrics.validity.score, 86.67);
+  assert.equal(result.scoreBreakdown.metrics.consistency.score, 50);
+  assert.equal(result.healthScore, 82.92);
+  assert.equal(
+    result.healthScore,
+    Math.round(((93.75 * 40 + 75 * 25 + (13 / 15 * 100) * 25 + 50 * 10) / 100 + Number.EPSILON) * 100) / 100,
+  );
+  assert.equal(result.qualityIssues.find((issue) => issue.type === 'duplicate_identifier').affectedRows[0].recordId, 'source-record-3');
+  assert.equal(result.qualityIssues.find((issue) => issue.type === 'invalid_dates').affectedRows[0].recordId, 'source-record-2');
+  assert.equal(result.qualityIssues.find((issue) => issue.type === 'format_inconsistency').affectedRecordCount, 2);
 });
 
 test('handles empty datasets and overflow without NaN or Infinity', () => {
   const noColumns = profileDataset({ columns: [], rows: [] });
   assert.equal(noColumns.summary.totalCells, 0);
   assert.equal(noColumns.summary.overallMissingPercentage, 0);
-  assert.equal(noColumns.healthScore, 100);
+  assert.equal(noColumns.healthScore, null);
 
   const emptyColumn = profileDataset({ columns: ['value'], rows: [] });
   assert.equal(emptyColumn.columns[0].type, 'empty');
@@ -181,7 +223,7 @@ test('handles empty datasets and overflow without NaN or Infinity', () => {
     frequencies: [],
     frequenciesTruncated: false,
   });
-  assert.equal(emptyColumn.healthScore, 100);
+  assert.equal(emptyColumn.healthScore, null);
 
   const overflow = profileColumn('large', ['1e308', '1e308']);
   assert.equal(overflow.numericStatistics.sum, null);

@@ -32,6 +32,12 @@ function requireSavedProfile(dataset) {
   }
 }
 
+async function ensureCurrentQualityProfile(dataset) {
+  if (dataset.qualityProfileVersion < 2) {
+    await profileStoredDataset({ datasetId: dataset._id, dataset });
+  }
+}
+
 function profileResponse(dataset) {
   return {
     dataset: {
@@ -44,6 +50,7 @@ function profileResponse(dataset) {
     columns: dataset.columnMetadata,
     insights: dataset.insights || [],
     relationships: dataset.relationships || [],
+    qualityIssues: dataset.qualityIssues || [],
     healthScore: dataset.healthScore,
     scoreBreakdown: dataset.scoreBreakdown,
   };
@@ -52,18 +59,21 @@ function profileResponse(dataset) {
 export async function getDatasetProfile(request, response) {
   const dataset = await findOwnedDataset(request);
   requireSavedProfile(dataset);
+  await ensureCurrentQualityProfile(dataset);
   response.json({ success: true, profile: profileResponse(dataset) });
 }
 
 export async function getDatasetQuality(request, response) {
   const dataset = await findOwnedDataset(request);
   requireSavedProfile(dataset);
+  await ensureCurrentQualityProfile(dataset);
   response.json({
     success: true,
     quality: {
       healthScore: dataset.healthScore,
       scoreBreakdown: dataset.scoreBreakdown,
       summary: dataset.profilingSummary,
+      qualityIssues: dataset.qualityIssues || [],
       profiledAt: dataset.profiledAt,
     },
   });

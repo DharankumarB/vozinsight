@@ -152,6 +152,13 @@ test('serves persisted profiles and quality only to the dataset owner and suppor
     .expect(200);
   const savedScore = await Dataset.findById(datasetId).select('scoreBreakdown');
   assert.deepEqual(qualityResponse.body.quality.scoreBreakdown, savedScore.scoreBreakdown);
+  assert.deepEqual(qualityResponse.body.quality.scoreBreakdown.weights, {
+    completeness: 40,
+    uniqueness: 25,
+    validity: 25,
+    consistency: 10,
+  });
+  assert.equal((await Dataset.findById(datasetId).select('qualityProfileVersion')).qualityProfileVersion, 2);
 
   const rerunResponse = await request(app)
     .post(`/api/datasets/${datasetId}/profile`)
@@ -176,6 +183,61 @@ test('serves persisted profiles and quality only to the dataset owner and suppor
     .post(`/api/datasets/${datasetId}/profile`)
     .set('Cookie', authCookie(otherUser))
     .expect(404);
+});
+
+test('persists quality issue counts, examples, and stable affected-row identifiers', async () => {
+  const uploaded = await uploadCsv(
+    owner,
+    'customerId,amount,recorded,region\nA,10,2024-01-01,North\nB,bad,2024-02-31,north\nB,20,2024-03-01,South\nD,,2024-04-01,South\n',
+  ).expect(201);
+  const response = await request(app)
+    .get(`/api/datasets/${uploaded.body.dataset.id}/profile`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  const profile = response.body.profile;
+  assert.equal(profile.healthScore, 82.92);
+  assert.deepEqual(profile.scoreBreakdown.unavailableMetrics, []);
+  assert.equal(profile.summary.duplicateIdentifierCount, 1);
+  assert.equal(profile.summary.totalInvalidDateValues, 1);
+  assert.equal(profile.summary.totalFormatInconsistencies, 2);
+  const duplicateIdentifier = profile.qualityIssues.find((issue) => issue.type === 'duplicate_identifier');
+  assert.equal(duplicateIdentifier.affectedRecordCount, 1);
+  assert.equal(duplicateIdentifier.affectedRows[0].rowIndex, 2);
+  assert.ok(duplicateIdentifier.affectedRows[0].recordId);
+  assert.deepEqual(profile.scoreBreakdown.metrics, {
+    completeness: {
+      score: 93.75,
+      affected: 1,
+      total: 16,
+      weight: 40,
+      available: true,
+      method: 'Non-missing cells / total cells',
+    },
+    uniqueness: {
+      score: 75,
+      affected: 1,
+      total: 4,
+      weight: 25,
+      available: true,
+      method: 'Duplicate occurrences in identifier-like columns (highest column count)',
+    },
+    validity: {
+      score: 86.67,
+      affected: 2,
+      total: 15,
+      weight: 25,
+      available: true,
+      method: 'Values matching the predominant inferred type and valid inferred dates / non-missing cells',
+    },
+    consistency: {
+      score: 50,
+      affected: 2,
+      total: 4,
+      weight: 10,
+      available: true,
+      method: 'Categorical values in formatting-variant groups / non-missing categorical values',
+    },
+  });
 });
 
 test('does not trust a .csv filename when content is an Excel ZIP file', async () => {
@@ -981,6 +1043,10 @@ test('validates export format and hides missing or malformed dataset ids', async
 test('exports a formatted Excel analysis report with real profile results and processed rows', async () => {
   const upload = await uploadCsv(owner, 'region,amount,date\nNorth,10,2024-01-10\nSouth,,2024-02-10', 'revenue.csv').expect(201);
   const datasetId = upload.body.dataset.id;
+  await Dataset.updateOne(
+    { _id: datasetId },
+    { $set: { qualityProfileVersion: 1, qualityIssues: [] } },
+  );
   await request(app).get(`/api/datasets/${datasetId}/report.xlsx`).expect(401);
   await request(app).get(`/api/datasets/${datasetId}/report.xlsx`).set('Cookie', authCookie(otherUser)).expect(404);
   const response = await request(app)
@@ -998,6 +1064,7 @@ test('exports a formatted Excel analysis report with real profile results and pr
   await workbook.xlsx.load(response.body);
   assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), [
     'Executive Summary', 'Dataset Overview', 'KPI Analysis', 'Data Quality',
+    'Quality Issues',
     'Statistical Analysis', 'Numeric Analysis', 'Category Analysis', 'Categorical Analysis',
     'Trends and Insights', 'Insights', 'Recommendations', 'Processed Data',
   ]);
@@ -1009,6 +1076,10 @@ test('exports a formatted Excel analysis report with real profile results and pr
   assert.equal(workbook.getWorksheet('Executive Summary').getCell('A2').value, 'A VozLook Studios Product');
   assert.equal(workbook.getWorksheet('Recommendations').getRow(2).getCell(1).value, 'Review missing values in amount');
   assert.match(workbook.getWorksheet('Recommendations').getRow(2).getCell(2).value, /1 of 2 rows/);
+  assert.ok(workbook.getWorksheet('Data Quality').getSheetValues()
+    .some((row) => row?.[1] === 'completeness'));
+  assert.ok(workbook.getWorksheet('Quality Issues').getSheetValues()
+    .some((row) => row?.[1] === 'missing_values'));
   assert.ok(workbook.getWorksheet('Trends and Insights').getSheetValues()
     .some((row) => String(row?.[2] || '').includes('What is the total amount')));
 });

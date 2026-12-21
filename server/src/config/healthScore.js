@@ -1,15 +1,27 @@
-export const MISSING_WEIGHT = 40;
-export const DUPLICATE_WEIGHT = 30;
-export const MIXED_TYPE_WEIGHT = 30;
-
-const SCORE_WEIGHTS = Object.freeze({
-  missing: MISSING_WEIGHT,
-  duplicates: DUPLICATE_WEIGHT,
-  mixedTypes: MIXED_TYPE_WEIGHT,
+export const QUALITY_WEIGHTS = Object.freeze({
+  completeness: 40,
+  uniqueness: 25,
+  validity: 25,
+  consistency: 10,
 });
 
 function roundToTwo(value) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function scoreMetric(affected, total, weight, method) {
+  if (!Number.isFinite(total) || total <= 0) {
+    return { score: null, affected, total, weight, available: false, method };
+  }
+  const score = Math.min(100, Math.max(0, 100 * (1 - affected / total)));
+  return {
+    score: roundToTwo(score),
+    affected,
+    total,
+    weight,
+    available: true,
+    method,
+  };
 }
 
 export function calculateHealthScore({
@@ -17,27 +29,36 @@ export function calculateHealthScore({
   totalMissingCells,
   totalRows,
   duplicateRowCount,
-  totalColumns,
-  mixedTypeColumnCount,
+  duplicateIdentifierCount,
+  hasIdentifierColumns,
+  meaningfulCells,
+  totalInvalidValues,
+  consistencyEligibleCells,
+  formatInconsistencyCount,
 }) {
-  const missingPenalty = totalCells > 0
-    ? MISSING_WEIGHT * (totalMissingCells / totalCells)
-    : 0;
-  const duplicatePenalty = totalRows > 0
-    ? DUPLICATE_WEIGHT * (duplicateRowCount / totalRows)
-    : 0;
-  const mixedTypePenalty = totalColumns > 0
-    ? MIXED_TYPE_WEIGHT * (mixedTypeColumnCount / totalColumns)
-    : 0;
-  const score = Math.min(100, Math.max(0, 100 - missingPenalty - duplicatePenalty - mixedTypePenalty));
+  const uniquenessAffected = hasIdentifierColumns ? duplicateIdentifierCount : duplicateRowCount;
+  const uniquenessMethod = hasIdentifierColumns
+    ? 'Duplicate occurrences in identifier-like columns (highest column count)'
+    : 'Duplicate occurrences of complete rows';
+  const metrics = {
+    completeness: scoreMetric(totalMissingCells, totalCells, QUALITY_WEIGHTS.completeness, 'Non-missing cells / total cells'),
+    uniqueness: scoreMetric(uniquenessAffected, totalRows, QUALITY_WEIGHTS.uniqueness, uniquenessMethod),
+    validity: scoreMetric(totalInvalidValues, meaningfulCells, QUALITY_WEIGHTS.validity, 'Values matching the predominant inferred type and valid inferred dates / non-missing cells'),
+    consistency: scoreMetric(formatInconsistencyCount, consistencyEligibleCells, QUALITY_WEIGHTS.consistency, 'Categorical values in formatting-variant groups / non-missing categorical values'),
+  };
+  const availableMetrics = Object.values(metrics).filter((metric) => metric.available);
+  const availableWeight = availableMetrics.reduce((total, metric) => total + metric.weight, 0);
+  const score = availableWeight > 0
+    ? roundToTwo(availableMetrics.reduce((total, metric) => total + metric.score * metric.weight, 0) / availableWeight)
+    : null;
 
   return {
-    score: roundToTwo(score),
-    penalties: {
-      missing: roundToTwo(missingPenalty),
-      duplicates: roundToTwo(duplicatePenalty),
-      mixedTypes: roundToTwo(mixedTypePenalty),
-    },
-    weights: { ...SCORE_WEIGHTS },
+    score,
+    metrics,
+    weights: { ...QUALITY_WEIGHTS },
+    availableWeight,
+    unavailableMetrics: Object.entries(metrics)
+      .filter(([, metric]) => !metric.available)
+      .map(([name]) => name),
   };
 }

@@ -7,12 +7,16 @@ export async function profileStoredDataset({ datasetId, dataset: suppliedDataset
   if (!dataset) return null;
 
   const storedRows = await DatasetRow.find({ datasetId: dataset._id })
-    .select('rowIndex rowData')
+    .select('_id rowIndex rowData')
     .sort({ rowIndex: 1 })
     .lean();
   const profile = profileDataset({
     columns: dataset.columns,
-    rows: storedRows.map((row) => row.rowData),
+    rows: storedRows.map((row) => ({
+      __recordId: row._id.toString(),
+      __rowIndex: row.rowIndex,
+      rowData: row.rowData,
+    })),
   });
   const profiledAt = new Date();
 
@@ -22,6 +26,8 @@ export async function profileStoredDataset({ datasetId, dataset: suppliedDataset
   dataset.columnMetadata = profile.columns;
   dataset.insights = profile.insights;
   dataset.relationships = profile.relationships;
+  dataset.qualityIssues = profile.qualityIssues;
+  dataset.qualityProfileVersion = 2;
   dataset.status = 'ready';
   dataset.profiledAt = profiledAt;
   await dataset.save();

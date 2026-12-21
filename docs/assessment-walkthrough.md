@@ -13,7 +13,7 @@
 3. **CSV Upload:**
    - Upload a sample CSV from `/dashboard`. Mention UTF-8 validation, header checks, configurable row/column/size limits, and batch insertion with automatic rollback on failure.
 4. **Data Profiling & Health Score:**
-   - Open the dataset profile (`/datasets/:datasetId`) to show DataCore's column type detection, identifier heuristics, and the weighted Data Health Score (40% missing, 30% duplicates, 30% mixed types).
+   - Open the dataset profile (`/datasets/:datasetId`) to show DataCore's column type detection, identifier heuristics, quality issue evidence, and the weighted Data Health Score (40% completeness, 25% uniqueness, 25% validity, 10% consistency). Unavailable metrics are excluded and remaining weights are normalized.
 5. **Dashboard & Visualizations (VisualIQ):**
    - Click **Open VisualIQ** to show server-computed KPIs, category frequency bars (top 9 + `Other`), UTC time-series trends, and exact category filtering.
 6. **InsightAI Question Answering:**
