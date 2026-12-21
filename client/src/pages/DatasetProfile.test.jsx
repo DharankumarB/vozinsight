@@ -60,28 +60,12 @@ const profile = {
       numericStatistics: { minimum: 5, maximum: 5, sum: 5, mean: 5, count: 1 },
     },
   ],
-  healthScore: 79.63,
+  healthScore: 70,
   scoreBreakdown: {
-    score: 79.63,
-    metrics: {
-      completeness: { score: 75, affected: 1, total: 4, weight: 40, available: true, method: 'Non-missing cells / total cells' },
-      uniqueness: { score: 100, affected: 0, total: 2, weight: 25, available: true, method: 'Duplicate occurrences of complete rows' },
-      validity: { score: 66.67, affected: 1, total: 3, weight: 25, available: true, method: 'Values matching the predominant inferred type and valid inferred dates / non-missing cells' },
-      consistency: { score: null, affected: 0, total: 0, weight: 10, available: false, method: 'Categorical values in formatting-variant groups / non-missing categorical values' },
-    },
-    weights: { completeness: 40, uniqueness: 25, validity: 25, consistency: 10 },
-    availableWeight: 90,
-    unavailableMetrics: ['consistency'],
+    score: 70,
+    penalties: { missing: 10, duplicates: 0, mixedTypes: 20 },
+    weights: { missing: 40, duplicates: 30, mixedTypes: 30 },
   },
-  qualityIssues: [{
-    type: 'missing_values',
-    column: 'amount',
-    affectedRecordCount: 1,
-    affectedRows: [{ recordId: 'record-1', rowIndex: 0, value: '' }],
-    exampleValues: [''],
-    explanation: 'One source record is missing an amount.',
-    recommendation: 'Review the source and fill a separate copy only after confirmation.',
-  }],
 };
 
 function renderProfilePage() {
@@ -97,8 +81,6 @@ function renderProfilePage() {
 describe('DatasetProfile', () => {
   afterEach(() => {
     cleanup();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   beforeEach(() => {
@@ -126,16 +108,16 @@ describe('DatasetProfile', () => {
     renderProfilePage();
 
     expect(await screen.findByRole('heading', { name: 'Inventory' })).toBeTruthy();
-    expect(screen.getByRole('progressbar', { name: 'Data Health Score' }).getAttribute('aria-valuenow')).toBe('79.63');
+    expect(screen.getByRole('progressbar', { name: 'Data Health Score' }).getAttribute('aria-valuenow')).toBe('70');
     expect(screen.getByText('Missing cells')).toBeTruthy();
-    expect(screen.getByText('Duplicate rows')).toBeTruthy();
+    expect(screen.getAllByText('Duplicate rows')).toHaveLength(2);
     expect(screen.getByText('Column profile')).toBeTruthy();
     expect(screen.getByText('Dataset preview')).toBeTruthy();
     expect(within(screen.getAllByRole('row')[1]).getAllByRole('cell')[1].textContent).toBe('1');
     expect(screen.getByText('—')).toBeTruthy();
     expect(screen.getByText('Contains number and string values.')).toBeTruthy();
     expect(screen.getAllByText('5', { exact: true }).length).toBeGreaterThan(0);
-    expect(screen.getByText(/1 affected record/)).toBeTruthy();
+    expect(screen.getByText(/1 missing cells/)).toBeTruthy();
   });
 
   it('exports the original CSV and displays export errors', async () => {
@@ -159,50 +141,6 @@ describe('DatasetProfile', () => {
     await waitFor(() => {
       expect(downloadDatasetCsv).toHaveBeenCalledWith('dataset-1');
     });
-  });
-
-  it('exports quality issue evidence and retrieves the exact affected source record', async () => {
-    const baseImplementation = api.get.getMockImplementation();
-    api.get.mockImplementation((path, ...args) => {
-      if (path === '/datasets/dataset-1/rows/record-1') {
-        return Promise.resolve({
-          data: {
-            row: {
-              id: 'record-1',
-              datasetId: 'dataset-1',
-              rowIndex: 0,
-              rowData: { quantity: '1', amount: '' },
-            },
-          },
-        });
-      }
-      return baseImplementation(path, ...args);
-    });
-    const blobs = [];
-    vi.stubGlobal('URL', {
-      createObjectURL: vi.fn((blob) => {
-        blobs.push(blob);
-        return 'blob:quality-report';
-      }),
-      revokeObjectURL: vi.fn(),
-    });
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    renderProfilePage();
-    await screen.findByRole('heading', { name: 'Inventory' });
-
-    fireEvent.click(screen.getByRole('button', { name: /Inspect row 1/ }));
-    expect(await screen.findByRole('region', { name: 'Affected source record' })).toBeTruthy();
-    expect(screen.getByText('1', { selector: '.quality-record-inspection strong' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Download quality issues CSV' }));
-    const csv = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.readAsText(blobs[0]);
-    });
-    expect(csv).toContain('record-1');
-    expect(csv).toContain('missing_values');
-    expect(csv).toContain('Review the source');
   });
 
   it('offers profile generation when a dataset has not yet been profiled', async () => {

@@ -21,61 +21,27 @@ function formatValue(value) {
     : String(value);
 }
 
-function ScoreBreakdown({ scoreBreakdown }) {
+function ScoreBreakdown({ scoreBreakdown, summary }) {
+  const { penalties, weights } = scoreBreakdown;
   const items = [
-    { key: 'completeness', label: 'Completeness' },
-    { key: 'uniqueness', label: 'Uniqueness' },
-    { key: 'validity', label: 'Validity' },
-    { key: 'consistency', label: 'Consistency' },
+    { key: 'missing', label: 'Missing values', numerator: 'totalMissingCells', denominator: 'totalCells' },
+    { key: 'duplicates', label: 'Duplicate rows', numerator: 'duplicateRowCount', denominator: 'totalRows' },
+    { key: 'mixedTypes', label: 'Mixed-type columns', numerator: 'mixedTypeColumnCount', denominator: 'totalColumns' },
   ];
 
   return (
     <div className="score-breakdown">
-      {items.map((item) => {
-        const metric = scoreBreakdown.metrics?.[item.key];
-        return (
+      {items.map((item) => (
         <div className="score-breakdown-row" key={item.key}>
           <span>{item.label}</span>
-          <span>{metric?.available ? `${formatValue(metric.score)} / 100` : 'Unavailable'}</span>
+          <span>{formatValue(penalties[item.key])} point penalty</span>
           <small>
-            Weight {metric?.weight ?? scoreBreakdown.weights[item.key]} · {metric?.affected ?? '—'} / {metric?.total ?? '—'} affected
-            {metric?.method ? ` · ${metric.method}` : ''}
+            Weight {weights[item.key]} · {summary[item.numerator]} / {summary[item.denominator]}
           </small>
         </div>
-        );
-      })}
+      ))}
     </div>
   );
-}
-
-function qualityCsvCell(value) {
-  const text = value === null || value === undefined ? '' : String(value);
-  const safe = /^[\s\u0000-\u001f\u007f-\u009f\ufeff]*[=+\-@]/u.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
-function downloadQualityIssuesCsv(datasetName, issues) {
-  const rows = [
-    ['Issue category', 'Column', 'Affected records', 'Affected record IDs', 'Example values', 'Explanation', 'Recommended action'],
-    ...issues.map((issue) => [
-      issue.type,
-      issue.column || 'Dataset',
-      issue.affectedRecordCount,
-      (issue.affectedRows || []).map((row) => row.recordId || (row.rowIndex === null ? '' : `row-${row.rowIndex + 1}`)).join('; '),
-      (issue.exampleValues || []).join('; '),
-      issue.explanation,
-      issue.recommendation,
-    ]),
-  ];
-  const csv = `\uFEFF${rows.map((row) => row.map(qualityCsvCell).join(',')).join('\r\n')}\r\n`;
-  const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${String(datasetName || 'dataset').replace(/[^A-Za-z0-9._-]/g, '_')}-quality-report.csv`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
 }
 
 function NumericStatistics({ statistics }) {
@@ -138,8 +104,6 @@ export default function DatasetProfile() {
   const [needsProfile, setNeedsProfile] = useState(false);
   const [rowSearch, setRowSearch] = useState('');
   const [debouncedRowSearch, setDebouncedRowSearch] = useState('');
-  const [qualityRecord, setQualityRecord] = useState(null);
-  const [qualityRecordError, setQualityRecordError] = useState('');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -230,20 +194,6 @@ export default function DatasetProfile() {
     }
   }
 
-  async function inspectQualityRecord(recordId) {
-    setQualityRecord(null);
-    setQualityRecordError('');
-    try {
-      const { data } = await api.get(`/datasets/${datasetId}/rows/${recordId}`);
-      if (data.row?.datasetId !== datasetId || data.row?.id !== recordId) {
-        throw new Error('The affected record does not belong to this dataset.');
-      }
-      setQualityRecord(data.row);
-    } catch (requestError) {
-      setQualityRecordError(requestError.response?.data?.message || requestError.message || 'Could not load the affected record.');
-    }
-  }
-
   if (loading) {
     return <div className="profile-feedback" role="status">Loading dataset profile…</div>;
   }
@@ -285,7 +235,7 @@ export default function DatasetProfile() {
   }
 
   const { summary, columns, scoreBreakdown, healthScore } = profile;
-  const qualityIssues = profile.qualityIssues || [];
+  const missingColumns = columns.filter((column) => column.missingCount > 0);
   const totalPages = Math.max(rowPagination.pages, 1);
 
   return (
@@ -302,12 +252,6 @@ export default function DatasetProfile() {
           <Link className="secondary-button" to={`/datasets/${datasetId}/report`}>Dataset report</Link>
           <button className="secondary-button" type="button" onClick={handleExport} disabled={exporting}>
             {exporting ? 'Preparing CSV…' : 'Export CSV'}
-          </button>
-          <button className="secondary-button no-print" type="button" onClick={() => downloadQualityIssuesCsv(dataset.name, qualityIssues)}>
-            Download quality issues CSV
-          </button>
-          <button className="secondary-button no-print" type="button" onClick={() => window.print()}>
-            Print quality report
           </button>
           <Link className="primary-button upload-button" to={`/datasets/${datasetId}/dashboard`}>Open VisualIQ</Link>
           <button className="secondary-button" type="button" onClick={handleProfile} disabled={profiling}>
@@ -429,32 +373,31 @@ export default function DatasetProfile() {
       <article className="health-panel">
         <div className="health-score-block">
           <div className="eyebrow">DATA HEALTH SCORE</div>
-          <div className="health-score-number">{healthScore ?? 'Unavailable'}{healthScore !== null && <span>/100</span>}</div>
+          <div className="health-score-number">{healthScore}<span>/100</span></div>
           <div
             className="health-progress"
             role="progressbar"
             aria-label="Data Health Score"
             aria-valuemin="0"
             aria-valuemax="100"
-            aria-valuenow={healthScore ?? undefined}
+            aria-valuenow={healthScore}
           >
-            {healthScore !== null && <span style={{ width: `${healthScore}%` }} />}
+            <span style={{ width: `${healthScore}%` }} />
           </div>
           <p>{summary.overallMissingPercentage}% of cells are missing</p>
         </div>
         <div className="health-breakdown-block">
           <h2>How this score is calculated</h2>
           <p className="formula-copy">
-            Score = weighted average of available completeness, uniqueness, validity, and consistency scores.
+            Score = 100 − missing penalty − duplicate penalty − mixed-type penalty
           </p>
           <p className="formula-copy">
-            Each metric is 100 × (1 − affected / eligible); available metric weights are normalized to their available total.
+            Each penalty = configured weight × affected count ÷ total cells, rows, or columns.
           </p>
-          <ScoreBreakdown scoreBreakdown={scoreBreakdown} />
+          <ScoreBreakdown scoreBreakdown={scoreBreakdown} summary={summary} />
           <p className="weight-note">
-            Weights: completeness {scoreBreakdown.weights.completeness}, uniqueness {scoreBreakdown.weights.uniqueness},
-            validity {scoreBreakdown.weights.validity}, consistency {scoreBreakdown.weights.consistency}.
-            Unavailable metrics are listed, not treated as perfect scores.
+            Default weights: missing {scoreBreakdown.weights.missing}, duplicates {scoreBreakdown.weights.duplicates},
+            mixed types {scoreBreakdown.weights.mixedTypes}. The result is clamped to 0–100 and rounded to two decimals.
           </p>
         </div>
       </article>
@@ -487,65 +430,40 @@ export default function DatasetProfile() {
         </div>
       </article>
 
-      <article className="profile-section quality-section quality-report-section">
-        <div className="profile-section-heading quality-report-heading">
-          <div>
-            <div className="eyebrow">DATA QUALITY REPORT</div>
-            <h2>{dataset.name} · Issue details</h2>
-            <p>Generated {new Date(profile.profiledAt).toLocaleString()}. Source records remain unchanged; recommendations are advisory.</p>
-          </div>
-          <span>{qualityIssues.length.toLocaleString()} issue group(s)</span>
+      <article className="profile-section quality-section">
+        <div className="profile-section-heading">
+          <div><div className="eyebrow">DATA QUALITY</div><h2>Quality issues</h2></div>
         </div>
-        <div className="quality-issue-score">
-          <strong>Overall quality score: {healthScore ?? 'Unavailable'}{healthScore !== null ? '/100' : ''}</strong>
-          <span>Completeness, uniqueness, validity, and consistency are weighted {scoreBreakdown.weights.completeness}/{scoreBreakdown.weights.uniqueness}/{scoreBreakdown.weights.validity}/{scoreBreakdown.weights.consistency}.</span>
-        </div>
-        {qualityIssues.length === 0 ? (
-          <p className="quality-clear">No measured data-quality issues were detected.</p>
+        {summary.totalMissingCells === 0 && summary.duplicateRowCount === 0 && summary.mixedTypeColumnCount === 0
+          && (summary.totalInvalidValues || 0) === 0 && (summary.totalOutlierValues || 0) === 0 ? (
+          <p className="quality-clear">No missing values, duplicate rows, type inconsistencies, or IQR outliers were detected.</p>
         ) : (
           <div className="quality-issue-list">
-            {qualityIssues.map((issue, index) => (
-              <details className="quality-issue quality-issue-detail" key={`${issue.type}-${issue.column || 'dataset'}-${index}`}>
-                <summary>
-                  <strong>{issue.type.replace(/_/g, ' ')}{issue.column ? ` · ${issue.column}` : ''}</strong>
-                  <span>{issue.affectedRecordCount.toLocaleString()} affected record(s)</span>
-                </summary>
-                <p>{issue.explanation}</p>
-                {issue.exampleValues?.length > 0 && <p><strong>Source examples:</strong> {issue.exampleValues.join(', ')}</p>}
-                <p><strong>Suggested action:</strong> {issue.recommendation}</p>
-                {issue.affectedRows?.length > 0 && (
-                  <div className="quality-affected-records">
-                    <strong>Sample affected rows</strong>
-                    <div>
-                      {issue.affectedRows.map((row) => row.recordId ? (
-                        <button className="secondary-button" type="button" key={row.recordId} onClick={() => inspectQualityRecord(row.recordId)}>
-                          Inspect row {row.rowIndex + 1} · {row.recordId}
-                        </button>
-                      ) : (
-                        <span key={`${row.rowIndex}-${String(row.value)}`}>Row identifier unavailable</span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </details>
-            ))}
-          </div>
-        )}
-        {qualityRecordError && <p className="dataset-message dataset-message-error" role="alert">{qualityRecordError}</p>}
-        {qualityRecord && (
-          <section className="quality-record-inspection" aria-label="Affected source record">
-            <h3>Source record · Row {qualityRecord.rowIndex + 1}</h3>
-            <div className="visualiq-individual-fields">
-              {dataset.columns.map((column) => (
-                <div key={column}>
-                  <small>{column}</small>
-                  <strong>{qualityRecord.rowData?.[column] === null || qualityRecord.rowData?.[column] === undefined || qualityRecord.rowData?.[column] === ''
-                    ? 'Unavailable'
-                    : String(qualityRecord.rowData[column])}</strong>
-                </div>
-              ))}
+            <div className="quality-issue">
+              <strong>{summary.totalMissingCells.toLocaleString()} missing cells</strong>
+              <span>{missingColumns.length === 0
+                ? 'No column-level missing values.'
+                : missingColumns.map((column) => `${column.name} (${column.missingCount})`).join(', ')}</span>
             </div>
-          </section>
+            <div className="quality-issue">
+              <strong>{summary.duplicateRowCount.toLocaleString()} duplicate rows</strong>
+              <span>Additional occurrences of fully matching rows; source rows are preserved.</span>
+            </div>
+            <div className="quality-issue">
+              <strong>{summary.mixedTypeColumnCount.toLocaleString()} mixed-type columns</strong>
+              <span>{summary.mixedTypeColumns.length === 0
+                ? 'No mixed-type columns.'
+                : summary.mixedTypeColumns.map((column) => `${column.name} (${column.types.join(', ')})`).join('; ')}</span>
+            </div>
+            <div className="quality-issue">
+              <strong>{(summary.totalInvalidValues || 0).toLocaleString()} type-inconsistent values</strong>
+              <span>Counts values that differ from their column's predominant inferred type; no source schema or business rules were provided.</span>
+            </div>
+            <div className="quality-issue">
+              <strong>{(summary.totalOutlierValues || 0).toLocaleString()} potential IQR outliers</strong>
+              <span>Values outside 1.5×IQR bounds are flagged for review, not assumed to be errors.</span>
+            </div>
+          </div>
         )}
       </article>
     </section>

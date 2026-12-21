@@ -111,10 +111,6 @@ function looksLikeIdentifierName(name) {
   ].includes(token));
 }
 
-function looksLikeDateName(name) {
-  return /(?:^|[^a-z])(date|dob|birth|expiry|expire|issued|effective|maturity)(?:[^a-z]|$)/i.test(name);
-}
-
 function hasLeadingZeroIdentifier(values) {
   return values.some((value) => typeof value === 'string' && /^[+-]?0\d+$/.test(value.trim()));
 }
@@ -135,8 +131,8 @@ function analyzeColumnType(name, values) {
   const invalidValueCount = valueTypes.length > 1
     ? meaningfulValues.length - Math.max(...typeCounts.values())
     : 0;
-  const dateNamedColumn = looksLikeDateName(name);
-  const isSerialDateColumn = dateNamedColumn
+  const looksLikeDateName = /(?:^|[^a-z])(date|dob|birth|expiry|expire|issued|effective|maturity)(?:[^a-z]|$)/i.test(name);
+  const isSerialDateColumn = looksLikeDateName
     && valueTypes.length === 1
     && valueTypes[0] === 'number'
     && meaningfulValues.every((value) => typeof value === 'number'
@@ -151,18 +147,7 @@ function analyzeColumnType(name, values) {
     return { type: 'string', semanticType: 'identifier', detectedTypes: ['string'], isIdentifier: true, invalidValueCount: 0 };
   }
   if (valueTypes.length > 1) {
-    const expectedType = valueTypes.find((type) => typeCounts.get(type) === Math.max(...typeCounts.values()));
-    return { type: 'mixed', semanticType: 'mixed', detectedTypes: valueTypes, expectedType, isIdentifier: false, invalidValueCount };
-  }
-  if (looksLikeIdentifierName(name)) {
-    return {
-      type: valueTypes[0],
-      semanticType: 'identifier',
-      detectedTypes: valueTypes,
-      expectedType: valueTypes[0],
-      isIdentifier: true,
-      invalidValueCount: 0,
-    };
+    return { type: 'mixed', semanticType: 'mixed', detectedTypes: valueTypes, isIdentifier: false, invalidValueCount };
   }
   if (valueTypes[0] === 'string') {
     const distinctRatio = new Set(meaningfulValues.map((value) => String(value))).size / meaningfulValues.length;
@@ -172,7 +157,6 @@ function analyzeColumnType(name, values) {
       type: 'string',
       semanticType: distinctRatio >= 0.8 && averageLength >= 40 ? 'text' : 'categorical',
       detectedTypes: valueTypes,
-      expectedType: valueTypes[0],
       isIdentifier: false,
       invalidValueCount: 0,
     };
@@ -181,7 +165,6 @@ function analyzeColumnType(name, values) {
     type: valueTypes[0],
     semanticType: valueTypes[0],
     detectedTypes: valueTypes,
-    expectedType: valueTypes[0],
     isIdentifier: false,
     invalidValueCount: 0,
   };
@@ -200,106 +183,20 @@ function stableValue(value) {
 }
 
 function rowValue(row, column, index) {
-  if (Array.isArray(row)) return row[index];
-  const source = row?.rowData && typeof row.rowData === 'object' ? row.rowData : row;
-  return source?.[column];
+  return Array.isArray(row) ? row[index] : row?.[column];
 }
 
-function recordReference(row, value) {
-  const reference = {
-    rowIndex: Number.isInteger(row?.__rowIndex) ? row.__rowIndex : null,
-  };
-  if (value !== undefined) reference.value = value;
-  if (typeof row?.__recordId === 'string') reference.recordId = row.__recordId;
-  return reference;
-}
-
-function analyzeDuplicateRows(rows, columns) {
+function countDuplicateRows(rows, columns) {
   const seen = new Set();
   let duplicateRowCount = 0;
-  const affectedRows = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index];
+  for (const row of rows) {
     const representation = JSON.stringify(
       columns.map((column, index) => stableValue(rowValue(row, column, index))),
     );
-    if (seen.has(representation)) {
-      duplicateRowCount += 1;
-      if (affectedRows.length < 10) affectedRows.push(recordReference(row));
-    }
+    if (seen.has(representation)) duplicateRowCount += 1;
     else seen.add(representation);
   }
-  return { duplicateRowCount, affectedRows };
-}
-
-function analyzeIdentifierDuplicates(rows, column, columnIndex) {
-  const seen = new Set();
-  let duplicateCount = 0;
-  const affectedRows = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const value = rowValue(rows[index], column.name, columnIndex);
-    if (isMissingValue(value)) continue;
-    const key = stableValue(value);
-    if (seen.has(key)) {
-      duplicateCount += 1;
-      if (affectedRows.length < 10) affectedRows.push(recordReference(rows[index], value));
-    } else {
-      seen.add(key);
-    }
-  }
-  return { duplicateCount, affectedRows };
-}
-
-function analyzeFormattingInconsistencies(rows, column, columnIndex) {
-  const grouped = new Map();
-  for (let index = 0; index < rows.length; index += 1) {
-    const value = rowValue(rows[index], column.name, columnIndex);
-    if (isMissingValue(value)) continue;
-    const raw = String(value);
-    const normalized = raw.normalize('NFKC').trim().toLocaleLowerCase('en-US');
-    const group = grouped.get(normalized) || [];
-    group.push({ row: rows[index], index, value });
-    grouped.set(normalized, group);
-  }
-
-  const affectedRows = [];
-  const examples = new Set();
-  let affectedCount = 0;
-  for (const group of grouped.values()) {
-    if (new Set(group.map((item) => String(item.value))).size < 2) continue;
-    affectedCount += group.length;
-    for (const item of group) {
-      if (affectedRows.length < 10) affectedRows.push(recordReference(item.row, item.value));
-      if (examples.size < 5) examples.add(String(item.value));
-    }
-  }
-  return { affectedCount, affectedRows, examples: [...examples] };
-}
-
-function sampleColumnRows(rows, column, columnIndex, predicate, limit = 10) {
-  const examples = new Set();
-  const affectedRows = [];
-  let affectedCount = 0;
-  for (let index = 0; index < rows.length; index += 1) {
-    const value = rowValue(rows[index], column, columnIndex);
-    if (!predicate(value)) continue;
-    affectedCount += 1;
-    if (affectedRows.length < limit) affectedRows.push(recordReference(rows[index], value));
-    if (value !== null && value !== undefined && examples.size < 5) examples.add(String(value));
-  }
-  return { affectedCount, affectedRows, examples: [...examples] };
-}
-
-function qualityIssue(type, column, affectedRecordCount, affectedRows, exampleValues, explanation, recommendation) {
-  return {
-    type,
-    column: column || null,
-    affectedRecordCount,
-    affectedRows,
-    exampleValues,
-    explanation,
-    recommendation,
-  };
+  return duplicateRowCount;
 }
 
 function calculateNumericStatistics(values) {
@@ -623,20 +520,12 @@ export function profileDataset({ columns, rows }) {
   const totalColumns = safeColumns.length;
   const totalCells = totalRows * totalColumns;
   let totalMissingCells = 0;
-  const qualityIssues = [];
 
   const columnMetadata = safeColumns.map((name, columnIndex) => {
     const values = safeRows.map((row) => rowValue(row, name, columnIndex));
     const missingCount = values.filter(isMissingValue).length;
     totalMissingCells += missingCount;
     const typeAnalysis = analyzeColumnType(name, values);
-    const dateColumn = looksLikeDateName(name)
-      || typeAnalysis.type === 'date'
-      || typeAnalysis.detectedTypes.includes('date');
-    const invalidDateCount = dateColumn
-      ? values.filter((value) => !isMissingValue(value) && !dateValue(value)).length
-      : 0;
-    const invalidValueCount = Math.max(typeAnalysis.invalidValueCount || 0, invalidDateCount);
     const uniqueValues = new Set(
       values
         .filter((value) => !isMissingValue(value))
@@ -647,8 +536,7 @@ export function profileDataset({ columns, rows }) {
     const column = {
       name,
       ...typeAnalysis,
-      invalidValueCount,
-      invalidDateCount,
+      invalidValueCount: typeAnalysis.invalidValueCount || 0,
       missingCount,
       missingPercentage: totalRows > 0 ? roundToTwo((missingCount / totalRows) * 100) : 0,
       uniqueCount: uniqueValues.size,
@@ -657,131 +545,16 @@ export function profileDataset({ columns, rows }) {
     if (typeAnalysis.detectedTypes.includes('number')) {
       column.numericStatistics = calculateNumericStatistics(values);
     }
-    if (typeAnalysis.isIdentifier) {
-      const duplicates = analyzeIdentifierDuplicates(safeRows, column, columnIndex);
-      column.duplicateIdentifierCount = duplicates.duplicateCount;
-      if (duplicates.duplicateCount > 0) {
-        qualityIssues.push(qualityIssue(
-          'duplicate_identifier',
-          name,
-          duplicates.duplicateCount,
-          duplicates.affectedRows,
-          duplicates.affectedRows.map((row) => String(row.value)),
-          `This identifier-like column has ${duplicates.duplicateCount} repeated non-empty values.`,
-          'Review the affected records against the source system; do not remove or rewrite identifiers automatically.',
-        ));
-      }
-    }
     if (['string', 'boolean', 'empty'].includes(typeAnalysis.type)
       && typeAnalysis.semanticType !== 'text'
       && typeAnalysis.semanticType !== 'identifier') {
       column.categoricalSummary = summarizeCategories(values, typeAnalysis.type);
-      const formatting = analyzeFormattingInconsistencies(safeRows, column, columnIndex);
-      column.formatInconsistencyCount = formatting.affectedCount;
-      if (formatting.affectedCount > 0) {
-        qualityIssues.push(qualityIssue(
-          'format_inconsistency',
-          name,
-          formatting.affectedCount,
-          formatting.affectedRows,
-          formatting.examples,
-          'Values with the same case-insensitive, trimmed form have multiple source representations.',
-          'Review the examples and choose a canonical category label before standardizing a copy.',
-        ));
-      }
     }
     if (typeAnalysis.type === 'date') column.dateStatistics = summarizeDates(values);
-
-    if (missingCount > 0) {
-      const missing = sampleColumnRows(safeRows, name, columnIndex, isMissingValue);
-      qualityIssues.push(qualityIssue(
-        'missing_values',
-        name,
-        missingCount,
-        missing.affectedRows,
-        missing.examples,
-        `${missingCount} of ${totalRows} records have no value in this column.`,
-        'Choose a domain-appropriate fill value or retain the missing value; preview a cleaned copy before applying changes.',
-      ));
-    }
-    if (typeAnalysis.type === 'empty' && totalRows > 0) {
-      qualityIssues.push(qualityIssue(
-        'empty_column',
-        name,
-        totalRows,
-        safeRows.slice(0, 10).map((row) => recordReference(row, null)),
-        [],
-        'Every record is missing a value in this column.',
-        'Confirm whether the column is needed; remove it only from a separately confirmed cleaned copy.',
-      ));
-    }
-    if (invalidValueCount > 0) {
-      const invalid = sampleColumnRows(safeRows, name, columnIndex, (value) => {
-        if (isMissingValue(value)) return false;
-        if (dateColumn && !dateValue(value)) return true;
-        return typeAnalysis.expectedType
-          ? classifyValue(value) !== typeAnalysis.expectedType
-          : false;
-      });
-      qualityIssues.push(qualityIssue(
-        dateColumn && invalidDateCount > 0 ? 'invalid_dates' : 'invalid_types',
-        name,
-        invalidValueCount,
-        invalid.affectedRows,
-        invalid.examples,
-        dateColumn && invalidDateCount > 0
-          ? `${invalidDateCount} non-missing values could not be parsed as dates using supported formats.`
-          : `${invalidValueCount} values differ from the predominant inferred type (${typeAnalysis.expectedType || typeAnalysis.type}).`,
-        dateColumn && invalidDateCount > 0
-          ? 'Review the source date format and correct a separate copy; the source values are preserved.'
-          : 'Check the source schema and correct values in a separate copy; inferred types are not business rules.',
-      ));
-    }
-    if (column.numericStatistics?.outlierCount > 0) {
-      const { minimum, maximum } = column.numericStatistics.outlierBounds;
-      const outliers = sampleColumnRows(safeRows, name, columnIndex, (value) => {
-        const numeric = parseNumericValue(value);
-        return numeric !== null && (numeric < minimum || numeric > maximum);
-      });
-      qualityIssues.push(qualityIssue(
-        'potential_outliers',
-        name,
-        column.numericStatistics.outlierCount,
-        outliers.affectedRows,
-        outliers.examples,
-        `${column.numericStatistics.outlierCount} numeric values fall outside the 1.5×IQR bounds; statistical outliers are not necessarily errors.`,
-        'Review these values in context; do not remove or cap them without explicit confirmation.',
-      ));
-    }
     return column;
   });
 
-  const duplicateRows = analyzeDuplicateRows(safeRows, safeColumns);
-  const duplicateRowCount = duplicateRows.duplicateRowCount;
-  if (duplicateRowCount > 0) {
-    qualityIssues.push(qualityIssue(
-      'duplicate_rows',
-      null,
-      duplicateRowCount,
-      duplicateRows.affectedRows,
-      [],
-      `${duplicateRowCount} rows repeat an earlier complete record.`,
-      'Confirm these are unintended before removing duplicates from a separately confirmed cleaned copy.',
-    ));
-  }
-  const identifierColumns = columnMetadata.filter((column) => column.isIdentifier);
-  const duplicateIdentifierCount = identifierColumns.reduce(
-    (highest, column) => Math.max(highest, column.duplicateIdentifierCount || 0),
-    0,
-  );
-  const consistencyEligibleCells = columnMetadata
-    .filter((column) => ['string', 'boolean'].includes(column.type)
-      && column.semanticType !== 'text'
-      && column.semanticType !== 'identifier')
-    .reduce((total, column) => total + totalRows - column.missingCount, 0);
-  const formatInconsistencyCount = columnMetadata
-    .reduce((total, column) => total + (column.formatInconsistencyCount || 0), 0);
-  const totalInvalidValues = columnMetadata.reduce((total, column) => total + column.invalidValueCount, 0);
+  const duplicateRowCount = countDuplicateRows(safeRows, safeColumns);
   const mixedTypeColumns = columnMetadata
     .filter((column) => column.type === 'mixed')
     .map(({ name, detectedTypes }) => ({ name, types: detectedTypes }));
@@ -797,11 +570,7 @@ export function profileDataset({ columns, rows }) {
     duplicateRowCount,
     mixedTypeColumnCount: mixedTypeColumns.length,
     mixedTypeColumns,
-    totalInvalidValues,
-    totalInvalidDateValues: columnMetadata.reduce((total, column) => total + column.invalidDateCount, 0),
-    duplicateIdentifierCount,
-    identifierColumns: identifierColumns.map(({ name }) => name),
-    totalFormatInconsistencies: formatInconsistencyCount,
+    totalInvalidValues: columnMetadata.reduce((total, column) => total + column.invalidValueCount, 0),
     totalOutlierValues: columnMetadata.reduce((total, column) => total + (column.numericStatistics?.outlierCount || 0), 0),
     numericalRelationshipCount: relationships.length,
   };
@@ -811,12 +580,8 @@ export function profileDataset({ columns, rows }) {
     totalMissingCells,
     totalRows,
     duplicateRowCount,
-    duplicateIdentifierCount,
-    hasIdentifierColumns: identifierColumns.length > 0,
-    meaningfulCells: totalCells - totalMissingCells,
-    totalInvalidValues,
-    consistencyEligibleCells,
-    formatInconsistencyCount,
+    totalColumns,
+    mixedTypeColumnCount: mixedTypeColumns.length,
   });
 
   return {
@@ -826,6 +591,5 @@ export function profileDataset({ columns, rows }) {
     scoreBreakdown,
     insights,
     relationships,
-    qualityIssues,
   };
 }
