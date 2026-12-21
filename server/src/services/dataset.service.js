@@ -433,7 +433,12 @@ export async function getDatasetRows({ ownerId, datasetId, page, limit, search =
     DatasetRow.countDocuments(filter),
   ]);
   return {
-    rows: rows.map((row) => ({ rowIndex: row.rowIndex, rowData: row.rowData })),
+    rows: rows.map((row) => ({
+      id: row._id.toString(),
+      datasetId: dataset._id.toString(),
+      rowIndex: row.rowIndex,
+      rowData: row.rowData,
+    })),
     pagination: {
       page,
       limit,
@@ -443,6 +448,25 @@ export async function getDatasetRows({ ownerId, datasetId, page, limit, search =
       search: search || '',
       columnsSearched: dataset.columns,
     },
+  };
+}
+
+export async function getDatasetRow({ ownerId, datasetId, rowId }) {
+  const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
+    .select('_id')
+    .lean();
+  if (!dataset) return null;
+
+  const row = await DatasetRow.findOne({ _id: rowId, datasetId: dataset._id })
+    .select('_id rowIndex rowData')
+    .lean();
+  if (!row) return null;
+
+  return {
+    id: row._id.toString(),
+    datasetId: dataset._id.toString(),
+    rowIndex: row.rowIndex,
+    rowData: row.rowData,
   };
 }
 

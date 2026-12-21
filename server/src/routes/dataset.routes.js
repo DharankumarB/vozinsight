@@ -7,6 +7,7 @@ import { exportAnalysisWorkbook } from '../controllers/reportExport.controller.j
 import {
   deleteOwnedDataset,
   getOwnedDataset,
+  getOwnedDatasetRow,
   listWorkbookSheets,
   listDatasetRows,
   listOwnedDatasets,
@@ -122,6 +123,7 @@ router.get('/:datasetId/quality', requireAuth, getDatasetQuality);
 router.get('/:datasetId/dashboard', requireAuth, getVisualIqDashboard);
 router.post('/:datasetId/profile', requireAllowedOrigin, requireAuth, rerunDatasetProfile);
 router.get('/:datasetId/search', requireAuth, listDatasetRows);
+router.get('/:datasetId/rows/:rowId', requireAuth, getOwnedDatasetRow);
 router.get('/:datasetId/rows', requireAuth, listDatasetRows);
 router.get('/:datasetId', requireAuth, getOwnedDataset);
 router.delete('/:datasetId', requireAllowedOrigin, requireAuth, deleteOwnedDataset);

@@ -301,6 +301,7 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
       id: dataset._id.toString(),
       name: dataset.name,
       originalFileName: dataset.originalFileName,
+      columns: dataset.columns,
       rowCount: dataset.rowCount,
       columnCount: dataset.columns.length,
       healthScore: dataset.healthScore,

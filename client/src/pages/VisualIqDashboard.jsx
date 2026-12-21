@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
@@ -70,9 +70,46 @@ function csvCell(value) {
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#039;',
+  })[character]);
+}
+
+function readableFieldLabel(value) {
+  return String(value)
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b[a-z]/g, (character) => character.toLocaleUpperCase());
+}
+
+function reportValue(value) {
+  if (value === null || value === undefined || value === '') return 'Unavailable';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(value);
+  }
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-][0-2]\d:[0-5]\d)?)?$/.test(value)) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) {
+      const hasTime = value.includes('T') || value.includes(' ');
+      return new Intl.DateTimeFormat(undefined, hasTime
+        ? { dateStyle: 'medium', timeStyle: 'short' }
+        : { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
+    }
+  }
+  return String(value);
+}
+
 export default function VisualIqDashboard() {
   const { datasetId } = useParams();
   const [dashboard, setDashboard] = useState(null);
+  const [dashboardDatasetId, setDashboardDatasetId] = useState(null);
   const [options, setOptions] = useState({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -84,6 +121,25 @@ export default function VisualIqDashboard() {
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [recordError, setRecordError] = useState('');
   const [recordPage, setRecordPage] = useState(1);
+  const [selectionLoading, setSelectionLoading] = useState(false);
+  const selectionRequestId = useRef(0);
+  const activeDatasetId = useRef(datasetId);
+
+  useEffect(() => {
+    const datasetChanged = activeDatasetId.current !== datasetId;
+    activeDatasetId.current = datasetId;
+    selectionRequestId.current += 1;
+    setSelectedRecord(null);
+    setSelectionLoading(false);
+    setRecordSearch('');
+    setRecordPage(1);
+    setRecordResults([]);
+    setRecordPagination({ total: 0, pages: 0 });
+    setRecordError('');
+    if (datasetChanged) {
+      setOptions({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '' });
+    }
+  }, [datasetId]);
 
   useEffect(() => {
     if (!recordSearch.trim()) {
@@ -96,6 +152,8 @@ export default function VisualIqDashboard() {
     const controller = new AbortController();
     setRecordLoading(true);
     setRecordError('');
+    setRecordResults([]);
+    setRecordPagination({ total: 0, pages: 0 });
     const timer = window.setTimeout(async () => {
       try {
         const { data } = await api.get(`/datasets/${datasetId}/rows`, {
@@ -132,7 +190,10 @@ export default function VisualIqDashboard() {
     setLoading(true);
     setError('');
     fetchDashboard(controller.signal)
-      .then(setDashboard)
+      .then((responseData) => {
+        setDashboard(responseData);
+        setDashboardDatasetId(datasetId);
+      })
       .catch((requestError) => {
         if (requestError.name !== 'CanceledError' && requestError.code !== 'ERR_CANCELED') {
           const fallbackMessage = requestError.code === 'ECONNABORTED'
@@ -157,14 +218,46 @@ export default function VisualIqDashboard() {
     }));
   }
 
+  async function selectRecord(result) {
+    const requestId = selectionRequestId.current + 1;
+    selectionRequestId.current = requestId;
+    setSelectedRecord(null);
+    if (!result?.id || result.datasetId !== datasetId) {
+      setSelectionLoading(false);
+      setRecordError('The selected record does not belong to the active dataset.');
+      return;
+    }
+    setSelectionLoading(true);
+    setRecordError('');
+    try {
+      const { data: response } = await api.get(`/datasets/${datasetId}/rows/${result.id}`);
+      const row = response.row;
+      if (selectionRequestId.current !== requestId) return;
+      if (row?.id !== result.id || row?.datasetId !== datasetId) {
+        throw new Error('The selected record does not belong to the active dataset.');
+      }
+      setSelectedRecord(row);
+    } catch (requestError) {
+      if (selectionRequestId.current === requestId) {
+        setRecordError(requestError.response?.data?.message || requestError.message || 'Could not load the selected record.');
+      }
+    } finally {
+      if (selectionRequestId.current === requestId) setSelectionLoading(false);
+    }
+  }
+
   function exportSelectedRecord() {
-    if (!selectedRecord) return;
-    const columns = data?.dataset?.columns || Object.keys(selectedRecord.rowData || {});
-    const content = `\uFEFF${[columns.join(','), columns.map((column) => csvCell(selectedRecord.rowData?.[column])).join(',')].join('\r\n')}\r\n`;
+    if (!activeSelectedRecord) return;
+    const columns = data.dataset.columns || Object.keys(activeSelectedRecord.rowData || {});
+    const content = `\uFEFF${[columns.map(csvCell).join(','), columns.map((column) => csvCell(activeSelectedRecord.rowData?.[column])).join(',')].join('\r\n')}\r\n`;
     const url = window.URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'selected-record.csv';
+    const datasetName = String(data.dataset.name || 'dataset')
+      .normalize('NFKD')
+      .replace(/[^\w.-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'dataset';
+    anchor.download = `${datasetName}-record-${activeSelectedRecord.rowIndex + 1}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -172,22 +265,28 @@ export default function VisualIqDashboard() {
   }
 
   function printSelectedRecord() {
-    if (!selectedRecord) return;
-    const columns = data?.dataset?.columns || Object.keys(selectedRecord.rowData || {});
+    if (!activeSelectedRecord) return;
+    const columns = data.dataset.columns || Object.keys(activeSelectedRecord.rowData || {});
     const rows = columns.map((column) => {
-      const value = selectedRecord.rowData?.[column];
-      const display = value === null || value === undefined || value === '' ? 'Unavailable' : String(value);
-      return `<tr><th>${column.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[character])}</th><td>${display.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[character])}</td></tr>`;
+      const display = reportValue(activeSelectedRecord.rowData?.[column]);
+      return `<tr><th scope="row">${escapeHtml(readableFieldLabel(column))}</th><td>${escapeHtml(display)}</td></tr>`;
     }).join('');
-    const reportWindow = window.open('', '_blank', 'noopener,noreferrer');
-    if (!reportWindow) return;
-    reportWindow.document.write(`<!doctype html><html><head><title>Individual record report</title><style>@page{margin:14mm}body{font-family:Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left;vertical-align:top}th{width:35%;background:#f2f2f2}</style></head><body><h1>VOZINSIGHT Individual Record Report</h1><p>Dataset: ${String(data?.dataset?.name || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[character])}</p><table>${rows}</table></body></html>`);
+    const reportWindow = window.open('', '_blank');
+    if (!reportWindow) {
+      setRecordError('Allow pop-ups to print this selected record.');
+      return;
+    }
+    const generatedAt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
+    reportWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(data.dataset.name)} - selected record</title><style>@page{margin:16mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#172033;margin:0 auto;max-width:900px;line-height:1.45}h1{font-size:22px;margin:0 0 6px}.meta{color:#4b5563;font-size:12px;margin:0 0 20px}.meta span{display:inline-block;margin-right:18px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d5dbe5;padding:8px 10px;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word}th{width:32%;background:#f1f4f8;font-weight:600}tr{break-inside:avoid;page-break-inside:avoid}thead{display:table-header-group}@media print{body{max-width:none}}</style></head><body><h1>Selected dataset record</h1><p class="meta"><span>Dataset: ${escapeHtml(data.dataset.name)}</span><span>Record: ${activeSelectedRecord.rowIndex + 1}</span><span>Generated: ${escapeHtml(generatedAt)}</span></p><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
     reportWindow.document.close();
-    reportWindow.focus();
-    reportWindow.onload = () => reportWindow.print();
+    window.setTimeout(() => {
+      reportWindow.focus();
+      reportWindow.print();
+    }, 0);
   }
 
-  const data = dashboard;
+  const data = dashboardDatasetId === datasetId ? dashboard : null;
+  const activeSelectedRecord = selectedRecord?.datasetId === datasetId ? selectedRecord : null;
   const selected = data?.selectedColumns || {};
   const kpis = data?.kpis || {};
   const effectiveMetric = options.metric || selected.metric || 'none';
@@ -209,7 +308,7 @@ export default function VisualIqDashboard() {
     );
   }
 
-  if (!data) return null;
+  if (!data) return <DashboardSkeleton />;
 
   return (
     <div className="visualiq-page">
@@ -229,59 +328,73 @@ export default function VisualIqDashboard() {
         </div>
       </header>
 
-      <section className="visualiq-record-search" aria-label="Individual record search">
+      <section className="visualiq-record-search" aria-label="Dataset record search">
         <div className="visualiq-record-search-heading">
-          <div><div className="eyebrow">INDIVIDUAL RECORD INTELLIGENCE</div><h2>Find a person or policy</h2></div>
+          <div><div className="eyebrow">DATASET RECORDS</div><h2>Search dataset records</h2></div>
           {recordSearch && <span>{recordPagination.total?.toLocaleString() || 0} match(es)</span>}
         </div>
         <div className="visualiq-record-search-row" role="search">
           <input
             type="search"
             value={recordSearch}
-            onChange={(event) => { setRecordSearch(event.target.value); setRecordPage(1); setSelectedRecord(null); }}
+            onChange={(event) => {
+              selectionRequestId.current += 1;
+              setRecordSearch(event.target.value);
+              setRecordPage(1);
+              setSelectedRecord(null);
+              setSelectionLoading(false);
+            }}
             placeholder="Search here..."
             maxLength={300}
-            aria-label="Search individual records"
+            aria-label="Search dataset records"
           />
           {recordSearch && (
-            <button type="button" className="secondary-button" onClick={() => { setRecordSearch(''); setSelectedRecord(null); setRecordPage(1); }}>
+            <button type="button" className="secondary-button" onClick={() => {
+              selectionRequestId.current += 1;
+              setRecordSearch('');
+              setSelectedRecord(null);
+              setSelectionLoading(false);
+              setRecordPage(1);
+            }}>
               Clear search
             </button>
           )}
         </div>
         {recordLoading && <p className="visualiq-record-status" role="status">Searching records…</p>}
+        {selectionLoading && <p className="visualiq-record-status" role="status">Loading selected record…</p>}
         {recordError && <p className="visualiq-inline-error" role="alert">{recordError}</p>}
         {recordSearch && !recordLoading && recordResults.length === 0 && (
           <div className="visualiq-record-empty">No records match "{recordSearch}".</div>
         )}
         {recordResults.length > 0 && (
           <div className="visualiq-record-results">
-            {recordResults.map((result) => (
+            {recordResults.filter((result) => result.datasetId === datasetId).map((result) => (
               <button
                 type="button"
-                className={`visualiq-record-result${selectedRecord?.rowIndex === result.rowIndex ? ' selected' : ''}`}
-                key={result.rowIndex}
-                onClick={() => setSelectedRecord(result)}
+                className={`visualiq-record-result${activeSelectedRecord?.id === result.id ? ' selected' : ''}`}
+                key={result.id}
+                onClick={() => selectRecord(result)}
               >
-                {Object.entries(result.rowData || {}).slice(0, 5).map(([key, value]) => (
-                  <span key={key}><small>{key}</small><strong>{value === null || value === undefined || value === '' ? 'Unavailable' : String(value)}</strong></span>
+                <span><small>Record</small><strong>Row {result.rowIndex + 1}</strong></span>
+                {(data.dataset.columns || Object.keys(result.rowData || {})).map((column) => (
+                  <span key={column}><small>{column}</small><strong>{result.rowData?.[column] === null || result.rowData?.[column] === undefined || result.rowData?.[column] === '' ? 'Unavailable' : String(result.rowData?.[column])}</strong></span>
                 ))}
               </button>
             ))}
           </div>
         )}
-        {selectedRecord && (
-          <article className="visualiq-individual-profile" aria-label="Selected individual profile">
+        {activeSelectedRecord && (
+          <article className="visualiq-individual-profile" aria-label="Selected record profile">
             <div className="visualiq-individual-heading">
-              <div><div className="eyebrow">SELECTED INDIVIDUAL</div><h3>Individual profile</h3></div>
+              <div><div className="eyebrow">SELECTED RECORD · ROW {activeSelectedRecord.rowIndex + 1}</div><h3>Record profile</h3></div>
               <div className="visualiq-individual-actions">
-                <button type="button" className="secondary-button" onClick={exportSelectedRecord}>Export CSV</button>
-                <button type="button" className="secondary-button" onClick={printSelectedRecord}>Print / PDF</button>
+                <button type="button" className="secondary-button" disabled={!activeSelectedRecord || selectionLoading} onClick={exportSelectedRecord}>Export CSV</button>
+                <button type="button" className="secondary-button" disabled={!activeSelectedRecord || selectionLoading} onClick={printSelectedRecord}>Print / PDF</button>
               </div>
             </div>
             <div className="visualiq-individual-fields">
-              {(data?.dataset?.columns || Object.keys(selectedRecord.rowData || {})).map((column) => (
-                <div key={column}><small>{column}</small><strong>{selectedRecord.rowData?.[column] === null || selectedRecord.rowData?.[column] === undefined || selectedRecord.rowData?.[column] === '' ? 'Unavailable' : String(selectedRecord.rowData?.[column])}</strong></div>
+              {(data.dataset.columns || Object.keys(activeSelectedRecord.rowData || {})).map((column) => (
+                <div key={column}><small>{readableFieldLabel(column)}</small><strong>{activeSelectedRecord.rowData?.[column] === null || activeSelectedRecord.rowData?.[column] === undefined || activeSelectedRecord.rowData?.[column] === '' ? 'Unavailable' : String(activeSelectedRecord.rowData?.[column])}</strong></div>
               ))}
             </div>
           </article>

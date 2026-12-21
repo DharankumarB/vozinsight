@@ -4,6 +4,7 @@ import {
   createDataset,
   deleteDataset,
   getDataset,
+  getDatasetRow,
   getDatasetRows,
   getWorkbookSheets,
   listDatasets,
@@ -91,6 +92,19 @@ export async function listDatasetRows(request, response) {
   });
   if (!result) throw notFoundError();
   response.json({ success: true, ...result });
+}
+
+export async function getOwnedDatasetRow(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)
+    || !mongoose.isValidObjectId(request.params.rowId)) throw notFoundError();
+
+  const row = await getDatasetRow({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    rowId: request.params.rowId,
+  });
+  if (!row) throw notFoundError();
+  response.json({ success: true, row });
 }
 
 export async function getOwnedDataset(request, response) {

@@ -518,6 +518,8 @@ test('returns the first and second rows pages with twenty rows by default', asyn
 
   assert.equal(firstPage.body.rows.length, 20);
   assert.equal(firstPage.body.pagination.limit, 20);
+  assert.ok(firstPage.body.rows[0].id);
+  assert.equal(firstPage.body.rows[0].datasetId, dataset._id.toString());
   assert.equal(firstPage.body.rows[0].rowIndex, 0);
   assert.equal(firstPage.body.rows[19].rowIndex, 19);
   assert.equal(secondPage.body.rows.length, 20);
@@ -526,6 +528,48 @@ test('returns the first and second rows pages with twenty rows by default', asyn
   await request(app)
     .get(`/api/datasets/${dataset._id}/rows?page=2`)
     .set('Cookie', authCookie(otherUser))
+    .expect(404);
+});
+
+test('retrieves a selected row by stable id within its owner and dataset scope', async () => {
+  const dataset = await Dataset.create({
+    ownerId: owner._id,
+    name: 'Selected records',
+    originalFileName: 'selected-records.csv',
+    columns: ['name', 'note'],
+    rowCount: 2,
+    status: 'ready',
+  });
+  const [first, second] = await DatasetRow.insertMany([
+    { datasetId: dataset._id, rowIndex: 0, rowData: { name: 'Darrin Van Huff', note: 'First record' } },
+    { datasetId: dataset._id, rowIndex: 1, rowData: { name: 'Darrin Van Huff', note: 'Second record' } },
+  ]);
+  const search = await request(app)
+    .get(`/api/datasets/${dataset._id}/rows?search=Darrin`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.deepEqual(search.body.rows.map((row) => row.id), [first._id.toString(), second._id.toString()]);
+  const searchNonNameColumn = await request(app)
+    .get(`/api/datasets/${dataset._id}/rows?search=Second%20record`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.deepEqual(searchNonNameColumn.body.rows.map((row) => row.id), [second._id.toString()]);
+
+  const selected = await request(app)
+    .get(`/api/datasets/${dataset._id}/rows/${second._id}`)
+    .set('Cookie', authCookie(owner))
+    .expect(200);
+  assert.equal(selected.body.row.id, second._id.toString());
+  assert.equal(selected.body.row.datasetId, dataset._id.toString());
+  assert.equal(selected.body.row.rowData.note, 'Second record');
+
+  await request(app)
+    .get(`/api/datasets/${dataset._id}/rows/${second._id}`)
+    .set('Cookie', authCookie(otherUser))
+    .expect(404);
+  await request(app)
+    .get(`/api/datasets/${new mongoose.Types.ObjectId()}/rows/${second._id}`)
+    .set('Cookie', authCookie(owner))
     .expect(404);
 });
 
@@ -575,6 +619,7 @@ test('calculates VisualIQ KPIs, category counts, and monthly trend from stored r
     .set('Cookie', authCookie(owner))
     .expect(200);
 
+  assert.deepEqual(response.body.data.dataset.columns, dataset.columns);
   assert.deepEqual(response.body.data.kpis, {
     total: 60,
     metricName: 'amount',
