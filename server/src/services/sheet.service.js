@@ -3,6 +3,7 @@ import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
 import { MAX_CSV_ROWS } from '../utils/dataset.constants.js';
+import { normalizeColumnType } from './filterEngine.js';
 
 const MAX_SHEET_NAME = 31;
 const INVALID_SHEET_NAME = /[\\/?*[\]:]/;
@@ -42,20 +43,52 @@ function sheetFilterFor(sheet) {
   return (!sheet || sheet.isDefault) ? defaultSheetFilter() : { sheetId: sheet._id };
 }
 
-export function normalizeCellValue(value) {
+const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const BOOLEAN_PATTERN = /^(true|false)$/i;
+
+/**
+ * Coerces an edited cell value using the column's profiled type.
+ *
+ * The raw text is preserved unless the column is explicitly typed as `number`
+ * or `boolean`. This keeps identifiers such as `001234`, `00045`,
+ * `987654321012` and `1e5` intact instead of silently re-typing them, and it
+ * keeps `TRUE` as text in a string column.
+ */
+export function normalizeCellValue(value, columnType = null) {
   if (value === null || value === undefined) return '';
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed === '') return '';
-    if (/^(true|false)$/i.test(trimmed)) return trimmed.toLocaleLowerCase('en-US') === 'true';
-    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value !== 'string') return String(value);
+  if (value.trim() === '') return '';
+
+  const type = normalizeColumnType(columnType);
+  const trimmed = value.trim();
+  if (type === 'number') {
+    if (NUMERIC_PATTERN.test(trimmed)) {
       const numeric = Number(trimmed);
       if (Number.isFinite(numeric)) return numeric;
     }
     return value;
   }
-  if (typeof value === 'number' || typeof value === 'boolean') return value;
-  return String(value);
+  if (type === 'boolean') {
+    if (BOOLEAN_PATTERN.test(trimmed)) return trimmed.toLocaleLowerCase('en-US') === 'true';
+    return value;
+  }
+  // string, date, mixed and unprofiled columns keep the raw text.
+  return value;
+}
+
+/** Resolves the profiled type of every column in a worksheet. */
+async function loadColumnTypes(sheet) {
+  const dataset = await Dataset.findOne({ _id: sheet.datasetId })
+    .select('columnMetadata')
+    .lean();
+  const types = new Map();
+  for (const metadata of dataset?.columnMetadata || []) {
+    if (metadata && typeof metadata.name === 'string') {
+      types.set(metadata.name, normalizeColumnType(metadata.type));
+    }
+  }
+  return types;
 }
 
 async function loadOwnedDataset(ownerId, datasetId) {
@@ -296,6 +329,7 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     .select('_id rowIndex rowData')
     .lean();
   const byId = new Map(rows.map((row) => [String(row._id), row]));
+  const columnTypes = await loadColumnTypes(sheet);
   const operations = [];
   const rejected = [];
   for (const update of updates) {
@@ -310,7 +344,11 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     operations.push({
       updateOne: {
         filter: { _id: update.rowId, datasetId: sheet.datasetId, ...sheetFilterFor(sheet) },
-        update: { $set: { [`rowData.${update.column}`]: normalizeCellValue(update.value) } },
+        update: {
+          $set: {
+            [`rowData.${update.column}`]: normalizeCellValue(update.value, columnTypes.get(update.column) || null),
+          },
+        },
       },
     });
   }
@@ -320,15 +358,33 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     throw error;
   }
   await DatasetRow.bulkWrite(operations);
+
+  // Invalidate the cached profile so Data Health Score and column statistics
+  // are recomputed lazily on the next read instead of serving stale numbers.
+  await Dataset.updateOne(
+    { _id: sheet.datasetId },
+    { $inc: { dataVersion: 1 }, $set: { profileStale: true } },
+  );
+
+  // The response must be scoped to the caller's own dataset and worksheet.
+  // Reading by row id alone would let a caller pass another user's row ids and
+  // receive that user's data back.
+  const ownedRows = await DatasetRow.find({
+    _id: { $in: rowIds },
+    datasetId: sheet.datasetId,
+    ...sheetFilterFor(sheet),
+  })
+    .select('_id rowIndex rowData')
+    .lean();
+
   return {
     updated: operations.length,
     rejected,
-    rows: await DatasetRow.find({ _id: { $in: rowIds } }).select('rowIndex rowData').lean()
-      .then((documents) => documents.map((document) => ({
-        id: String(document._id),
-        rowIndex: document.rowIndex,
-        rowData: document.rowData || {},
-      }))),
+    rows: ownedRows.map((document) => ({
+      id: String(document._id),
+      rowIndex: document.rowIndex,
+      rowData: document.rowData || {},
+    })),
   };
 }
 

@@ -151,16 +151,19 @@ export function parseBooleanValue(value) {
   return null;
 }
 
-export function normalizeDateValue(value) {
-  const date = parseDateValue(value, { allowSerial: true });
+export function normalizeDateValue(value, options = null) {
+  const date = parseDateValue(value, {
+    allowSerial: true,
+    dayFirst: options?.dayFirst === true,
+  });
   if (!date) return null;
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
-export function valueForDisplay(value, type) {
+export function valueForDisplay(value, type, options = null) {
   if (isMissingValue(value)) return '';
   if (normalizeColumnType(type) === 'date') {
-    const day = normalizeDateValue(value);
+    const day = normalizeDateValue(value, options);
     if (day === null) return String(value);
     return new Date(day).toISOString().slice(0, 10);
   }
@@ -185,8 +188,8 @@ function matchesListValue(value, type, candidate) {
     return numeric !== null && target !== null && numeric === target;
   }
   if (normalized === 'date') {
-    const date = normalizeDateValue(value);
-    const target = normalizeDateValue(candidate);
+    const date = normalizeDateValue(value, options);
+    const target = normalizeDateValue(candidate, options);
     return date !== null && target !== null && date === target;
   }
   if (normalized === 'boolean') {
@@ -197,7 +200,7 @@ function matchesListValue(value, type, candidate) {
   return textValue(value) === textValue(candidate);
 }
 
-function matchesConditionValue(value, type, condition) {
+function matchesConditionValue(value, type, condition, options = null) {
   const normalized = normalizeColumnType(type);
   const missing = isMissingValue(value);
   const operator = condition.operator;
@@ -236,10 +239,10 @@ function matchesConditionValue(value, type, condition) {
   }
 
   if (normalized === 'date') {
-    const date = normalizeDateValue(value);
-    const target = normalizeDateValue(condition.value);
+    const date = normalizeDateValue(value, options);
+    const target = normalizeDateValue(condition.value, options);
     if (operator === 'between') {
-      const upper = normalizeDateValue(condition.value2);
+      const upper = normalizeDateValue(condition.value2, options);
       return date !== null && target !== null && upper !== null
         && date >= target && date <= upper;
     }
@@ -273,7 +276,7 @@ function matchesConditionValue(value, type, condition) {
   }
 }
 
-export function createFilterPredicate({ columnTypes, spec }) {
+export function createFilterPredicate({ columnTypes, spec, dayFirst = false }) {
   const conditions = (spec?.conditions || []).map((condition) => ({
     column: condition.column,
     operator: condition.operator,
@@ -288,6 +291,7 @@ export function createFilterPredicate({ columnTypes, spec }) {
     row?.[condition.column],
     condition.type,
     condition,
+    { dayFirst },
   ));
   return (row) => (logic === 'or'
     ? compiled.some((test) => test(row))
@@ -307,7 +311,7 @@ export function createSearchPredicate(columns, search = '') {
   };
 }
 
-function comparableValue(value, type) {
+function comparableValue(value, type, options = null) {
   const normalized = normalizeColumnType(type);
   if (isMissingValue(value)) return { missing: true, kind: 'missing', value: null };
   if (normalized === 'number') {
@@ -317,7 +321,7 @@ function comparableValue(value, type) {
       : { missing: false, kind: 'number', value: numeric };
   }
   if (normalized === 'date') {
-    const date = normalizeDateValue(value);
+    const date = normalizeDateValue(value, options);
     return date === null
       ? { missing: false, kind: 'string', value: textValue(value) }
       : { missing: false, kind: 'date', value: date };
@@ -352,7 +356,7 @@ function compareComparable(left, right) {
   return left.value < right.value ? -1 : 1;
 }
 
-export function createRowComparator({ columnTypes, sort = [] }) {
+export function createRowComparator({ columnTypes, sort = [], dayFirst = false }) {
   const sorts = sort.length > 0 ? sort : [{ column: '__rowIndex', direction: 'asc' }];
   return (left, right) => {
     for (const entry of sorts) {
@@ -361,8 +365,8 @@ export function createRowComparator({ columnTypes, sort = [] }) {
         continue;
       }
       const type = normalizeColumnType(columnTypes?.get(entry.column) || 'string');
-      const leftValue = comparableValue(left.rowData?.[entry.column], type);
-      const rightValue = comparableValue(right.rowData?.[entry.column], type);
+      const leftValue = comparableValue(left.rowData?.[entry.column], type, { dayFirst });
+      const rightValue = comparableValue(right.rowData?.[entry.column], type, { dayFirst });
       if (leftValue.missing !== rightValue.missing) return leftValue.missing ? 1 : -1;
       if (leftValue.kind !== rightValue.kind) return KIND_ORDER[leftValue.kind] - KIND_ORDER[rightValue.kind];
       const compared = compareComparable(leftValue, rightValue);
@@ -373,7 +377,7 @@ export function createRowComparator({ columnTypes, sort = [] }) {
   };
 }
 
-export function createRefComparator({ columnTypes, sort = [] }) {
+export function createRefComparator({ columnTypes, sort = [], dayFirst = false }) {
   const sorts = sort.length > 0 ? sort : [{ column: '__rowIndex', direction: 'asc' }];
   return (left, right) => {
     for (const entry of sorts) {
@@ -382,8 +386,8 @@ export function createRefComparator({ columnTypes, sort = [] }) {
         continue;
       }
       const type = normalizeColumnType(columnTypes?.get(entry.column) || 'string');
-      const leftValue = comparableValue(left.sortValues?.[entry.column], type);
-      const rightValue = comparableValue(right.sortValues?.[entry.column], type);
+      const leftValue = comparableValue(left.sortValues?.[entry.column], type, { dayFirst });
+      const rightValue = comparableValue(right.sortValues?.[entry.column], type, { dayFirst });
       if (leftValue.missing !== rightValue.missing) return leftValue.missing ? 1 : -1;
       if (leftValue.kind !== rightValue.kind) return KIND_ORDER[leftValue.kind] - KIND_ORDER[rightValue.kind];
       const compared = compareComparable(leftValue, rightValue);
