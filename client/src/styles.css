@@ -1014,3 +1014,35 @@ body.sheet-resizing { user-select: none; cursor: col-resize; }
   font-size: 13px;
   line-height: 1.45;
 }
+
+/* Shown when worksheet records fail to load, so an empty grid is never
+   mistaken for an empty dataset. */
+.spreadsheet-load-failure {
+  margin: 12px 0;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid rgba(214, 143, 115, 0.45);
+  background: rgba(214, 143, 115, 0.10);
+  color: var(--text-strong, #f4f1ea);
+}
+.spreadsheet-load-failure p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.9;
+}
+.spreadsheet-load-failure .primary-button {
+  margin-top: 12px;
+}
+
+/* VozGrid product identity */
+.vozgrid-eyebrow {
+  letter-spacing: 0.28em;
+  color: #d6bd67;
+}
+.vozgrid-tagline {
+  margin: 2px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+}

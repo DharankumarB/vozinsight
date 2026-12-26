@@ -121,4 +121,36 @@ describe('Spreadsheet page', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Worksheet service unavailable.');
   });
+
+  it('shows a retryable failure panel instead of an empty grid when records fail to load', async () => {
+    fetchSheetRows.mockRejectedValueOnce({
+      response: { data: { message: 'Invalid request — Rows per page: Too big: expected number to be <=1000.' } },
+    });
+    renderPage();
+
+    // Query the dedicated panel rather than role="alert": the page also renders
+    // a generic error banner with that role.
+    const panel = await screen.findByText('Worksheet records could not be loaded.');
+    const container = panel.closest('.spreadsheet-load-failure');
+    expect(container).toBeTruthy();
+    expect(container.textContent).toContain('Rows per page');
+    // The panel must not render an empty grid as if the dataset were empty.
+    expect(screen.queryByRole('grid')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('retries loading rows when the failure panel is acknowledged', async () => {
+    fetchSheetRows.mockRejectedValueOnce({
+      response: { data: { message: 'Server temporarily unavailable.' } },
+    });
+    renderPage();
+    await screen.findByText('Worksheet records could not be loaded.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    // The retry issues a fresh request for the same worksheet.
+    await waitFor(() => expect(fetchSheetRows).toHaveBeenCalledTimes(2));
+    // The retry succeeded, so the grid renders again.
+    expect(await screen.findByRole('grid')).toBeTruthy();
+    expect(screen.queryByText('Worksheet records could not be loaded.')).toBeNull();
+  });
 });

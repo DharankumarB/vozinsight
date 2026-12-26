@@ -293,7 +293,7 @@ export default function DatasetProfile() {
         <div className="profile-heading-actions">
           <Link className="secondary-button" to={`/datasets/${datasetId}/ask`}>Ask InsightAI</Link>
           <Link className="secondary-button" to={`/datasets/${datasetId}/report`}>Dataset report</Link>
-          <Link className="secondary-button" to={`/datasets/${datasetId}/spreadsheet`}>Spreadsheet</Link>
+          <Link className="secondary-button" to={`/datasets/${datasetId}/spreadsheet`}>VozGrid</Link>
           <ExportMenu
             datasetId={datasetId}
             filters={filters}

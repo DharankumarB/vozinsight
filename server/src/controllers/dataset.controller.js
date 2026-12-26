@@ -35,8 +35,9 @@ const paginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
-const rowQuerySchema = paginationSchema.extend({
-  limit: z.coerce.number().int().min(1).max(100).default(20),
+export const rowQuerySchema = paginationSchema.extend({
+  // VozGrid pages 200 rows at a time; the export endpoint already allows 1000.
+  limit: z.coerce.number().int().min(1).max(1000).default(20),
   search: z.string().trim().max(300).default(''),
   q: z.string().trim().max(300).optional(),
   filters: z.string().max(20000).optional(),
@@ -62,10 +63,48 @@ const datasetListSchema = paginationSchema.extend({
   order: z.enum(['asc', 'desc']).default('desc'),
 });
 
+// Human-readable names for the fields that appear in query schemas. Without
+// this, a failed Zod parse surfaced as "Please check the provided
+// information.", which told the user nothing about what to change.
+const FIELD_LABELS = {
+  page: 'Page number',
+  limit: 'Rows per page',
+  search: 'Search text',
+  q: 'Search text',
+  filters: 'Filter expression',
+  sort: 'Sort expression',
+  sheetId: 'Worksheet',
+  name: 'Name',
+  worksheet: 'Worksheet',
+  format: 'Export format',
+  scope: 'Export scope',
+  columns: 'Selected columns',
+  rowIds: 'Selected records',
+  dateFormat: 'Date format',
+  startDate: 'Start date',
+  endDate: 'End date',
+  dateColumn: 'Date column',
+  offset: 'Offset',
+  sortBy: 'Sort field',
+  order: 'Sort direction',
+};
+
+function describeFieldErrors(fieldErrors) {
+  const entries = Object.entries(fieldErrors || {});
+  if (entries.length === 0) return '';
+  return entries.map(([field, messages]) => {
+    const label = FIELD_LABELS[field] || field;
+    const first = Array.isArray(messages) ? messages[0] : String(messages);
+    return `${label}: ${first}`;
+  }).join(' ');
+}
+
 function validationError(error) {
-  const responseError = new Error('Please check the provided information.');
+  const fieldErrors = error.flatten().fieldErrors;
+  const detail = describeFieldErrors(fieldErrors);
+  const responseError = new Error(detail ? `Invalid request — ${detail}` : 'The request could not be processed.');
   responseError.statusCode = 400;
-  responseError.details = error.flatten().fieldErrors;
+  responseError.details = fieldErrors;
   return responseError;
 }
 

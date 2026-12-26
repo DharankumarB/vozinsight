@@ -32,7 +32,7 @@ export default function App() {
         <Route path="/datasets/:datasetId/dashboard" element={<Suspense fallback={<div className="visualiq-feedback">Loading VisualIQ…</div>}><VisualIqDashboard /></Suspense>} />
         <Route path="/datasets/:datasetId/ask" element={<Suspense fallback={<div className="visualiq-feedback">Loading InsightAI…</div>}><AskDataset /></Suspense>} />
         <Route path="/datasets/:datasetId/report" element={<Suspense fallback={<div className="report-feedback">Preparing report…</div>}><DatasetReport /></Suspense>} />
-        <Route path="/datasets/:datasetId/spreadsheet" element={<Suspense fallback={<div className="spreadsheet-feedback">Loading spreadsheet…</div>}><Spreadsheet /></Suspense>} />
+        <Route path="/datasets/:datasetId/spreadsheet" element={<Suspense fallback={<div className="spreadsheet-feedback">Loading VozGrid…</div>}><Spreadsheet /></Suspense>} />
         <Route path="/datasets/:datasetId" element={<DatasetProfile />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

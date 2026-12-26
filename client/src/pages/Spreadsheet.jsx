@@ -150,6 +150,13 @@ export default function Spreadsheet() {
   const [sheetDialog, setSheetDialog] = useState(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [rowsVersion, setRowsVersion] = useState(0);
+
+  // Browser tab title carries the VozGrid product identity.
+  useEffect(() => {
+    const previous = document.title;
+    document.title = dataset?.name ? `VozGrid — ${dataset.name}` : 'VozGrid';
+    return () => { document.title = previous; };
+  }, [dataset?.name]);
   const rowsRef = useRef(rows);
   const loadingMoreRef = useRef(false);
   const activeSheetRef = useRef(activeSheetId);
@@ -376,7 +383,7 @@ export default function Spreadsheet() {
   }
 
   if (loadingSheets && sheets.length === 0) {
-    return <div className="spreadsheet-feedback" role="status">Loading worksheets…</div>;
+    return <div className="spreadsheet-feedback" role="status">Loading VozGrid worksheets…</div>;
   }
 
   const sheetQuery = activeSheet && !activeSheet.isDefault && activeSheet.id
@@ -388,8 +395,9 @@ export default function Spreadsheet() {
       <div className="spreadsheet-heading">
         <div>
           <Link className="back-link" to={`/datasets/${datasetId}`}><ArrowLeft size={14} aria-hidden="true" /> Dataset profile</Link>
-          <div className="eyebrow">SPREADSHEET</div>
+          <div className="eyebrow vozgrid-eyebrow">VOZGRID</div>
           <h1>{dataset?.name || 'Worksheet'}</h1>
+          <p className="vozgrid-tagline">Your Data. Your Workspace. Your Intelligence.</p>
           <p>{activeSheet?.rowCount?.toLocaleString() || 0} rows · {columns.length} columns · {sheets.length} worksheet{sheets.length === 1 ? '' : 's'}</p>
         </div>
         <div className="spreadsheet-actions">
@@ -434,6 +442,26 @@ export default function Spreadsheet() {
         <span className="sheet-toolbar-hint">Click a cell to edit · Ctrl/Cmd+C to copy · Ctrl/Cmd+V to paste · Ctrl/Cmd+Z to undo</span>
       </div>
 
+      {error && rows.length === 0 && !loadingRows ? (
+        <div className="spreadsheet-load-failure" role="alert">
+          <strong>Worksheet records could not be loaded.</strong>
+          <p>{error}</p>
+          {activeSheet?.rowCount > 0 && (
+            <p>
+              This worksheet reports {activeSheet.rowCount.toLocaleString()} record
+              {activeSheet.rowCount === 1 ? '' : 's'}, so the data exists — only the
+              request failed. Retrying will not alter your data.
+            </p>
+          )}
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => { setError(''); setRowsVersion((value) => value + 1); }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
       <SpreadsheetGrid
         columns={columns}
         rows={rows}
@@ -450,6 +478,7 @@ export default function Spreadsheet() {
         onSelectionChange={setGridSelection}
         focusCell={focusCell}
       />
+      )}
 
       {findOpen && (
         <FindReplaceModal

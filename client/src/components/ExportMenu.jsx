@@ -11,7 +11,7 @@ const SCOPES = [
 ];
 
 const FORMATS = [
-  { value: 'csv', label: 'CSV', description: 'Spreadsheet-ready text' },
+  { value: 'csv', label: 'CSV', description: 'Excel-compatible text' },
   { value: 'xlsx', label: 'XLSX', description: 'Typed Excel workbook' },
   { value: 'pdf', label: 'PDF', description: 'Professional report' },
 ];
