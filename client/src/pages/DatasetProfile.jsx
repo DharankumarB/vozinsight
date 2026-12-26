@@ -283,6 +283,12 @@ export default function DatasetProfile() {
           <div className="eyebrow profile-eyebrow">DATACORE PROFILE</div>
           <h1>{dataset?.name || profile.dataset.name}</h1>
           <p>{dataset?.originalFileName || profile.dataset.originalFileName} · Profiled {new Date(profile.profiledAt).toLocaleString()}</p>
+          {profile.stale && (
+            <p className="profile-stale-notice" role="status">
+              This profile is out of date because the data changed after it was computed.
+              Rerun the profile to refresh the health score and column statistics.
+            </p>
+          )}
         </div>
         <div className="profile-heading-actions">
           <Link className="secondary-button" to={`/datasets/${datasetId}/ask`}>Ask InsightAI</Link>

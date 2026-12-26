@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import XLSX from '@e965/xlsx';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
+import DatasetSheet from '../models/DatasetSheet.js';
 import {
   CSV_INSERT_BATCH_SIZE,
   MAX_CSV_COLUMNS,
@@ -412,7 +413,12 @@ export async function getDatasetRows({ ownerId, datasetId, page, limit, search =
     .lean();
   if (!dataset) return null;
 
-  const filter = { datasetId: dataset._id };
+  // The legacy preview only ever shows the default worksheet. Without this
+  // scope the search silently mixed rows from every duplicated worksheet.
+  const filter = {
+    datasetId: dataset._id,
+    $or: [{ sheetId: { $exists: false } }, { sheetId: null }],
+  };
   if (search) {
     const terms = search.split(/\s+/).filter(Boolean).slice(0, 20);
     filter.$and = terms.map((term) => ({
@@ -423,6 +429,9 @@ export async function getDatasetRows({ ownerId, datasetId, page, limit, search =
     }));
   }
 
+  // Bound the count so a search over a large dataset cannot scan every row
+  // just to render a page number.
+  const COUNT_CAP = 10000;
   const [rows, total] = await Promise.all([
     DatasetRow.find(filter)
       .select('rowIndex rowData')
@@ -430,7 +439,7 @@ export async function getDatasetRows({ ownerId, datasetId, page, limit, search =
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
-    DatasetRow.countDocuments(filter),
+    DatasetRow.countDocuments(filter).limit(COUNT_CAP),
   ]);
   return {
     rows: rows.map((row) => ({
@@ -470,11 +479,30 @@ export async function getDatasetRow({ ownerId, datasetId, rowId }) {
   };
 }
 
+/**
+ * Updates dataset-level preferences that change how values are interpreted.
+ * Kept separate from profile data so a preference change never invalidates the
+ * stored statistics.
+ */
+export async function updateDatasetPreferences({ ownerId, datasetId, dateFormat }) {
+  const dataset = await Dataset.findOne({ _id: datasetId, ownerId }).select('_id dateFormat');
+  if (!dataset) return null;
+  const patch = {};
+  if (dateFormat !== undefined) patch.dateFormat = dateFormat;
+  if (Object.keys(patch).length > 0) {
+    await Dataset.updateOne({ _id: dataset._id, ownerId }, { $set: patch });
+  }
+  return { dateFormat: patch.dateFormat ?? dataset.dateFormat ?? 'auto' };
+}
+
 export async function deleteDataset({ ownerId, datasetId }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId }).select('_id');
   if (!dataset) return false;
 
+  // Every dataset-owned collection must be removed in the same pass, otherwise
+  // worksheets survive as orphans that no dataset can ever address.
   await DatasetRow.deleteMany({ datasetId: dataset._id });
+  await DatasetSheet.deleteMany({ datasetId: dataset._id });
   await Dataset.deleteOne({ _id: dataset._id, ownerId });
   return true;
 }

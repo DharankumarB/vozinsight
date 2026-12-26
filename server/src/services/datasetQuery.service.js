@@ -38,7 +38,7 @@ function sheetFilterFor(sheet) {
 export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
   if (!mongoose.isValidObjectId(datasetId)) return null;
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt')
+    .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt dateFormat')
     .lean();
   if (!dataset) return null;
 
@@ -76,6 +76,9 @@ export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
     },
     sheetFilter,
     columnTypes: resolveColumnTypes(columnDataset, sampleRows),
+    // Explicit per-dataset date preference. `auto` leaves ambiguous dates
+    // unparsed rather than guessing.
+    dayFirst: dataset.dateFormat === 'day-first',
   };
 }
 
@@ -103,7 +106,7 @@ function rowCursor(context) {
 }
 
 async function collectRowRefs({ context, spec, search = '', sort = [] }) {
-  const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec });
+  const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec, dayFirst: context.dayFirst });
   const searchPredicate = createSearchPredicate(context.sheet.columns, search);
   const sortColumns = [...new Set(sort.map((entry) => entry.column))];
   const refs = [];
@@ -123,7 +126,7 @@ async function collectRowRefs({ context, spec, search = '', sort = [] }) {
   } finally {
     await cursor.close();
   }
-  refs.sort(createRefComparator({ columnTypes: context.columnTypes, sort }));
+  refs.sort(createRefComparator({ columnTypes: context.columnTypes, sort, dayFirst: context.dayFirst }));
   return refs;
 }
 
@@ -213,7 +216,7 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
  */
 export async function* streamDatasetRows({ context, spec, search = '', sort = [] }) {
   const dataset = context.dataset;
-  const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec });
+  const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec, dayFirst: context.dayFirst });
   const searchPredicate = createSearchPredicate(context.sheet.columns, search);
 
   if (sort.length === 0) {
@@ -283,6 +286,7 @@ export async function getColumnValueFacets({
     spec: spec && Array.isArray(spec.conditions)
       ? { logic: spec.logic, conditions: spec.conditions.filter((condition) => condition.column !== column) }
       : { logic: 'and', conditions: [] },
+    dayFirst: context.dayFirst,
   });
   const counts = new Map();
   let truncatedValues = false;
@@ -295,7 +299,7 @@ export async function getColumnValueFacets({
       if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) {
         continue;
       }
-      const key = valueForDisplay(value, type);
+      const key = valueForDisplay(value, type, { dayFirst: context.dayFirst });
       if (!counts.has(key)) {
         if (counts.size >= VALUE_FACET_LIMIT) {
           truncatedValues = true;

@@ -24,6 +24,8 @@ export async function profileStoredDataset({ datasetId, dataset: suppliedDataset
   dataset.relationships = profile.relationships;
   dataset.status = 'ready';
   dataset.profiledAt = profiledAt;
+  dataset.profileDataVersion = dataset.dataVersion ?? 0;
+  dataset.profileStale = false;
   await dataset.save();
 
   return {

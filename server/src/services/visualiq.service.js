@@ -76,8 +76,8 @@ function validDateParts(year, month, day) {
     && date.getUTCDate() === day;
 }
 
-export function dateValue(value) {
-  return parseDateValue(value, { allowSerial: true });
+export function dateValue(value, dayFirst = false) {
+  return parseDateValue(value, { allowSerial: true, dayFirst });
 }
 
 function datePeriod(date, period) {
@@ -196,6 +196,8 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, f
 
   const sheetFilter = await resolveSheetFilter({ ownerId, datasetId: dataset._id, sheetId });
   if (!sheetFilter) return null;
+
+  const dayFirst = dataset.dateFormat === 'day-first';
   if (!dataset.profiledAt || !Array.isArray(dataset.columnMetadata)) {
     throw requestError('Dataset profile is unavailable. Run profiling before opening VisualIQ.', 409);
   }
@@ -235,7 +237,7 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, f
   for await (const document of rowCursor) {
     const row = document.rowData || {};
     if (selected.startDate || selected.endDate) {
-      const rowDate = dateValue(row[selected.dateColumn]);
+      const rowDate = dateValue(row[selected.dateColumn], dayFirst);
       const start = selected.startDate ? Date.parse(`${selected.startDate}T00:00:00.000Z`) : -Infinity;
       const end = selected.endDate ? Date.parse(`${selected.endDate}T23:59:59.999Z`) : Infinity;
       if (!rowDate || rowDate.getTime() < start || rowDate.getTime() > end) {
@@ -274,7 +276,7 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, f
     }
 
     if (selected.metric && selected.dateColumn) {
-      const parsedDate = dateValue(row[selected.dateColumn]);
+      const parsedDate = dateValue(row[selected.dateColumn], dayFirst);
       if (parsedDate && numeric !== null) {
         const key = datePeriod(parsedDate, selected.period);
         const previousSum = trendSums.has(key) ? trendSums.get(key) : 0;

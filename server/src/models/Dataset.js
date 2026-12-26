@@ -61,6 +61,28 @@ const datasetSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
+  // Bumped on every data mutation. Profiling records the version it computed,
+  // so readers can detect a stale profile without recomputing it synchronously.
+  dataVersion: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+  profileDataVersion: {
+    type: Number,
+    default: -1,
+  },
+  profileStale: {
+    type: Boolean,
+    default: false,
+  },
+  // Explicit date interpretation for ambiguous values such as `03/04/2024`.
+  // `auto` leaves them unparsed instead of guessing.
+  dateFormat: {
+    type: String,
+    enum: ['auto', 'day-first', 'month-first'],
+    default: 'auto',
+  },
   status: {
     type: String,
     required: true,

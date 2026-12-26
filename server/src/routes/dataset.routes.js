@@ -13,6 +13,7 @@ import {
   listWorkbookSheets,
   listDatasetRows,
   listOwnedDatasets,
+  updateDatasetPreferences,
   uploadDataset,
 } from '../controllers/dataset.controller.js';
 import {
@@ -149,6 +150,7 @@ router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
 router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);
 router.get('/:datasetId/report.xlsx', requireAuth, exportLimiter, exportAnalysisWorkbook);
 router.get('/:datasetId/profile', requireAuth, getDatasetProfile);
+router.patch('/:datasetId/preferences', requireAllowedOrigin, requireAuth, updateDatasetPreferences);
 router.get('/:datasetId/quality', requireAuth, getDatasetQuality);
 router.get('/:datasetId/dashboard', requireAuth, getVisualIqDashboard);
 router.post('/:datasetId/profile', requireAllowedOrigin, requireAuth, rerunDatasetProfile);

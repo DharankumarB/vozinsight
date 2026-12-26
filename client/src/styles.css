@@ -1002,3 +1002,15 @@ body.sheet-resizing { user-select: none; cursor: col-resize; }
   .sheet-tabs button { padding: 7px 10px; }
   .sheet-grid-statusbar { font-size: 10px; }
 }
+
+/* Profile staleness notice (shown when data changed after profiling) */
+.profile-stale-notice {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 189, 103, 0.45);
+  background: rgba(214, 189, 103, 0.12);
+  color: var(--text-strong, #f4f1ea);
+  font-size: 13px;
+  line-height: 1.45;
+}

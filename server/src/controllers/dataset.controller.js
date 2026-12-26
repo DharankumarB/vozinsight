@@ -7,6 +7,7 @@ import {
   getDatasetRow,
   getWorkbookSheets,
   listDatasets,
+  updateDatasetPreferences as updateDatasetPreferencesInStore,
 } from '../services/dataset.service.js';
 import {
   getColumnMetadata,
@@ -50,6 +51,10 @@ const columnValuesSchema = z.object({
   filters: z.string().max(20000).optional(),
   sheetId: z.string().max(50).optional(),
 });
+
+const preferencesSchema = z.object({
+  dateFormat: z.enum(['auto', 'day-first', 'month-first']),
+}).strict();
 
 const datasetListSchema = paginationSchema.extend({
   search: z.string().trim().max(100).default(''),
@@ -210,6 +215,20 @@ export async function getOwnedDataset(request, response) {
       suggestedQuestions: buildQuestionSuggestions(dataset.columnMetadata || []),
     },
   });
+}
+
+export async function updateDatasetPreferences(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
+  const parsed = preferencesSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+
+  const updated = await updateDatasetPreferencesInStore({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    dateFormat: parsed.data.dateFormat,
+  });
+  if (!updated) throw notFoundError();
+  response.json({ success: true, preferences: updated });
 }
 
 export async function deleteOwnedDataset(request, response) {

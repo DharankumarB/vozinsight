@@ -26,6 +26,11 @@ async function findOwnedDataset(request) {
   return dataset;
 }
 
+/** True when the stored profile was computed against an older data version. */
+function isProfileStale(dataset) {
+  return (dataset.profileDataVersion ?? -1) !== (dataset.dataVersion ?? 0);
+}
+
 function requireSavedProfile(dataset) {
   if (!dataset.profiledAt || !dataset.profilingSummary || dataset.healthScore === null) {
     throw notProfiledError();
@@ -46,6 +51,9 @@ function profileResponse(dataset) {
     relationships: dataset.relationships || [],
     healthScore: dataset.healthScore,
     scoreBreakdown: dataset.scoreBreakdown,
+    // Lets the client show "profile is out of date" without recomputing it.
+    stale: isProfileStale(dataset),
+    dataVersion: dataset.dataVersion ?? 0,
   };
 }
 
@@ -65,6 +73,8 @@ export async function getDatasetQuality(request, response) {
       scoreBreakdown: dataset.scoreBreakdown,
       summary: dataset.profilingSummary,
       profiledAt: dataset.profiledAt,
+      stale: isProfileStale(dataset),
+      dataVersion: dataset.dataVersion ?? 0,
     },
   });
 }

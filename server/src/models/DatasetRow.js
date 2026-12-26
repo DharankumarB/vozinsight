@@ -25,8 +25,11 @@ const datasetRowSchema = new mongoose.Schema({
   timestamps: true,
 });
 
-datasetRowSchema.index({ datasetId: 1, rowIndex: 1 }, { unique: true });
-datasetRowSchema.index({ datasetId: 1, sheetId: 1, rowIndex: 1 });
+// Row order is unique *within a worksheet*, not within a dataset: a duplicated
+// worksheet restarts rowIndex at 0 and must not collide with its source.
+// Default-sheet rows carry no sheetId, which MongoDB treats as null, so their
+// rowIndex stays unique across the default worksheet.
+datasetRowSchema.index({ datasetId: 1, sheetId: 1, rowIndex: 1 }, { unique: true });
 
 const DatasetRow = mongoose.models.DatasetRow || mongoose.model('DatasetRow', datasetRowSchema);
 

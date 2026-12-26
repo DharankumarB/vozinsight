@@ -10,18 +10,40 @@ test('normalizes worksheet names with Excel-compatible rules', () => {
   assert.throws(() => normalizeSheetName('History'), /reserved/);
 });
 
-test('normalizes edited cell values into typed values', () => {
+test('coerces edited cell values only for explicitly typed columns', () => {
   assert.equal(normalizeCellValue(''), '');
   assert.equal(normalizeCellValue('   '), '');
-  assert.equal(normalizeCellValue('42'), 42);
-  assert.equal(normalizeCellValue('-3.5'), -3.5);
-  assert.equal(normalizeCellValue('1e3'), 1000);
-  assert.equal(normalizeCellValue('true'), true);
-  assert.equal(normalizeCellValue('FALSE'), false);
-  assert.equal(normalizeCellValue('2024-01-05'), '2024-01-05');
+  assert.equal(normalizeCellValue('42', 'number'), 42);
+  assert.equal(normalizeCellValue('-3.5', 'number'), -3.5);
+  assert.equal(normalizeCellValue('1e3', 'number'), 1000);
+  assert.equal(normalizeCellValue('true', 'boolean'), true);
+  assert.equal(normalizeCellValue('FALSE', 'boolean'), false);
+  assert.equal(normalizeCellValue('2024-01-05', 'date'), '2024-01-05');
   assert.equal(normalizeCellValue(7), 7);
   assert.equal(normalizeCellValue(false), false);
   assert.equal(normalizeCellValue(null), '');
+});
+
+test('preserves identifiers and ambiguous text when the column type is unknown', () => {
+  assert.equal(normalizeCellValue('001234'), '001234');
+  assert.equal(normalizeCellValue('00045'), '00045');
+  assert.equal(normalizeCellValue('987654321012'), '987654321012');
+  assert.equal(normalizeCellValue('1e5'), '1e5');
+  assert.equal(normalizeCellValue('TRUE'), 'TRUE');
+  assert.equal(normalizeCellValue('42'), '42');
+  assert.equal(normalizeCellValue('123456789012345678901234567890'), '123456789012345678901234567890');
+});
+
+test('keeps identifiers intact for string and date columns', () => {
+  assert.equal(normalizeCellValue('001234', 'string'), '001234');
+  assert.equal(normalizeCellValue('TRUE', 'string'), 'TRUE');
+  assert.equal(normalizeCellValue('03/04/2024', 'date'), '03/04/2024');
+});
+
+test('still coerces inside a genuine number column', () => {
+  assert.equal(normalizeCellValue('001234', 'number'), 1234);
+  assert.equal(normalizeCellValue('987654321012', 'number'), 987654321012);
+  assert.equal(normalizeCellValue('not numeric', 'number'), 'not numeric');
 });
 
 import mongoose from 'mongoose';
@@ -47,6 +69,10 @@ function installSheetFakes() {
     originalFileName: 'members.csv',
     columns: ['Name', 'Premium'],
     rowCount: 2,
+    columnMetadata: [
+      { name: 'Name', type: 'string' },
+      { name: 'Premium', type: 'number' },
+    ],
   };
   const sheets = [];
   const rows = [
@@ -55,6 +81,7 @@ function installSheetFakes() {
   ];
   const originals = {
     findOne: Dataset.findOne,
+    updateOne: Dataset.updateOne,
     sheetFindOne: DatasetSheet.findOne,
     sheetFind: DatasetSheet.find,
     sheetCreate: DatasetSheet.create,
@@ -72,6 +99,15 @@ function installSheetFakes() {
     return true;
   };
   Dataset.findOne = () => ({ select() { return this; }, async lean() { return dataset; } });
+  Dataset.updateOne = async (filter, update) => {
+    if (update.$inc) {
+      for (const [field, amount] of Object.entries(update.$inc)) {
+        dataset[field] = (dataset[field] || 0) + amount;
+      }
+    }
+    if (update.$set) Object.assign(dataset, update.$set);
+    return { modifiedCount: 1 };
+  };
   DatasetSheet.findOne = (filter = {}) => {
     let documents = sheets.filter((entry) => matches(entry, filter));
     const chain = {
@@ -154,6 +190,7 @@ function installSheetFakes() {
     rows,
     restore() {
       Dataset.findOne = originals.findOne;
+    Dataset.updateOne = originals.updateOne;
       DatasetSheet.findOne = originals.sheetFindOne;
       DatasetSheet.find = originals.sheetFind;
       DatasetSheet.create = originals.sheetCreate;

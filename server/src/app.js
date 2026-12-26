@@ -54,7 +54,10 @@ app.get('/api/health', (_request, response) => {
 
 app.use('/api/auth', requireAllowedOrigin, authRoutes);
 app.use('/api/users', requireAllowedOrigin, userRoutes);
-app.use('/api/datasets', datasetRoutes);
+// The auth cookie is `sameSite: 'none'` in production, so every state-changing
+// dataset route needs an explicit origin check to stay CSRF-safe. The sheet
+// routes also guard themselves individually; this closes the gap for the rest.
+app.use('/api/datasets', requireAllowedOrigin, datasetRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
