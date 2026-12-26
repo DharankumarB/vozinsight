@@ -3,6 +3,7 @@ import {
   applyPaste,
   buildFindMatches,
   cellDisplayValue,
+  inferColumnType,
   isFormulaInput,
   buildReplaceUpdates,
   clampSelection,
@@ -165,5 +166,30 @@ describe('pasting formulas', () => {
     );
     expect(updates[0].formula).toBeUndefined();
     expect(updates[0].value).toBe('001234');
+  });
+});
+
+describe('inferColumnType', () => {
+  it('detects numbers, dates, booleans and text from loaded rows', () => {
+    const rows = [
+      { rowData: { premium: 5000, date: '2024-01-15', flag: true, name: 'Chennai' } },
+      { rowData: { premium: 7500.5, date: '2024-02-01', flag: false, name: 'Delhi' } },
+    ];
+    expect(inferColumnType(rows, 'premium')).toBe('number');
+    expect(inferColumnType(rows, 'date')).toBe('date');
+    expect(inferColumnType(rows, 'flag')).toBe('boolean');
+    expect(inferColumnType(rows, 'name')).toBe('string');
+  });
+
+  it('ignores blanks and falls back to string for mixed columns', () => {
+    const rows = [
+      { rowData: { mixed: 42 } },
+      { rowData: { mixed: '' } },
+      { rowData: { mixed: null } },
+      { rowData: { mixed: 'text' } },
+    ];
+    expect(inferColumnType(rows, 'mixed')).toBe('string');
+    expect(inferColumnType([{ rowData: { blank: '' } }], 'blank')).toBe('string');
+    expect(inferColumnType([], 'empty')).toBe('string');
   });
 });

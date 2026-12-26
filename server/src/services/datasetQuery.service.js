@@ -12,11 +12,14 @@ import {
   toFormulaValuePayload,
 } from './formulaCalculator.js';
 import {
+  ADVANCED_NUMERIC_OPERATORS,
+  DATE_PRESET_OPERATORS,
   createFilterPredicate,
   createRefComparator,
   createSearchPredicate,
   isFilterSpecActive,
   normalizeColumnType,
+  resolveAdvancedConditions,
   resolveColumnTypes,
   valueForDisplay,
 } from './filterEngine.js';
@@ -114,7 +117,52 @@ function rowCursor(context) {
     .cursor({ batchSize: 500 });
 }
 
+/** Rows are held in memory only while a dataset-relative threshold is resolved. */
+const MAX_THRESHOLD_ROWS = 200000;
+
+function specNeedsResolution(spec) {
+  const conditions = spec?.conditions || [];
+  return conditions.some((condition) => ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)
+    || DATE_PRESET_OPERATORS.includes(condition.operator));
+}
+
+/**
+ * Resolves dataset-relative conditions (Top N, above/below average, relative
+ * date presets) against every row that matches the rest of the spec.
+ *
+ * This is what makes "Top 10" mean the top ten of the whole matching dataset
+ * rather than the top ten of the page the browser happens to have loaded.
+ */
+async function resolveSpecForContext({ context, spec }) {
+  if (!specNeedsResolution(spec)) return spec;
+  const baseSpec = {
+    logic: spec.logic,
+    conditions: (spec.conditions || []).filter((condition) => !ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)
+      && !DATE_PRESET_OPERATORS.includes(condition.operator)),
+  };
+  const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec: baseSpec, dayFirst: context.dayFirst });
+  const searchPredicate = createSearchPredicate(context.sheet.columns, '');
+
+  const rows = [];
+  const cursor = rowCursor(context);
+  try {
+    for await (const document of cursor) {
+      if (rows.length >= MAX_THRESHOLD_ROWS) {
+        throw requestError(`Too many rows to calculate this filter: the worksheet matches more than ${MAX_THRESHOLD_ROWS.toLocaleString()} records.`);
+      }
+      const row = document.rowData || {};
+      if (!searchPredicate(row) || !predicate(row)) continue;
+      rows.push(row);
+    }
+  } finally {
+    await cursor.close();
+  }
+
+  return resolveAdvancedConditions({ spec, columnTypes: context.columnTypes, rows });
+}
+
 async function collectRowRefs({ context, spec, search = '', sort = [] }) {
+  spec = await resolveSpecForContext({ context, spec });
   const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec, dayFirst: context.dayFirst });
   const searchPredicate = createSearchPredicate(context.sheet.columns, search);
   const sortColumns = [...new Set(sort.map((entry) => entry.column))];
@@ -321,6 +369,7 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
  */
 export async function* streamDatasetRows({ context, spec, search = '', sort = [] }) {
   const dataset = context.dataset;
+  spec = await resolveSpecForContext({ context, spec });
   const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec, dayFirst: context.dayFirst });
   const searchPredicate = createSearchPredicate(context.sheet.columns, search);
 
@@ -387,11 +436,13 @@ export async function getColumnValueFacets({
     throw requestError(`Column "${column}" is not part of this worksheet.`);
   }
   const type = normalizeColumnType(context.columnTypes.get(column) || 'string');
+  const withoutColumn = spec && Array.isArray(spec.conditions)
+    ? { logic: spec.logic, conditions: spec.conditions.filter((condition) => condition.column !== column) }
+    : { logic: 'and', conditions: [] };
+  const resolved = await resolveSpecForContext({ context, spec: withoutColumn });
   const predicate = createFilterPredicate({
     columnTypes: context.columnTypes,
-    spec: spec && Array.isArray(spec.conditions)
-      ? { logic: spec.logic, conditions: spec.conditions.filter((condition) => condition.column !== column) }
-      : { logic: 'and', conditions: [] },
+    spec: resolved,
     dayFirst: context.dayFirst,
   });
   const counts = new Map();

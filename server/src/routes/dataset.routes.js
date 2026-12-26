@@ -18,12 +18,18 @@ import {
 } from '../controllers/dataset.controller.js';
 import {
   createDatasetSheet,
+  createSheetFilterView,
   deleteDatasetSheet,
+  deleteSheetFilterView,
   duplicateDatasetSheet,
+  getSheetFilterView,
   listDatasetSheets,
+  listSheetFilterViews,
   renameDatasetSheet,
+  renameSheetFilterView,
   updateDatasetSheetCells,
   updateDatasetSheetLayout,
+  updateSheetFilterView,
 } from '../controllers/sheet.controller.js';
 import {
   createDatasetExport,
@@ -140,6 +146,12 @@ router.get('/:datasetId/exports/:jobId', requireAuth, getDatasetExportJob);
 router.get('/:datasetId/exports/:jobId/download', requireAuth, exportLimiter, downloadDatasetExportJob);
 router.delete('/:datasetId/exports/:jobId', requireAllowedOrigin, requireAuth, deleteDatasetExportJob);
 router.get('/:datasetId/sheets', requireAuth, listDatasetSheets);
+router.get('/:datasetId/sheets/:sheetId/views', requireAuth, listSheetFilterViews);
+router.post('/:datasetId/sheets/:sheetId/views', requireAllowedOrigin, requireAuth, createSheetFilterView);
+router.get('/:datasetId/sheets/:sheetId/views/:viewId', requireAuth, getSheetFilterView);
+router.patch('/:datasetId/sheets/:sheetId/views/:viewId', requireAllowedOrigin, requireAuth, updateSheetFilterView);
+router.patch('/:datasetId/sheets/:sheetId/views/:viewId/rename', requireAllowedOrigin, requireAuth, renameSheetFilterView);
+router.delete('/:datasetId/sheets/:sheetId/views/:viewId', requireAllowedOrigin, requireAuth, deleteSheetFilterView);
 router.post('/:datasetId/sheets', requireAllowedOrigin, requireAuth, createDatasetSheet);
 router.patch('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, renameDatasetSheet);
 router.post('/:datasetId/sheets/:sheetId/duplicate', requireAllowedOrigin, requireAuth, duplicateDatasetSheet);

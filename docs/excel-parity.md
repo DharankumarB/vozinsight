@@ -375,3 +375,123 @@ preserves the formulas so the spreadsheet application calculates them.
 
 The 51 MongoDB-backed tests therefore cannot execute here. Every test that does
 not require MongoDB passes: **242** non-MongoDB server tests.
+
+## 10. Phase 2 — Excel-style advanced filtering and sorting
+
+Phase 2 closes the gap between the filtering engine and the worksheet. The engine
+already supported advanced operators, but nothing in the spreadsheet called it:
+`resolveNumericThreshold()` and `resolveDatePresetRange()` were never wired to a
+query, a facet list, a page or a menu.
+
+### 10.1 Dataset-relative conditions
+
+Top N, Top percent, Bottom N, Bottom percent, above average and below average are
+**dataset-relative**: their boundary depends on every matching record, not on the
+page the browser has loaded. The same is true of the relative date presets
+(`today`, `thisMonth`, `lastQuarter`, …), whose range depends on the current clock.
+
+`resolveAdvancedConditions()` in `filterEngine.js` now resolves them before the
+row-by-row predicate runs:
+
+1. Conditions that are *not* dataset-relative are applied first, so the boundary is
+   computed over the **matching** dataset (Excel's behaviour: "Top 10 of the rows
+   that pass the other filters").
+2. The threshold or date range is attached to the condition as `_threshold` /
+   `_inclusive` / `_direction` / `_dateRange`.
+3. `createFilterPredicate()` preserves those fields — it spreads the condition
+   before rebuilding it, which was the defect that made the first integration test
+   return zero rows.
+
+`resolveSpecForContext()` in `datasetQuery.service.js` performs the resolution
+inside the query pipeline, so **paging, counting, streaming (export) and column
+facets all share one boundary**. The worksheet is read once with a cursor to
+compute the boundary, capped at `MAX_THRESHOLD_ROWS = 200,000` with an actionable
+error beyond that.
+
+### 10.2 Tie behaviour
+
+Top/Bottom are **inclusive at the boundary**. If the 10th-largest premium is tied
+across 20 records, all 20 match. The integration fixture asserts exactly this:
+premiums repeat every 50 rows, so "Top 10" matches 20 records, not 10. Filtering
+by `>=` the boundary is what Excel does, and it is what keeps pagination stable —
+a non-inclusive boundary would silently drop ties from later pages.
+
+### 10.3 Date presets
+
+Added `nextWeek`, `nextMonth` and `lastQuarter` to `DATE_PRESET_OPERATORS` and the
+operator catalogue. `resolveAdvancedConditions()` accepts an explicit `today`, so
+tests can pin the clock and production passes the real one. Weeks are ISO
+(Monday-based, matching Excel's `WEEKNUM` default); months and quarters are UTC
+month starts. Stored dates keep their original text — nothing is silently
+reinterpreted.
+
+### 10.4 Saved filter views
+
+`FilterView` is a new collection with two independent isolation keys — `ownerId`
+and `datasetId` + `sheetId` — and a unique index on
+`(ownerId, datasetId, sheetId, name)`. Every service call resolves the worksheet
+through `getSheet({ ownerId, datasetId, sheetId })` first, so a view id from
+another user or another workbook returns `Sheet not found.` or `View not found.`.
+
+Stored specs are sanitised: `_threshold` / `_direction` / `_inclusive` are **not**
+persisted (they would freeze a stale boundary), conditions are capped at 50, sort
+levels at 10 and selected values at 5,000.
+
+Routes (all behind `requireAuth`, writes behind `requireAllowedOrigin`):
+
+| Method | Path |
+| :--- | :--- |
+| GET | `/datasets/:datasetId/sheets/:sheetId/views` |
+| POST | `/datasets/:datasetId/sheets/:sheetId/views` |
+| GET | `/datasets/:datasetId/sheets/:sheetId/views/:viewId` |
+| PATCH | `/datasets/:datasetId/sheets/:sheetId/views/:viewId` |
+| PATCH | `/datasets/:datasetId/sheets/:sheetId/views/:viewId/rename` |
+| DELETE | `/datasets/:datasetId/sheets/:sheetId/views/:viewId` |
+
+### 10.5 Worksheet integration
+
+The VozGrid worksheet had no filtering at all — `FilterBar` and
+`ColumnFilterMenu` were only used by AskDataset, DatasetProfile and
+DatasetReport. Phase 2 wires them into the grid:
+
+- Every column header carries a filter button (`aria-label="Filter <column>"`),
+  highlighted when a condition applies.
+- `ColumnFilterMenu` gained real sort controls (A→Z / Z→A / clear), so sorting is
+  reachable from the same menu as filtering.
+- `Spreadsheet.jsx` holds the filter spec and sort, sends them with every page
+  request and every "load more" request, and resets to page 1 when they change.
+- The status bar shows `Showing N of M records`, one removable chip per
+  condition, the current sort, `Clear all filters`, and `No filters applied`.
+- The header sort indicator renders ↑/↓ on the sorted column.
+- A views bar offers Original view / saved views, Save as view, Rename, Delete and
+  Reset to original.
+
+### 10.6 Export integration
+
+The export path already accepted `filters`, `sort` and `sheetId`; it now receives
+the **same** spec the grid shows, and `streamDatasetRows()` resolves
+dataset-relative conditions with the same boundary. `ExportMenu` is now mounted in
+the worksheet header with `filters`, `sort` and `visibleColumns`. Phase 1.1's
+formula handling is untouched: calculated results are still looked up per row id.
+
+### 10.7 Verified
+
+- 23 integration tests over a 1,000 × 9 synthetic dataset with independently
+  computed expectations (`server/test/filterIntegration.test.js`).
+- 7 saved-view tests covering isolation, naming, sanitisation and caps
+  (`server/test/filterView.test.js`).
+- 4 export tests proving filtered scope, count agreement, sort order and
+  dataset-relative resolution (`server/test/filteredExport.test.js`).
+- 2 worksheet tests proving the condition reaches the server and the status bar
+  reports the filtered count (`client/src/pages/Spreadsheet.test.jsx`).
+
+### 10.8 Not implemented in Phase 2
+
+- **Sort by colour / sort by icon** — no cell formatting exists yet (Phase 3).
+- **Multi-level custom sort UI** — the comparator supports N levels and saved
+  views store them, but the menu sets a single level at a time; the API accepts a
+  multi-level array.
+- **Excel's date hierarchy drill-down** (year/month/day grouping) — relative
+  presets and between/before/after are implemented; a drill-down control is not.
+- **Filter views are worksheet-scoped, not workbook-scoped** — a view saved on
+  Sheet1 does not appear on Sheet2.

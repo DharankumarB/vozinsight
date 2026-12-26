@@ -1,5 +1,13 @@
 import { z } from 'zod';
 import {
+  createFilterView,
+  deleteFilterView,
+  getFilterView,
+  listFilterViews,
+  renameFilterView,
+  updateFilterView,
+} from '../services/filterView.service.js';
+import {
   createSheet,
   deleteSheet,
   duplicateSheet,
@@ -32,6 +40,112 @@ const cellsSchema = z.object({
     value: z.union([z.string().max(10000), z.number().finite(), z.boolean(), z.null()]),
   }).strict()).min(1).max(2000),
 }).strict();
+
+const viewFiltersSchema = z.object({
+  logic: z.enum(['and', 'or']).optional(),
+  conditions: z.array(z.object({
+    column: z.string().trim().min(1).max(200),
+    operator: z.string().trim().min(1).max(40),
+    value: z.union([z.string().max(2000), z.number(), z.null()]).optional(),
+    value2: z.union([z.string().max(2000), z.number(), z.null()]).optional(),
+    values: z.array(z.union([z.string().max(500), z.number()])).max(5000).optional(),
+    caseSensitive: z.boolean().optional(),
+  }).strict()).max(50),
+}).strict();
+
+const viewSortSchema = z.array(z.object({
+  column: z.string().trim().min(1).max(200),
+  direction: z.enum(['asc', 'desc']),
+}).strict()).max(10);
+
+const createViewSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  filters: viewFiltersSchema.optional(),
+  sort: viewSortSchema.optional(),
+  columns: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+}).strict();
+
+const updateViewSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  filters: viewFiltersSchema.optional(),
+  sort: viewSortSchema.optional(),
+  columns: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+}).strict();
+
+const renameViewSchema = z.object({ name: z.string().trim().min(1).max(100) }).strict();
+
+export async function listSheetFilterViews(request, response) {
+  const result = await listFilterViews({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function createSheetFilterView(request, response) {
+  const parsed = createViewSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await createFilterView({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    name: parsed.data.name,
+    filters: parsed.data.filters,
+    sort: parsed.data.sort,
+    columns: parsed.data.columns,
+  });
+  response.status(201).json({ success: true, ...result });
+}
+
+export async function getSheetFilterView(request, response) {
+  const result = await getFilterView({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    viewId: request.params.viewId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function renameSheetFilterView(request, response) {
+  const parsed = renameViewSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await renameFilterView({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    viewId: request.params.viewId,
+    name: parsed.data.name,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateSheetFilterView(request, response) {
+  const parsed = updateViewSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateFilterView({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    viewId: request.params.viewId,
+    name: parsed.data.name,
+    filters: parsed.data.filters,
+    sort: parsed.data.sort,
+    columns: parsed.data.columns,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function deleteSheetFilterView(request, response) {
+  const result = await deleteFilterView({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    viewId: request.params.viewId,
+  });
+  response.json({ success: true, ...result });
+}
 
 function validationError(error) {
   const responseError = new Error('Please check the worksheet details.');

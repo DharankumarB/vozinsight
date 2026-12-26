@@ -229,3 +229,38 @@ export function nextSelection(selection, deltaRow, deltaColumn, rowCount, column
   const nextEndColumn = Math.max(0, Math.min(selection.endColumn + deltaColumn, maxColumn));
   return { ...selection, endRow: nextEndRow, endColumn: nextEndColumn };
 }
+
+/**
+ * Best-effort type inference for the loaded rows of one column.
+ *
+ * This only decides which filter operators the menu offers for that column; the
+ * server re-validates the condition against its own detected type, so a wrong
+ * guess here can never make an invalid filter execute.
+ *
+ * @param {Array<object>} rows  Rows currently loaded in the grid.
+ * @param {string} column  Column name.
+ * @returns {'number'|'date'|'boolean'|'string'} Inferred type.
+ */
+export function inferColumnType(rows = [], column = '') {
+  let hasNumber = false;
+  let hasDate = false;
+  let hasBoolean = false;
+  let hasText = false;
+  for (const row of rows) {
+    const value = row?.rowData?.[column];
+    if (value === null || value === undefined || String(value).trim() === '') continue;
+    if (typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim()))) {
+      hasNumber = true;
+    } else if (typeof value === 'boolean') {
+      hasBoolean = true;
+    } else if (/^\d{4}-\d{2}-\d{2}/.test(String(value).trim())) {
+      hasDate = true;
+    } else {
+      hasText = true;
+    }
+  }
+  if (hasBoolean && !hasNumber && !hasText && !hasDate) return 'boolean';
+  if (hasDate && !hasNumber && !hasText && !hasBoolean) return 'date';
+  if (hasNumber && !hasDate && !hasText && !hasBoolean) return 'number';
+  return 'string';
+}

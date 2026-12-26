@@ -190,3 +190,19 @@ exports and reports.
 | E5 | Every recalculation re-read the worksheet as one large array | **Verified fixed** — batched cursor reads plus column pruning |
 | E6 | The shared fake-model harness lacked `DatasetRow.exists`, which broke export jobs | **Verified fixed** — harness extended; 9/9 export-job tests pass |
 | E7 | MongoDB-backed behaviour is unverified | **Blocked** — no mongod, no docker, and `fastdl.mongodb.org` is unreachable |
+
+## Phase 2 — Excel-style filtering and sorting
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| F1 | `resolveNumericThreshold()` / `resolveDatePresetRange()` were never wired to any query, facet or page | **Verified fixed** — resolved inside `resolveSpecForContext()`, shared by paging, counting, streaming and facets |
+| F2 | `createFilterPredicate()` rebuilt conditions and dropped resolved `_threshold` / `_dateRange` fields | **Verified fixed** — conditions are spread first; the defect was proven by a test that returned 0 rows |
+| F3 | The worksheet had no filtering at all; filter components were only used by other pages | **Verified fixed** — header filter button per column, status bar, clear-all, chips |
+| F4 | Filtering did not survive pagination or the export | **Verified fixed** — the spec travels with every page and with `streamDatasetRows`; 4 export tests |
+| F5 | Top/Bottom N boundaries were page-relative in intent | **Verified fixed** — inclusive-at-boundary, resolved over the whole matching dataset |
+| F6 | Date presets were missing `nextWeek`, `nextMonth`, `lastQuarter` | **Verified fixed** — added to catalogue and resolvers, with an injectable clock |
+| F7 | No saved filter views existed | **Verified fixed** — `FilterView` model + 6 routes, isolated by owner and workbook |
+| F8 | Saved views could persist stale thresholds | **Verified fixed** — `_threshold` / `_direction` / `_inclusive` are stripped on save |
+| F9 | Sort controls were absent from the filter menu | **Verified fixed** — A→Z / Z→A / clear, plus header ↑/↓ indicator |
+| F10 | MongoDB-backed filtering, facets and views are unverified | **Blocked** — no mongod, no docker, `fastdl.mongodb.org` unreachable |
+| F11 | Sort by colour/icon and date hierarchy drill-down | **Not implemented** — formatting does not exist yet (Phase 3) |

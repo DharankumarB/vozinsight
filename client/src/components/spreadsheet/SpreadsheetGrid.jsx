@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Filter } from 'lucide-react';
 import {
   applyPaste,
   cellDisplayValue,
@@ -48,6 +49,10 @@ export default function SpreadsheetGrid({
   focusCell,
   formulaValues = {},
   onActiveCellChange,
+  filterColumn = '',
+  filteredColumns = [],
+  sort = [],
+  onColumnFilter,
 }) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
@@ -440,6 +445,25 @@ export default function SpreadsheetGrid({
                 >
                   <span className="sheet-col-label">{columnLabel(columnIndex)}</span>
                   <span className="sheet-col-name" title={column}>{column}</span>
+                  {onColumnFilter && (
+                    <button
+                      type="button"
+                      className={`sheet-col-filter${filterColumn === column ? ' active' : ''}${filteredColumns.includes(column) ? ' applied' : ''}`}
+                      aria-label={`Filter ${column}`}
+                      aria-pressed={filterColumn === column}
+                      onClick={() => onColumnFilter(column)}
+                    >
+                      <Filter size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  {sort.find((entry) => entry.column === column) && (
+                    <span
+                      className="sheet-col-sort"
+                      aria-label={`Sorted ${sort.find((entry) => entry.column === column).direction === 'desc' ? 'descending' : 'ascending'}`}
+                    >
+                      {sort.find((entry) => entry.column === column).direction === 'desc' ? '↓' : '↑'}
+                    </span>
+                  )}
                   <span
                     className="sheet-col-resizer"
                     role="separator"

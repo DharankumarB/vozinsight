@@ -44,6 +44,7 @@ const rows = [
 test('exposes the required operators for each detected data type', () => {
   assert.deepEqual(getOperatorsForType('string').map((entry) => entry.value), [
     'equals', 'notEquals', 'contains', 'notContains', 'startsWith', 'endsWith',
+    'doesNotBeginWith', 'doesNotEndWith',
     'in', 'notIn', 'isBlank', 'isNotBlank',
   ]);
   // The dataset-relative operators (Top 10, above average, ...) were added for
@@ -57,8 +58,9 @@ test('exposes the required operators for each detected data type', () => {
   // Excel-style date filtering.
   assert.deepEqual(getOperatorsForType('date').map((entry) => entry.value), [
     'equals', 'notEquals', 'before', 'after', 'between', 'today', 'yesterday',
-    'tomorrow', 'thisWeek', 'lastWeek', 'thisMonth', 'lastMonth', 'thisQuarter',
-    'thisYear', 'lastYear', 'in', 'notIn', 'isBlank', 'isNotBlank',
+    'tomorrow', 'thisWeek', 'lastWeek', 'nextWeek', 'thisMonth', 'lastMonth',
+    'nextMonth', 'thisQuarter', 'lastQuarter', 'thisYear', 'lastYear', 'in',
+    'notIn', 'isBlank', 'isNotBlank',
   ]);
   assert.deepEqual(getOperatorsForType('boolean').map((entry) => entry.value), [
     'isTrue', 'isFalse', 'isBlank', 'isNotBlank',
