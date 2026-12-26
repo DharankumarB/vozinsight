@@ -16,6 +16,15 @@ import {
   uploadDataset,
 } from '../controllers/dataset.controller.js';
 import {
+  createDatasetSheet,
+  deleteDatasetSheet,
+  duplicateDatasetSheet,
+  listDatasetSheets,
+  renameDatasetSheet,
+  updateDatasetSheetCells,
+  updateDatasetSheetLayout,
+} from '../controllers/sheet.controller.js';
+import {
   createDatasetExport,
   deleteDatasetExportJob,
   downloadDatasetExportJob,
@@ -129,6 +138,13 @@ router.post('/:datasetId/exports', requireAllowedOrigin, requireAuth, exportLimi
 router.get('/:datasetId/exports/:jobId', requireAuth, getDatasetExportJob);
 router.get('/:datasetId/exports/:jobId/download', requireAuth, exportLimiter, downloadDatasetExportJob);
 router.delete('/:datasetId/exports/:jobId', requireAllowedOrigin, requireAuth, deleteDatasetExportJob);
+router.get('/:datasetId/sheets', requireAuth, listDatasetSheets);
+router.post('/:datasetId/sheets', requireAllowedOrigin, requireAuth, createDatasetSheet);
+router.patch('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, renameDatasetSheet);
+router.post('/:datasetId/sheets/:sheetId/duplicate', requireAllowedOrigin, requireAuth, duplicateDatasetSheet);
+router.patch('/:datasetId/sheets/:sheetId/layout', requireAllowedOrigin, requireAuth, updateDatasetSheetLayout);
+router.patch('/:datasetId/sheets/:sheetId/cells', requireAllowedOrigin, requireAuth, updateDatasetSheetCells);
+router.delete('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, deleteDatasetSheet);
 router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
 router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);
 router.get('/:datasetId/report.xlsx', requireAuth, exportLimiter, exportAnalysisWorkbook);

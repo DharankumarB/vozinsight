@@ -21,6 +21,7 @@ const createExportSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(1000).default(20),
   search: z.string().trim().max(300).optional(),
+  sheetId: z.string().max(50).optional(),
 }).strict();
 
 function validationError(error) {
@@ -44,6 +45,7 @@ export async function createDatasetExport(request, response) {
   const job = await startDatasetExport({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
+    sheetId: parsed.data.sheetId,
     options: {
       ...parsed.data,
       filters: parseFilterSpec(parsed.data.filters),

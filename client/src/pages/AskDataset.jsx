@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import api from '../services/api.js';
 import { fetchDatasetColumns } from '../services/filterApi.js';
 import { createEmptyFilterSpec, isFilterSpecActive } from '../components/filterEngine.js';
@@ -85,6 +85,8 @@ function CalculationDetails({ data }) {
 
 export default function AskDataset() {
   const { datasetId } = useParams();
+  const [searchParams] = useSearchParams();
+  const sheetId = searchParams.get('sheetId') || null;
   const [dataset, setDataset] = useState(null);
   const [datasetLoading, setDatasetLoading] = useState(true);
   const [datasetError, setDatasetError] = useState('');
@@ -116,13 +118,13 @@ export default function AskDataset() {
   useEffect(() => {
     let cancelled = false;
     setColumnsError('');
-    fetchDatasetColumns(datasetId)
+    fetchDatasetColumns(datasetId, sheetId)
       .then((nextColumns) => { if (!cancelled) setColumns(nextColumns); })
       .catch((requestError) => {
         if (!cancelled) setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
       });
     return () => { cancelled = true; };
-  }, [datasetId]);
+  }, [datasetId, sheetId]);
 
   const suggestions = dataset?.suggestedQuestions || [];
 
@@ -147,6 +149,7 @@ export default function AskDataset() {
         question: submittedQuestion,
         ...(context ? { context } : {}),
         ...(isFilterSpecActive(filters) ? { filters } : {}),
+        ...(sheetId ? { sheetId } : {}),
       };
       const { data } = await api.post(
         `/datasets/${datasetId}/ask`,

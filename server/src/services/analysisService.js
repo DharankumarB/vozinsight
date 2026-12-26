@@ -444,8 +444,8 @@ export async function calculateAnalysis({ question, intent, rows }) {
   };
 }
 
-export async function answerDatasetQuestion({ ownerId, datasetId, question, context = [], filters = null }) {
-  const queryContext = await loadQueryContext({ ownerId, datasetId });
+export async function answerDatasetQuestion({ ownerId, datasetId, question, context = [], filters = null, sheetId = null }) {
+  const queryContext = await loadQueryContext({ ownerId, datasetId, sheetId });
   if (!queryContext) return null;
   const dataset = queryContext.dataset;
   if (!dataset.profiledAt || !Array.isArray(dataset.columnMetadata)) {
@@ -461,7 +461,7 @@ export async function answerDatasetQuestion({ ownerId, datasetId, question, cont
   const predicate = createFilterPredicate({ columnTypes: queryContext.columnTypes, spec });
   const filtered = isFilterSpecActive(spec);
   const intent = matchQuestion(question, dataset, context);
-  const cursor = DatasetRow.find({ datasetId: dataset._id })
+  const cursor = DatasetRow.find({ datasetId: dataset._id, ...queryContext.sheetFilter })
     .select('rowData')
     .sort({ rowIndex: 1 })
     .lean()

@@ -72,10 +72,13 @@ export function normalizeExportOptions({ context, options = {} }) {
   const format = FORMATS[options.format] ? options.format : 'csv';
   const scope = SCOPES.includes(options.scope) ? options.scope : 'filtered';
   const dataset = context.dataset;
+  const datasetColumns = Array.isArray(context.sheet?.columns) && context.sheet.columns.length > 0
+    ? context.sheet.columns
+    : dataset.columns;
   const requestedColumns = Array.isArray(options.columns) && options.columns.length > 0
     ? options.columns
-    : dataset.columns;
-  const invalid = requestedColumns.filter((column) => !dataset.columns.includes(column));
+    : datasetColumns;
+  const invalid = requestedColumns.filter((column) => !datasetColumns.includes(column));
   if (invalid.length > 0) {
     throw requestError(`Export columns are not part of this dataset: ${invalid.join(', ')}.`);
   }
@@ -86,7 +89,7 @@ export function normalizeExportOptions({ context, options = {} }) {
       : { logic: 'and', conditions: [] },
     context.columnTypes,
   );
-  const sort = parseSortSpec(options.sort, dataset.columns);
+  const sort = parseSortSpec(options.sort, datasetColumns);
   const search = typeof options.search === 'string' ? options.search.trim().slice(0, 300) : '';
   const rowIds = Array.isArray(options.rowIds) ? options.rowIds.filter((id) => typeof id === 'string') : [];
   if (scope === 'selected' && rowIds.length === 0) {
@@ -163,11 +166,11 @@ function exportFilename({ dataset, plan, generatedAt }) {
   return safeExportFilename(`${dataset.name}-${plan.scope}-${date}`, extension);
 }
 
-export async function startDatasetExport({ ownerId, datasetId, options }) {
-  const context = await loadQueryContext({ ownerId, datasetId });
+export async function startDatasetExport({ ownerId, datasetId, options, sheetId = null }) {
+  const context = await loadQueryContext({ ownerId, datasetId, sheetId });
   if (!context) return null;
   const plan = normalizeExportOptions({ context, options });
-  const job = createExportJob({ ownerId, datasetId, options: { ...plan, filters: plan.spec } });
+  const job = createExportJob({ ownerId, datasetId, sheetId, options: { ...plan, filters: plan.spec } });
   setImmediate(() => {
     runExportJob(job.id).catch((error) => {
       console.error('Export job crashed:', error.message);
@@ -187,7 +190,7 @@ export async function runExportJob(jobId) {
   updateExportJob(jobId, { status: 'processing' });
   let filePath = '';
   try {
-    const context = await loadQueryContext({ ownerId: job.ownerId, datasetId: job.datasetId });
+    const context = await loadQueryContext({ ownerId: job.ownerId, datasetId: job.datasetId, sheetId: job.sheetId });
     if (!context) throw requestError('Dataset not found.', 404);
     const plan = normalizeExportOptions({ context, options: job.options });
     const generatedAt = new Date().toISOString();
@@ -215,7 +218,7 @@ export async function runExportJob(jobId) {
       scopeLabel: exportPlan.scopeLabel,
       filterSummary: exportPlan.filterSummary,
       exportedRows: exportPlan.total,
-      totalRows: context.dataset.rowCount,
+      totalRows: context.sheet?.rowCount ?? context.dataset.rowCount,
       generatedAt,
       title: `${context.dataset.name} — ${exportPlan.scopeLabel}`,
       subject: `VozInsight ${exportPlan.scopeLabel.toLocaleLowerCase('en-US')} export`,
@@ -293,7 +296,7 @@ export async function exportDatasetToResponse({ context, options, response }) {
       scopeLabel: exportPlan.scopeLabel,
       filterSummary: exportPlan.filterSummary,
       exportedRows: exportPlan.total,
-      totalRows: context.dataset.rowCount,
+      totalRows: context.sheet?.rowCount ?? context.dataset.rowCount,
       generatedAt,
       title: `${context.dataset.name} — ${exportPlan.scopeLabel}`,
       subject: `VozInsight ${exportPlan.scopeLabel.toLocaleLowerCase('en-US')} export`,

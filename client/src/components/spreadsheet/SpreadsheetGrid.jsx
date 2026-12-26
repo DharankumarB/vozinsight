@@ -1,0 +1,476 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  applyPaste,
+  clampSelection,
+  columnLabel,
+  displayValue,
+  isCellSelected,
+  nextSelection,
+  normalizeSelection,
+  parseClipboard,
+  rangeAddress,
+  selectionMatrix,
+  serializeClipboard,
+  typedValue,
+} from './spreadsheetEngine.js';
+
+const ROW_HEIGHT = 28;
+const ROW_HEADER_WIDTH = 52;
+const DEFAULT_COLUMN_WIDTH = 150;
+const OVERSCAN = 8;
+const VIEWPORT_HEIGHT = 560;
+
+function useDocumentMouseUp(onUp) {
+  useEffect(() => {
+    const handler = () => onUp();
+    document.addEventListener('mouseup', handler);
+    return () => document.removeEventListener('mouseup', handler);
+  }, [onUp]);
+}
+
+export default function SpreadsheetGrid({
+  columns = [],
+  rows = [],
+  totalRows = 0,
+  sheet,
+  loading = false,
+  readOnly = false,
+  onCellCommit,
+  onLayoutChange,
+  onRequestMore,
+  onUndo,
+  onRedo,
+  onFindRequest,
+  onReplaceRequest,
+  onSelectionChange,
+  focusCell,
+}) {
+  const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
+  const [editing, setEditing] = useState(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(VIEWPORT_HEIGHT);
+  const [widthOverrides, setWidthOverrides] = useState({});
+  const [heightOverrides, setHeightOverrides] = useState({});
+  const [clipboardNote, setClipboardNote] = useState('');
+  const draggingRef = useRef(false);
+  const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+  const resizeRef = useRef(null);
+
+  const hiddenRows = sheet?.hiddenRows || [];
+  const hiddenColumns = sheet?.hiddenColumns || [];
+  const frozenColumns = Math.min(columns.length, Number(sheet?.frozenColumns || 0));
+  const columnWidths = { ...(sheet?.columnWidths || {}), ...widthOverrides };
+  const rowHeights = { ...(sheet?.rowHeights || {}), ...heightOverrides };
+  const visibleColumns = columns.filter((column) => !hiddenColumns.includes(column));
+  const displayRows = rows.filter((row) => !hiddenRows.includes(row.rowIndex));
+  const columnWidth = useCallback((column) => Number(columnWidths[column] || DEFAULT_COLUMN_WIDTH), [columnWidths]);
+  const rowHeight = useCallback((row) => Number(rowHeights[row?.rowIndex] || ROW_HEIGHT), [rowHeights]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return undefined;
+    if (typeof ResizeObserver === 'undefined') {
+      setViewportHeight(element.clientHeight || VIEWPORT_HEIGHT);
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => setViewportHeight(element.clientHeight || VIEWPORT_HEIGHT));
+    observer.observe(element);
+    setViewportHeight(element.clientHeight || VIEWPORT_HEIGHT);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setSelection((current) => clampSelection(current, displayRows.length, visibleColumns.length));
+  }, [displayRows.length, visibleColumns.length]);
+
+  useEffect(() => {
+    if (!focusCell) return;
+    const rowIndex = rows.findIndex((row) => row.id === focusCell.rowId);
+    if (rowIndex < 0) return;
+    const displayIndex = displayRows.findIndex((row) => row.id === focusCell.rowId);
+    const columnIndex = visibleColumns.indexOf(focusCell.column);
+    if (displayIndex < 0 || columnIndex < 0) return;
+    setSelection({ startRow: displayIndex, startColumn: columnIndex, endRow: displayIndex, endColumn: columnIndex });
+    const element = scrollRef.current;
+    if (element) {
+      const targetTop = Math.max(0, displayIndex * ROW_HEIGHT - viewportHeight / 2);
+      element.scrollTo({ top: targetTop, behavior: 'smooth' });
+    }
+    // Re-centre only when a new find/replace target is requested.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusCell]);
+
+  useDocumentMouseUp(() => { draggingRef.current = false; });
+
+  useEffect(() => {
+    onSelectionChange?.(selection);
+  }, [selection, onSelectionChange]);
+
+  const activeRow = displayRows[selection.endRow] || null;
+  const activeColumn = visibleColumns[selection.endColumn] || null;
+
+  const visibleRange = useMemo(() => {
+    const overscan = OVERSCAN;
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - overscan);
+    const count = Math.ceil(viewportHeight / ROW_HEIGHT) + overscan * 2;
+    return { start, end: Math.min(displayRows.length, start + count) };
+  }, [scrollTop, viewportHeight, displayRows.length]);
+
+  const windowRows = displayRows.slice(visibleRange.start, visibleRange.end);
+  const topSpacer = visibleRange.start * ROW_HEIGHT;
+  const bottomSpacer = Math.max(0, (displayRows.length - visibleRange.end) * ROW_HEIGHT);
+
+  useEffect(() => {
+    if (!onRequestMore || loading) return;
+    const remaining = totalRows - rows.length;
+    if (remaining > 0 && visibleRange.end >= displayRows.length - 20) onRequestMore();
+  }, [visibleRange.end, displayRows.length, totalRows, rows.length, loading, onRequestMore]);
+
+  const handleScroll = (event) => {
+    setScrollTop(event.currentTarget.scrollTop);
+  };
+
+  function selectCell(rowIndex, columnIndex, extend = false) {
+    if (extend) {
+      setSelection((current) => normalizeSelection({ row: current.startRow, column: current.startColumn }, { row: rowIndex, column: columnIndex }));
+    } else {
+      setSelection({ startRow: rowIndex, startColumn: columnIndex, endRow: rowIndex, endColumn: columnIndex });
+    }
+  }
+
+  function startEditing(rowIndex, columnIndex, initialValue = '') {
+    if (readOnly) return;
+    const row = displayRows[rowIndex];
+    const column = visibleColumns[columnIndex];
+    if (!row || !column) return;
+    setSelection({ startRow: rowIndex, startColumn: columnIndex, endRow: rowIndex, endColumn: columnIndex });
+    setEditing({ row: rowIndex, column: columnIndex, value: initialValue || displayValue(row.rowData?.[column]) });
+  }
+
+  function commitEditing(move = null) {
+    if (!editing) return;
+    const row = displayRows[editing.row];
+    const column = visibleColumns[editing.column];
+    const previous = displayValue(row?.rowData?.[column]);
+    const typed = typedValue(editing.value);
+    const next = displayValue(typed.value);
+    setEditing(null);
+    window.setTimeout(() => scrollRef.current?.focus(), 0);
+    if (!readOnly && row && column && next !== previous) {
+      onCellCommit?.([{ rowId: row.id, rowIndex: row.rowIndex, column, columnIndex: editing.column, value: typed.value }]);
+    }
+    if (move) {
+      setSelection((current) => nextSelection(current, move.row, move.column, displayRows.length, visibleColumns.length));
+    }
+  }
+
+  async function copySelection() {
+    const matrix = selectionMatrix(selection, displayRows, visibleColumns);
+    const text = serializeClipboard(matrix);
+    try {
+      await navigator.clipboard.writeText(text);
+      setClipboardNote(`Copied ${matrix.length} × ${matrix[0]?.length || 0} cells`);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
+      try { document.execCommand('copy'); } catch { /* clipboard unavailable */ }
+      textarea.remove();
+      setClipboardNote(`Copied ${matrix.length} × ${matrix[0]?.length || 0} cells`);
+    }
+    window.setTimeout(() => setClipboardNote(''), 1800);
+  }
+
+  async function pasteSelection() {
+    if (readOnly) return;
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setClipboardNote('Clipboard access is blocked by the browser.');
+      window.setTimeout(() => setClipboardNote(''), 2200);
+      return;
+    }
+    const matrix = parseClipboard(text);
+    if (matrix.length === 0) return;
+    const updates = applyPaste(selection, matrix, displayRows, visibleColumns)
+      .map((update) => ({ ...update, value: typedValue(update.value).value }));
+    if (updates.length > 0) onCellCommit?.(updates);
+    setClipboardNote(`Pasted ${updates.length} cells`);
+    window.setTimeout(() => setClipboardNote(''), 1800);
+  }
+
+  function clearSelection() {
+    if (readOnly) return;
+    const updates = [];
+    for (let row = selection.startRow; row <= selection.endRow; row += 1) {
+      const rowData = displayRows[row];
+      if (!rowData) continue;
+      for (let column = selection.startColumn; column <= selection.endColumn; column += 1) {
+        const columnName = visibleColumns[column];
+        if (!columnName) continue;
+        updates.push({ rowId: rowData.id, rowIndex: rowData.rowIndex, column: columnName, columnIndex: column, value: '' });
+      }
+    }
+    if (updates.length > 0) onCellCommit?.(updates);
+  }
+
+  function handleKeyDown(event) {
+    if (editing) {
+      if (event.key === 'Escape') { event.preventDefault(); setEditing(null); return; }
+      if (event.key === 'Enter') { event.preventDefault(); commitEditing({ row: 1, column: 0 }); return; }
+      if (event.key === 'Tab') { event.preventDefault(); commitEditing({ row: 0, column: event.shiftKey ? -1 : 1 }); return; }
+      return;
+    }
+    const key = event.key;
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && key.toLocaleLowerCase('en-US') === 'c') { event.preventDefault(); copySelection(); return; }
+    if (modifier && key.toLocaleLowerCase('en-US') === 'v') { event.preventDefault(); pasteSelection(); return; }
+    if (modifier && key.toLocaleLowerCase('en-US') === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) onRedo?.(); else onUndo?.();
+      return;
+    }
+    if (modifier && key.toLocaleLowerCase('en-US') === 'y') { event.preventDefault(); onRedo?.(); return; }
+    if (modifier && key.toLocaleLowerCase('en-US') === 'f') { event.preventDefault(); onFindRequest?.(); return; }
+    if (modifier && key.toLocaleLowerCase('en-US') === 'h') { event.preventDefault(); onReplaceRequest?.(); return; }
+    if (key === 'Delete' || key === 'Backspace') { event.preventDefault(); clearSelection(); return; }
+    if (key === 'Enter') { event.preventDefault(); startEditing(selection.endRow, selection.endColumn); return; }
+    if (key === 'F2') { event.preventDefault(); startEditing(selection.endRow, selection.endColumn); return; }
+    if (key === 'Home' && modifier) { event.preventDefault(); setSelection({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 }); return; }
+    if (key === 'End' && modifier) {
+      event.preventDefault();
+      setSelection({ startRow: displayRows.length - 1, startColumn: visibleColumns.length - 1, endRow: displayRows.length - 1, endColumn: visibleColumns.length - 1 });
+      return;
+    }
+    const movements = {
+      ArrowUp: { row: -1, column: 0 },
+      ArrowDown: { row: 1, column: 0 },
+      ArrowLeft: { row: 0, column: -1 },
+      ArrowRight: { row: 0, column: 1 },
+      Tab: { row: 0, column: event.shiftKey ? -1 : 1 },
+    };
+    const movement = movements[key];
+    if (!movement) return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      setSelection((current) => nextSelection(current, movement.row, movement.column, displayRows.length, visibleColumns.length));
+    } else {
+      const next = nextSelection(
+        { startRow: selection.endRow, startColumn: selection.endColumn, endRow: selection.endRow, endColumn: selection.endColumn },
+        movement.row,
+        movement.column,
+        displayRows.length,
+        visibleColumns.length,
+      );
+      setSelection(next);
+    }
+  }
+
+  function startResize(kind, index, event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const key = kind === 'column' ? visibleColumns[index] : displayRows[index]?.rowIndex;
+    const startSize = kind === 'column'
+      ? Number(columnWidths[key] || DEFAULT_COLUMN_WIDTH)
+      : Number(rowHeights[key] || ROW_HEIGHT);
+    resizeRef.current = { kind, index, key, startX, startY, startSize };
+    document.body.classList.add('sheet-resizing');
+    document.addEventListener('mousemove', handleResizeMove);
+    document.addEventListener('mouseup', handleResizeEnd);
+  }
+
+  function handleResizeMove(event) {
+    const resize = resizeRef.current;
+    if (!resize) return;
+    if (resize.kind === 'column') {
+      const width = Math.min(600, Math.max(48, resize.startSize + event.clientX - resize.startX));
+      resize.lastSize = width;
+      setWidthOverrides((current) => ({ ...current, [resize.key]: width }));
+    } else {
+      const height = Math.min(200, Math.max(18, resize.startSize + event.clientY - resize.startY));
+      resize.lastSize = height;
+      setHeightOverrides((current) => ({ ...current, [resize.key]: height }));
+    }
+  }
+
+  function handleResizeEnd() {
+    const resize = resizeRef.current;
+    resizeRef.current = null;
+    document.body.classList.remove('sheet-resizing');
+    document.removeEventListener('mousemove', handleResizeMove);
+    document.removeEventListener('mouseup', handleResizeEnd);
+    if (!resize) return;
+    if (resize.kind === 'column') {
+      const width = resize.lastSize ?? resize.startSize;
+      onLayoutChange?.({ columnWidths: { ...(sheet?.columnWidths || {}), [resize.key]: width } });
+    } else {
+      const height = resize.lastSize ?? resize.startSize;
+      onLayoutChange?.({ rowHeights: { ...(sheet?.rowHeights || {}), [resize.key]: height } });
+    }
+  }
+
+  useEffect(() => () => {
+    document.removeEventListener('mousemove', handleResizeMove);
+    document.removeEventListener('mouseup', handleResizeEnd);
+    document.body.classList.remove('sheet-resizing');
+  }, []);
+
+  useEffect(() => {
+    if (editing && inputRef.current) inputRef.current.focus();
+  }, [editing]);
+
+  const frozenLefts = useMemo(() => {
+    const lefts = [];
+    let left = ROW_HEADER_WIDTH;
+    for (let index = 0; index < frozenColumns; index += 1) {
+      lefts.push(left);
+      left += columnWidth(visibleColumns[index]);
+    }
+    return lefts;
+  }, [frozenColumns, visibleColumns, columnWidth]);
+
+  return (
+    <div className="sheet-grid-shell">
+      <div className="sheet-grid-statusbar">
+        <span className="sheet-address">{rangeAddress(selection, visibleColumns)}</span>
+        <span>{selection.endRow - selection.startRow + 1} row(s) × {selection.endColumn - selection.startColumn + 1} column(s) selected</span>
+        <span>{totalRows.toLocaleString()} total rows · {rows.length.toLocaleString()} loaded</span>
+        {clipboardNote && <strong className="sheet-clipboard-note">{clipboardNote}</strong>}
+        {loading && <span className="sheet-loading">Loading rows…</span>}
+      </div>
+      <div
+        className="sheet-scroll"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        onKeyDown={handleKeyDown}
+        tabIndex={0}
+        role="grid"
+        aria-label="Spreadsheet grid"
+        aria-rowcount={displayRows.length}
+        aria-colcount={visibleColumns.length + 1}
+      >
+        <table className="sheet-table">
+          <colgroup>
+            <col style={{ width: ROW_HEADER_WIDTH }} />
+            {visibleColumns.map((column) => <col key={column} style={{ width: columnWidth(column) }} />)}
+          </colgroup>
+          <thead>
+            <tr>
+              <th className="sheet-corner" scope="col">#</th>
+              {visibleColumns.map((column, columnIndex) => (
+                <th
+                  key={column}
+                  scope="col"
+                  className={`sheet-col-header${columnIndex < frozenColumns ? ' frozen' : ''}`}
+                  style={columnIndex < frozenColumns ? { left: frozenLefts[columnIndex] } : undefined}
+                >
+                  <span className="sheet-col-label">{columnLabel(columnIndex)}</span>
+                  <span className="sheet-col-name" title={column}>{column}</span>
+                  <span
+                    className="sheet-col-resizer"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={`Resize ${column}`}
+                    onMouseDown={(event) => startResize('column', columnIndex, event)}
+                  />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {topSpacer > 0 && <tr className="sheet-spacer" style={{ height: topSpacer }} aria-hidden="true"><td colSpan={visibleColumns.length + 1} /></tr>}
+            {windowRows.map((row, offset) => {
+              const rowIndex = visibleRange.start + offset;
+              const height = rowHeight(row);
+              return (
+                <tr key={row.id} className="sheet-row" style={{ height }}>
+                  <th
+                    className="sheet-row-header"
+                    scope="row"
+                    style={{ height }}
+                  >
+                    <span>{row.rowIndex + 1}</span>
+                    <span
+                      className="sheet-row-resizer"
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label={`Resize row ${row.rowIndex + 1}`}
+                      onMouseDown={(event) => startResize('row', rowIndex, event)}
+                    />
+                  </th>
+                  {visibleColumns.map((column, columnIndex) => {
+                    const value = row.rowData?.[column];
+                    const selected = isCellSelected(selection, rowIndex, columnIndex);
+                    const isActive = selection.endRow === rowIndex && selection.endColumn === columnIndex;
+                    const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
+                    const kind = typedValue(value).kind;
+                    return (
+                      <td
+                        key={column}
+                        className={`sheet-cell${selected ? ' selected' : ''}${isActive ? ' active' : ''}${columnIndex < frozenColumns ? ' frozen' : ''} type-${kind}`}
+                        style={{
+                          height,
+                          ...(columnIndex < frozenColumns ? { left: frozenLefts[columnIndex] } : {}),
+                        }}
+                        role="gridcell"
+                        aria-selected={selected}
+                        onMouseDown={(event) => {
+                          if (event.button !== 0) return;
+                          event.preventDefault();
+                          scrollRef.current?.focus();
+                          draggingRef.current = true;
+                          selectCell(rowIndex, columnIndex, event.shiftKey);
+                        }}
+                        onMouseEnter={() => {
+                          if (draggingRef.current) selectCell(rowIndex, columnIndex, true);
+                        }}
+                        onDoubleClick={() => startEditing(rowIndex, columnIndex)}
+                      >
+                        {isEditing ? (
+                          <input
+                            ref={inputRef}
+                            className="sheet-cell-input"
+                            value={editing.value}
+                            aria-label={`Edit ${columnLabel(columnIndex)}${row.rowIndex + 1}`}
+                            onChange={(event) => setEditing((current) => ({ ...current, value: event.target.value }))}
+                            onBlur={() => commitEditing()}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commitEditing({ row: 1, column: 0 }); }
+                              else if (event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); commitEditing({ row: 0, column: event.shiftKey ? -1 : 1 }); }
+                              else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(null); }
+                            }}
+                          />
+                        ) : (
+                          <span className="sheet-cell-value" title={displayValue(value)}>{displayValue(value)}</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+            {bottomSpacer > 0 && <tr className="sheet-spacer" style={{ height: bottomSpacer }} aria-hidden="true"><td colSpan={visibleColumns.length + 1} /></tr>}
+            {displayRows.length === 0 && (
+              <tr>
+                <td className="sheet-empty" colSpan={visibleColumns.length + 1}>
+                  {loading ? 'Loading worksheet…' : 'No rows are available in this worksheet.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {activeRow && activeColumn && (
+        <div className="sheet-formula-bar">
+          <span className="sheet-formula-address">{columnLabel(selection.endColumn)}{activeRow.rowIndex + 1}</span>
+          <span className="sheet-formula-value">{displayValue(activeRow.rowData?.[activeColumn])}</span>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -202,3 +202,64 @@ test('records failures without exposing unrelated dataset data', async () => {
     restore();
   }
 });
+
+test('exports only the selected worksheet through a background job', async () => {
+  const sheetId = new mongoose.Types.ObjectId();
+  const sheet = {
+    _id: sheetId,
+    datasetId,
+    ownerId,
+    name: 'Claims',
+    isDefault: false,
+    columns: ['name', 'amount', 'recorded', 'active'],
+    rowCount: 2,
+  };
+  const sheetRows = [
+    { _id: new mongoose.Types.ObjectId(), datasetId, sheetId, rowIndex: 0, rowData: { name: 'Claim A', amount: '500', recorded: '2024-05-01', active: 'true' } },
+    { _id: new mongoose.Types.ObjectId(), datasetId, sheetId, rowIndex: 1, rowData: { name: 'Claim B', amount: '750', recorded: '2024-06-01', active: 'false' } },
+  ];
+  const restore = installFakeModels(dataset, sheetRows, [sheet]);
+  try {
+    const job = createExportJob({
+      ownerId,
+      datasetId,
+      sheetId: sheetId.toString(),
+      options: { format: 'csv', scope: 'filtered', filters: { logic: 'and', conditions: [] }, sort: [], columns: [] },
+    });
+    assert.equal(getExportJob(job.id).sheetId, sheetId.toString());
+    const { job: completed, buffer } = await finishJob(job);
+    assert.equal(completed.status, 'completed');
+    assert.equal(completed.totalRows, 2);
+    assert.equal(buffer.toString('utf8'),
+      'name,amount,recorded,active\r\n'
+      + 'Claim A,500,01/05/2024,true\r\n'
+      + 'Claim B,750,01/06/2024,false\r\n');
+  } finally {
+    restore();
+  }
+});
+
+test('rejects export jobs for a worksheet owned by another user', async () => {
+  const sheetId = new mongoose.Types.ObjectId();
+  const foreignSheet = {
+    _id: sheetId,
+    datasetId,
+    ownerId: otherOwnerId,
+    name: 'Private',
+    isDefault: false,
+    columns: ['name', 'amount', 'recorded', 'active'],
+    rowCount: 1,
+  };
+  const restore = installFakeModels(dataset, rows, [foreignSheet]);
+  try {
+    const job = await startDatasetExport({
+      ownerId,
+      datasetId: datasetId.toString(),
+      sheetId: sheetId.toString(),
+      options: { format: 'csv', scope: 'filtered' },
+    });
+    assert.equal(job, null);
+  } finally {
+    restore();
+  }
+});

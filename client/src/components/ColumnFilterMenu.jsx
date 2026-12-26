@@ -30,6 +30,7 @@ export default function ColumnFilterMenu({
   filters,
   onApply,
   onClose,
+  sheetId = null,
 }) {
   const conditions = useMemo(() => filtersForColumn(filters, column.name), [filters, column.name]);
   const type = normalizeType(column.type);
@@ -59,6 +60,7 @@ export default function ColumnFilterMenu({
       offset: 0,
       limit: PAGE_SIZE,
       filters: specWithoutColumn(filters, column.name),
+      sheetId,
     })
       .then((data) => {
         if (controller.signal.aborted) return;
@@ -112,6 +114,7 @@ export default function ColumnFilterMenu({
             offset,
             limit: PAGE_SIZE,
             filters: specWithoutColumn(filters, column.name),
+            sheetId,
           });
           collected.push(...(data.values || []));
           offset += (data.values || []).length;
@@ -270,6 +273,7 @@ export default function ColumnFilterMenu({
                       offset: values.length,
                       limit: PAGE_SIZE,
                       filters: specWithoutColumn(filters, column.name),
+                      sheetId,
                     });
                     setValues((current) => [...current, ...(data.values || [])]);
                     setHasMore(Boolean(data.hasMore));

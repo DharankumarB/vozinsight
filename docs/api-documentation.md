@@ -126,6 +126,68 @@ A sort spec is a JSON array of `{ "column", "direction": "asc" | "desc" }`, sort
 
 ---
 
+## 3.5 Worksheet Endpoints (Spreadsheet Engine)
+
+All worksheet endpoints require authentication and are owner-scoped. The default worksheet uses the existing `DatasetRow` documents with no `sheetId`; additional worksheets create `DatasetSheet` documents and rows scoped by `sheetId`.
+
+### `GET /api/datasets/:datasetId/sheets`
+- **Auth:** Required (`requireAuth`, owner-scoped)
+- **Response (`200 OK`):** `{ "success": true, "dataset": { "id", "name", "columns", "rowCount" }, "sheets": [{ "id", "name", "position", "columns", "rowCount", "isDefault", "columnWidths", "rowHeights", "hiddenColumns", "hiddenRows", "frozenRows", "frozenColumns" }] }`
+- **Errors:** `401`, `404`.
+
+### `POST /api/datasets/:datasetId/sheets`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Body (JSON):** `{ "name": "string (1–31 chars)", "columns"?: string[] }`
+- **Response (`201 Created`):** `{ "success": true, "sheet": { ... } }`
+- **Errors:** `400` (invalid/duplicate/reserved name), `401`, `404`.
+
+### `PATCH /api/datasets/:datasetId/sheets/:sheetId`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Body (JSON):** `{ "name": "string" }`
+- **Response (`200 OK`):** `{ "success": true, "sheet": { ... } }`
+- **Errors:** `400`, `401`, `404`.
+
+### `POST /api/datasets/:datasetId/sheets/:sheetId/duplicate`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Response (`201 Created`):** `{ "success": true, "sheet": { ... } }` — copies the worksheet's columns, layout, and rows (capped at `MAX_CSV_ROWS`).
+- **Errors:** `400`, `401`, `404`.
+
+### `PATCH /api/datasets/:datasetId/sheets/:sheetId/layout`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Body (JSON):** `{ "hiddenRows"?: number[], "hiddenColumns"?: string[], "columnWidths"?: Record<string, number>, "rowHeights"?: Record<string, number>, "frozenRows"?: number, "frozenColumns"?: number }`
+- **Response (`200 OK`):** `{ "success": true, "sheet": { ... } }`
+- **Errors:** `400`, `401`, `404`.
+
+### `PATCH /api/datasets/:datasetId/sheets/:sheetId/cells`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Body (JSON):** `{ "updates": [{ "rowId": "string", "column": "string", "value": string | number | boolean | null }] }` (max 2,000 cells)
+- **Response (`200 OK`):** `{ "success": true, "updated": number, "rejected": [{ "rowId", "reason" }], "rows": [{ "id", "rowIndex", "rowData" }] }`
+- **Errors:** `400` (no valid rows/columns, too many updates), `401`, `404`.
+
+### `DELETE /api/datasets/:datasetId/sheets/:sheetId`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Response (`200 OK`):** `{ "success": true, "deleted": true, "id": "..." }` — deletes the worksheet and its rows; the default worksheet cannot be deleted.
+- **Errors:** `400` (default sheet), `401`, `404`.
+
+### Worksheet-scoped existing endpoints
+
+Every query endpoint accepts an optional `sheetId` (query parameter for GET, JSON body field for POST). When omitted, the default worksheet is used. Filters, sorting, search, and pagination always apply to the selected worksheet.
+
+| Endpoint | `sheetId` location |
+| :--- | :--- |
+| `GET /api/datasets/:datasetId/rows` | query |
+| `GET /api/datasets/:datasetId/columns` | query |
+| `GET /api/datasets/:datasetId/columns/:column/values` | query |
+| `GET /api/datasets/:datasetId/dashboard` | query |
+| `POST /api/datasets/:datasetId/ask` | body |
+| `GET /api/datasets/:datasetId/export` | query |
+| `POST /api/datasets/:datasetId/exports` | body |
+| `GET /api/datasets/:datasetId/report.xlsx` | query |
+
+An unknown or foreign `sheetId` returns `404 Dataset not found.` — worksheet ownership is enforced with the same owner check as the dataset itself.
+
+---
+
 ## 4. Profiling Endpoints (DataCore)
 
 ### `GET /api/datasets/:datasetId/profile`

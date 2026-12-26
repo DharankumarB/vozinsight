@@ -14,6 +14,7 @@ export async function startExportJob(datasetId, options = {}) {
     ...(options.rowIds?.length ? { rowIds: options.rowIds } : {}),
     ...(options.scope === 'visible' ? { page: options.page || 1, limit: options.limit || 20 } : {}),
     ...(options.search ? { search: options.search } : {}),
+    ...(options.sheetId ? { sheetId: options.sheetId } : {}),
   };
   const { data } = await api.post(`/datasets/${datasetId}/exports`, body, { timeout: 30000 });
   return data.job;

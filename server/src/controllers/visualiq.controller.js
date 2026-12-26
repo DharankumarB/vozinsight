@@ -12,6 +12,7 @@ const dashboardQuerySchema = z.object({
   startDate: z.string().date().optional(),
   endDate: z.string().date().optional(),
   filters: z.string().max(20000).optional(),
+  sheetId: z.string().max(50).optional(),
 });
 
 function validationError(error) {
@@ -38,6 +39,7 @@ export async function getVisualIqDashboard(request, response) {
     datasetId: request.params.datasetId,
     query: query.data,
     filters: parseFilterSpec(query.data.filters),
+    sheetId: query.data.sheetId,
   });
   if (!data) throw notFoundError();
 

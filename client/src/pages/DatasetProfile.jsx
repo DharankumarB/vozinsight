@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, Funnel, Search, X } from 'lucide-react';
 import api from '../services/api.js';
 import { buildRowsParams, fetchDatasetColumns } from '../services/filterApi.js';
@@ -98,6 +98,8 @@ function CategoricalSummary({ summary }) {
 
 export default function DatasetProfile() {
   const { datasetId } = useParams();
+  const [searchParams] = useSearchParams();
+  const sheetId = searchParams.get('sheetId') || null;
   const [dataset, setDataset] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -160,7 +162,7 @@ export default function DatasetProfile() {
   useEffect(() => {
     let cancelled = false;
     setColumnsError('');
-    fetchDatasetColumns(datasetId)
+    fetchDatasetColumns(datasetId, sheetId)
       .then((nextColumns) => {
         if (cancelled) return;
         setColumns(nextColumns);
@@ -171,7 +173,7 @@ export default function DatasetProfile() {
         setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
       });
     return () => { cancelled = true; };
-  }, [datasetId]);
+  }, [datasetId, sheetId]);
 
   const loadRows = useCallback(async () => {
     setRowsLoading(true);
@@ -184,6 +186,7 @@ export default function DatasetProfile() {
           search: debouncedRowSearch,
           filters,
           sort,
+          sheetId,
         }),
       });
       setRows(data.rows);
@@ -193,11 +196,11 @@ export default function DatasetProfile() {
     } finally {
       setRowsLoading(false);
     }
-  }, [datasetId, rowPage, debouncedRowSearch, filters, sort]);
+  }, [datasetId, sheetId, rowPage, debouncedRowSearch, filters, sort]);
 
   useEffect(() => {
     setSelectedRowIds([]);
-  }, [datasetId, rowPage, debouncedRowSearch, filters, sort]);
+  }, [datasetId, sheetId, rowPage, debouncedRowSearch, filters, sort]);
 
   useEffect(() => {
     loadRows();
@@ -284,6 +287,7 @@ export default function DatasetProfile() {
         <div className="profile-heading-actions">
           <Link className="secondary-button" to={`/datasets/${datasetId}/ask`}>Ask InsightAI</Link>
           <Link className="secondary-button" to={`/datasets/${datasetId}/report`}>Dataset report</Link>
+          <Link className="secondary-button" to={`/datasets/${datasetId}/spreadsheet`}>Spreadsheet</Link>
           <ExportMenu
             datasetId={datasetId}
             filters={filters}
@@ -291,6 +295,7 @@ export default function DatasetProfile() {
             columns={tableColumns}
             visiblePage={{ page: rowPage, limit: 20 }}
             selectedRowIds={selectedRowIds}
+            sheetId={sheetId}
           />
           <Link className="primary-button upload-button" to={`/datasets/${datasetId}/dashboard`}>Open VisualIQ</Link>
           <button className="secondary-button" type="button" onClick={handleProfile} disabled={profiling}>
@@ -455,6 +460,7 @@ export default function DatasetProfile() {
                                 filters={filters}
                                 onApply={(next) => { setFilters(next); setOpenFilterColumn(null); setRowPage(1); }}
                                 onClose={() => setOpenFilterColumn(null)}
+                                sheetId={sheetId}
                               />
                             )}
                           </div>
