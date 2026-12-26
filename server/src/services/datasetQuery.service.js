@@ -5,6 +5,10 @@ import DatasetSheet from '../models/DatasetSheet.js';
 import {
   MAX_FORMULA_ROWS,
   calculateWorksheetFormulas,
+  collectReferencedColumns,
+  formulaCacheKey,
+  getCachedWorksheetFormulas,
+  setCachedWorksheetFormulas,
   toFormulaValuePayload,
 } from './formulaCalculator.js';
 import {
@@ -43,7 +47,7 @@ function sheetFilterFor(sheet) {
 export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
   if (!mongoose.isValidObjectId(datasetId)) return null;
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt dateFormat')
+    .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt dateFormat dataVersion')
     .lean();
   if (!dataset) return null;
 
@@ -104,7 +108,7 @@ export async function resolveSheetFilter({ ownerId, datasetId, sheetId = null })
 
 function rowCursor(context) {
   return DatasetRow.find({ datasetId: context.dataset._id, ...context.sheetFilter })
-    .select('rowIndex rowData')
+    .select('rowIndex rowData formulas')
     .sort({ rowIndex: 1, _id: 1 })
     .lean()
     .cursor({ batchSize: 500 });
@@ -138,7 +142,7 @@ async function collectRowRefs({ context, spec, search = '', sort = [] }) {
 async function fetchRowsByIds(ids) {
   if (ids.length === 0) return new Map();
   const documents = await DatasetRow.find({ _id: { $in: ids } })
-    .select('rowIndex rowData')
+    .select('rowIndex rowData formulas')
     .lean();
   return new Map(documents.map((document) => [document._id.toString(), document]));
 }
@@ -150,6 +154,7 @@ function toRowPayload(document, datasetId) {
     sheetId: document.sheetId ? String(document.sheetId) : null,
     rowIndex: document.rowIndex,
     rowData: document.rowData || {},
+    formulas: document.formulas || {},
   };
 }
 
@@ -170,9 +175,40 @@ export async function countFilteredRows({ context, spec, search = '' }) {
  * worksheet is larger than MAX_FORMULA_ROWS the caller receives `skipped: true`
  * with a reason instead of a partial answer that would look authoritative.
  */
+/**
+ * Streams a worksheet's rows in batches. Reading through a cursor keeps peak
+ * memory bounded no matter how large the worksheet is.
+ */
+async function readWorksheetRows({ context, projection }) {
+  const documents = [];
+  const cursor = DatasetRow.find({
+    datasetId: context.dataset._id,
+    ...context.sheetFilter,
+  })
+    .select(projection)
+    .sort({ rowIndex: 1, _id: 1 })
+    .lean()
+    .cursor({ batchSize: 500 });
+  try {
+    for await (const document of cursor) documents.push(document);
+  } finally {
+    await cursor.close();
+  }
+  return documents;
+}
+
 export async function getWorksheetFormulaValues({ context }) {
   const empty = { values: {}, skipped: false, reason: null, formulaCells: 0 };
   const rowCount = Number(context.sheet?.rowCount ?? context.dataset?.rowCount ?? 0);
+
+  // Reuse the previous calculation while the worksheet is unchanged.
+  const cacheKey = formulaCacheKey({
+    datasetId: context.dataset._id,
+    sheetId: context.sheet?._id,
+    dataVersion: context.dataset.dataVersion,
+  });
+  const cached = getCachedWorksheetFormulas(cacheKey);
+  if (cached) return cached;
 
   if (rowCount > MAX_FORMULA_ROWS) {
     return {
@@ -189,13 +225,25 @@ export async function getWorksheetFormulaValues({ context }) {
   });
   if (!hasFormulas) return empty;
 
-  const documents = await DatasetRow.find({
-    datasetId: context.dataset._id,
-    ...context.sheetFilter,
-  })
-    .select('rowIndex rowData formulas')
-    .sort({ rowIndex: 1 })
-    .lean();
+  // Read the worksheet in batches rather than one large document array, so a big
+  // worksheet does not spike memory.
+  const worksheetColumns = context.sheet.columns || [];
+
+  // First pass: only the formulas, which are small. This tells us which columns
+  // any formula actually reads.
+  const formulaDocs = await readWorksheetRows({ context, projection: 'rowIndex formulas' });
+  const referenced = collectReferencedColumns({ columns: worksheetColumns, rows: formulaDocs });
+
+  let projection = 'rowIndex rowData formulas';
+  if (referenced && referenced.size > 0 && referenced.size < worksheetColumns.length) {
+    const paths = ['rowIndex', 'formulas'];
+    for (const columnIndex of referenced) {
+      paths.push(`rowData.${worksheetColumns[columnIndex]}`);
+    }
+    projection = paths.join(' ');
+  }
+
+  const documents = await readWorksheetRows({ context, projection });
 
   const { results, skipped, reason, formulaCells } = calculateWorksheetFormulas({
     columns: context.sheet.columns || [],
@@ -203,12 +251,14 @@ export async function getWorksheetFormulaValues({ context }) {
   });
 
   const rowsById = new Map(documents.map((document) => [document.rowIndex, String(document._id)]));
-  return {
+  const payload = {
     values: toFormulaValuePayload(results, rowsById),
     skipped,
     reason,
     formulaCells,
   };
+  setCachedWorksheetFormulas(cacheKey, payload);
+  return payload;
 }
 
 export async function queryDatasetRowsPage({ context, spec, search = '', sort = [], page = 1, limit = 20 }) {
@@ -307,7 +357,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
     datasetId: context.dataset._id,
     ...context.sheetFilter,
   })
-    .select('rowIndex rowData')
+    .select('rowIndex rowData formulas')
     .sort({ rowIndex: 1, _id: 1 })
     .lean();
   return documents.map((document) => {
@@ -320,6 +370,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
       sheetId: document.sheetId ? String(document.sheetId) : null,
       rowIndex: document.rowIndex,
       rowData,
+      formulas: document.formulas || {},
     };
   });
 }

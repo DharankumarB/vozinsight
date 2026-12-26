@@ -305,3 +305,73 @@ Rules the implementation follows:
   formula exports can be trusted.
 - Named ranges and the name manager.
 - Whole-column references (`A:A`) — references are bounded by the worksheet.
+
+---
+
+## 9. Phase 1.1 — formula correctness, live recalculation and export integrity
+
+### 9.1 Formula-aware exports (critical fix)
+
+Previously every export writer read `rowData`, so a formula cell exported its
+**raw stored value** instead of the calculated result — a silent correctness bug.
+
+| File | Change |
+| :--- | :--- |
+| `server/src/services/datasetQuery.service.js` | `toRowPayload`, `getRowsByIds`, the row cursor and `fetchRowsByIds` now carry `formulas` |
+| `server/src/services/export.service.js` | `buildExportPlan` calculates the worksheet's formula results once and passes them to every writer; a CSV export that cannot obtain a result is refused with an actionable message |
+| `server/src/services/exportWriters.js` | New `exportCellValue`; CSV writes the calculated result; XLSX writes `{ formula, result }` so the expression **and** its cached value are preserved |
+
+Rules enforced:
+
+- CSV contains calculated values (CSV cannot hold a formula).
+- XLSX keeps the formula expression **and** caches the calculated result.
+- A formula with no available result is written as a formula only, so the
+  spreadsheet application calculates it on open — never a fabricated value.
+- An error result (`#DIV/0!` and friends) is never cached as a value.
+- Non-formula cells keep their original value, type and precision.
+
+**Verified by reopening the exported XLSX with ExcelJS** (`server/test/formulaExport.test.js`):
+`SUM`, `IF`, `VLOOKUP`, `XLOOKUP`, `CONCATENATE`, `YEAR(DATE(...))` and `PMT`
+all keep both the formula and the correct cached result; the CSV contains the
+calculated values and contains **none** of the raw placeholders used in the
+fixture.
+
+### 9.2 Live recalculation
+
+- A cell edit now refreshes calculated results **in place**: the visible page is
+  re-read from the server and merged, so the grid keeps its scroll position and
+  selection. No page reload.
+- Rapid edits are coalesced (250 ms) and a request sequence counter discards a
+  stale response, so an earlier edit cannot overwrite a later one.
+- The backend remains the only source of calculated values; the browser never
+  computes a result itself.
+- Server-side results are cached per worksheet and `dataVersion`, which every
+  write increments, so a re-fetch of an unchanged worksheet does not recalculate.
+
+### 9.3 Large worksheets
+
+The 20,000-row guard is **retained** — removing it would risk exhausting memory.
+Two safe improvements were made:
+
+- **Chunked reads**: rows are streamed in batches of 500 through a cursor rather
+  than loaded as one large array.
+- **Column pruning**: `collectReferencedColumns` parses every formula and loads
+  only the columns a formula actually reads. A wide worksheet (up to 200
+  columns) with formulas touching a few columns is no longer fully materialised.
+
+Remaining limitation: above 20,000 rows formulas are not evaluated on read. The
+reason is returned to the client and displayed, and an XLSX export still
+preserves the formulas so the spreadsheet application calculates them.
+
+### 9.4 MongoDB integration tests
+
+**Blocked, and not claimed as passing.** Evidence gathered:
+
+- `mongod`, `mongosh`, `mongo`, `docker` and `podman` are all absent.
+- `~/.cache/mongodb-binaries` is empty.
+- `fastdl.mongodb.org` (the `mongodb-memory-server` download host) is not
+  reachable: `Client network socket disconnected before secure TLS connection
+  was established`.
+
+The 51 MongoDB-backed tests therefore cannot execute here. Every test that does
+not require MongoDB passes: **242** non-MongoDB server tests.

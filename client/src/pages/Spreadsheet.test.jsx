@@ -115,6 +115,45 @@ describe('Spreadsheet page', () => {
     expect(await screen.findByRole('tab', { name: /Claims/ })).toBeTruthy();
   });
 
+  it('recalculates dependent formulas in place after an edit, without a page reload', async () => {
+    // Row 1 holds a formula whose result is 240000. Editing another cell must
+    // refresh the calculated result in place — no loading state, no scroll reset.
+    const formulaRows = [
+      { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 }, formulas: { Premium: '=B1*2' } },
+      { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 } },
+    ];
+    let call = 0;
+    fetchSheetRows.mockImplementation(async () => {
+      call += 1;
+      return {
+        rows: formulaRows,
+        formulaValues: { 'row-1': { Premium: call === 1 ? 240000 : 260000 } },
+        formulaEvaluation: { skipped: false, reason: null, formulaCells: 1 },
+        pagination: { page: 1, limit: 200, total: 2, pages: 1 },
+      };
+    });
+    updateSheetCells.mockResolvedValue({
+      updated: 1,
+      rejected: [],
+      rows: [{ id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha Rao', Premium: 120000 }, formulas: { Premium: '=B1*2' } }],
+    });
+
+    renderPage();
+    const grid = await screen.findByRole('grid');
+    expect(await within(grid).findByText('240000')).toBeTruthy();
+
+    // Edit an unrelated cell.
+    fireEvent.doubleClick(within(grid).getByText('Asha'));
+    fireEvent.change(screen.getByLabelText('Edit A1'), { target: { value: 'Asha Rao' } });
+    fireEvent.keyDown(screen.getByLabelText('Edit A1'), { key: 'Enter' });
+
+    // The dependent formula is recalculated by the server and shown in place.
+    expect(await within(grid).findByText('260000')).toBeTruthy();
+    expect(call).toBeGreaterThanOrEqual(2);
+    // No page reload happened: the grid never left the screen.
+    expect(screen.getByRole('grid')).toBe(grid);
+  });
+
   it('shows a clear error when worksheets cannot be loaded', async () => {
     fetchSheets.mockRejectedValueOnce({ response: { data: { message: 'Worksheet service unavailable.' } } });
     renderPage();

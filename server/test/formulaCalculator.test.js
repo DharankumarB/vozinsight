@@ -8,8 +8,12 @@ import {
 import {
   MAX_FORMULA_ROWS,
   calculateWorksheetFormulas,
+  collectReferencedColumns,
+  formulaCacheKey,
+  getCachedWorksheetFormulas,
   isFormulaExpression,
   normalizeFormulaMap,
+  setCachedWorksheetFormulas,
   toFormulaValuePayload,
 } from '../src/services/formulaCalculator.js';
 
@@ -206,4 +210,54 @@ test('normalizeFormulaMap drops empty entries and adds the equals sign', () => {
     { a: '=SUM(A1:A3)', d: '=A1' },
   );
   assert.deepEqual(normalizeFormulaMap(null), {});
+});
+
+/* ------------------------------------------------------------------ */
+/* Column pruning and the calculation cache                            */
+/* ------------------------------------------------------------------ */
+
+test('collectReferencedColumns reports only the columns formulas actually read', () => {
+  const referenced = collectReferencedColumns({
+    columns: ['a', 'b', 'c', 'd'],
+    rows: [
+      { rowIndex: 0, rowData: {}, formulas: { c: '=A1+B1' } },
+      { rowIndex: 1, rowData: {}, formulas: { d: '=SUM(A1:A2)' } },
+    ],
+  });
+  assert.deepEqual([...referenced].sort((left, right) => left - right), [0, 1]);
+});
+
+test('collectReferencedColumns falls back to a full read when formulas cover every column', () => {
+  const referenced = collectReferencedColumns({
+    columns: ['a', 'b'],
+    rows: [{ rowIndex: 0, rowData: {}, formulas: { a: '=A1+B1' } }],
+  });
+  assert.equal(referenced, null);
+});
+
+test('collectReferencedColumns falls back to a full read when a formula cannot be parsed', () => {
+  const referenced = collectReferencedColumns({
+    columns: ['a', 'b', 'c'],
+    rows: [{ rowIndex: 0, rowData: {}, formulas: { a: '=SUM(A1' } }],
+  });
+  assert.equal(referenced, null);
+});
+
+test('collectReferencedColumns returns an empty set when there are no formulas', () => {
+  const referenced = collectReferencedColumns({
+    columns: ['a', 'b'],
+    rows: [{ rowIndex: 0, rowData: {}, formulas: {} }],
+  });
+  assert.deepEqual([...referenced], []);
+});
+
+test('the calculation cache is keyed by dataset, worksheet and data version', () => {
+  const key = formulaCacheKey({ datasetId: 'd1', sheetId: 's1', dataVersion: 7 });
+  assert.equal(formulaCacheKey({ datasetId: 'd1', sheetId: 's1', dataVersion: 8 }), 'd1:s1:8');
+  assert.equal(formulaCacheKey({ datasetId: 'd1', sheetId: null, dataVersion: 0 }), 'd1:default:0');
+
+  const payload = { values: { r1: { a: 1 } }, skipped: false, reason: null, formulaCells: 1 };
+  setCachedWorksheetFormulas(key, payload);
+  assert.equal(getCachedWorksheetFormulas(key), payload);
+  assert.equal(getCachedWorksheetFormulas('d1:s1:8'), null, 'a new data version must not reuse the old result');
 });

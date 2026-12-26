@@ -10,6 +10,7 @@ export function installFakeModels(dataset, rows, sheets = []) {
   const originalFindOne = Dataset.findOne;
   const originalFind = DatasetRow.find;
   const originalCount = DatasetRow.countDocuments;
+  const originalExists = DatasetRow.exists;
   const originalSheetFindOne = DatasetSheet.findOne;
 
   Dataset.findOne = (filter = {}) => {
@@ -32,7 +33,18 @@ export function installFakeModels(dataset, rows, sheets = []) {
       return false;
     }
     if (filter.$or && !filter.$or.some((clause) => matchesFilter(row, clause))) return false;
+    const formulaClause = filter.formulas;
+    if (formulaClause && typeof formulaClause === 'object' && '$exists' in formulaClause) {
+      const hasFormulas = Boolean(row.formulas) && Object.keys(row.formulas).length > 0;
+      if (formulaClause.$exists && !hasFormulas) return false;
+      if (!formulaClause.$exists && hasFormulas) return false;
+    }
     return true;
+  };
+
+  DatasetRow.exists = async (filter = {}) => {
+    const match = rows.find((row) => matchesFilter(row, filter));
+    return match ? { _id: match._id } : null;
   };
 
   DatasetSheet.findOne = (filter = {}) => {
@@ -76,6 +88,7 @@ export function installFakeModels(dataset, rows, sheets = []) {
     Dataset.findOne = originalFindOne;
     DatasetRow.find = originalFind;
     DatasetRow.countDocuments = originalCount;
+    DatasetRow.exists = originalExists;
     DatasetSheet.findOne = originalSheetFindOne;
   };
 }

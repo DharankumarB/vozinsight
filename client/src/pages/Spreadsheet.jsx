@@ -138,6 +138,9 @@ export default function Spreadsheet() {
   // values; the browser never invents a result for a formula cell.
   const [formulaValues, setFormulaValues] = useState({});
   const [formulaNote, setFormulaNote] = useState('');
+  // Guards against a slow response from an earlier edit overwriting a newer one.
+  const formulaRefreshRef = useRef(0);
+  const formulaRefreshTimerRef = useRef(null);
   const [loadingSheets, setLoadingSheets] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -255,13 +258,46 @@ export default function Spreadsheet() {
       const updated = updatedRows.get(row.id);
       return updated ? { ...row, rowData: updated.rowData, formulas: updated.formulas || {} } : row;
     }));
-    // A formula edit can change cells elsewhere in the worksheet, so the page is
-    // reloaded and the server recalculates every dependent formula.
-    if (updates.some((update) => typeof update.formula === 'string' && update.formula.trim() !== '')) {
-      setRowsVersion((value) => value + 1);
-    }
+    // Any edit can change a dependent formula, so the calculated results are
+    // refreshed from the server — in place, without reloading the page.
+    scheduleFormulaRefresh();
     return result;
   }, [datasetId, activeSheetId]);
+
+  /**
+   * Recalculates in place: the visible page is re-read from the server, so the
+   * browser never invents a value, but the grid keeps its scroll position and
+   * selection instead of reloading.
+   */
+  const refreshFormulaResults = useCallback(async () => {
+    if (!activeSheetId) return;
+    const request = formulaRefreshRef.current + 1;
+    formulaRefreshRef.current = request;
+    try {
+      const data = await fetchSheetRows(datasetId, activeSheetId, { page: 1, limit: PAGE_SIZE });
+      // A newer edit has already started; its response is the one that counts.
+      if (request !== formulaRefreshRef.current) return;
+      if (activeSheetRef.current !== activeSheetId) return;
+      setFormulaValues(data.formulaValues || {});
+      setFormulaNote(data.formulaEvaluation?.skipped ? data.formulaEvaluation.reason : '');
+      const fresh = new Map(data.rows.map((row) => [row.id, row]));
+      setRows((current) => current.map((row) => {
+        const updated = fresh.get(row.id);
+        return updated ? { ...row, rowData: updated.rowData, formulas: updated.formulas || {} } : row;
+      }));
+    } catch {
+      // Keep the last known results; the next interaction retries.
+    }
+  }, [datasetId, activeSheetId]);
+
+  /** Coalesces a burst of edits into a single recalculation. */
+  const scheduleFormulaRefresh = useCallback(() => {
+    if (formulaRefreshTimerRef.current) clearTimeout(formulaRefreshTimerRef.current);
+    formulaRefreshTimerRef.current = setTimeout(() => {
+      formulaRefreshTimerRef.current = null;
+      refreshFormulaResults();
+    }, 250);
+  }, [refreshFormulaResults]);
 
   const commitUpdates = useCallback(async (updates, { recordHistory = true } = {}) => {
     if (updates.length === 0) return;

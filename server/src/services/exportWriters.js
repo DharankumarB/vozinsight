@@ -35,7 +35,27 @@ function csvCellValue(value, type) {
   return sanitizeCsvCell(value);
 }
 
-export async function writeCsvExport({ filePath, columns, columnTypes, rows, onProgress }) {
+/**
+ * The value a cell must contribute to an export.
+ *
+ * A cell holding a formula contributes its calculated result; the raw stored
+ * value is never exported in its place, because that would silently publish a
+ * stale number. A formula whose result is unknown is reported rather than
+ * exported as something else.
+ */
+export function exportCellValue(row, column, formulaValues = {}) {
+  const formula = row?.formulas?.[column];
+  if (typeof formula !== 'string' || formula.trim() === '') {
+    return { value: row?.rowData?.[column], isFormula: false };
+  }
+  const computed = formulaValues?.[row?.id]?.[column];
+  if (computed === undefined || computed === null) {
+    return { value: undefined, isFormula: true, missing: true, formula };
+  }
+  return { value: computed, isFormula: true, formula };
+}
+
+export async function writeCsvExport({ filePath, columns, columnTypes, rows, onProgress, formulaValues = {} }) {
   const stream = createWriteStream(filePath);
   let processed = 0;
   const write = async (chunk) => {
@@ -44,7 +64,16 @@ export async function writeCsvExport({ filePath, columns, columnTypes, rows, onP
   try {
     await write(`${serializeCsvRow(columns)}\r\n`);
     for await (const row of rows) {
-      await write(`${serializeCsvRow(columns.map((column) => csvCellValue(row.rowData?.[column], columnTypes.get(column))))}\r\n`);
+      const cells = columns.map((column) => {
+        const resolved = exportCellValue(row, column, formulaValues);
+        if (resolved.missing) {
+          throw requestError(
+            `Cannot export column "${column}" for row ${row.rowIndex + 1}: the formula result is not available. Export XLSX instead.`,
+          );
+        }
+        return csvCellValue(resolved.value, columnTypes.get(column));
+      });
+      await write(`${serializeCsvRow(cells)}\r\n`);
       processed += 1;
       if (onProgress && processed % 100 === 0) onProgress(processed);
     }
@@ -76,7 +105,7 @@ function excelCellValue(value, type) {
   return { value: String(value), numFmt: '@' };
 }
 
-export async function writeXlsxExport({ filePath, columns, columnTypes, rows, onProgress, meta }) {
+export async function writeXlsxExport({ filePath, columns, columnTypes, rows, onProgress, meta, formulaValues = {} }) {
   const stream = createWriteStream(filePath);
   const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
     stream,
@@ -104,9 +133,25 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
   try {
     for await (const row of rows) {
       const cells = columns.map((column) => excelCellValue(row.rowData?.[column], columnTypes.get(column)));
+      const formulaCells = columns.map((column) => row.formulas?.[column] || null);
       const added = sheet.addRow(cells.map((cell) => cell.value));
       cells.forEach((cell, index) => {
         if (cell.numFmt) added.getCell(index + 1).numFmt = cell.numFmt;
+      });
+      // A formula cell is written as a real formula with its calculated result
+      // cached, so the workbook keeps the expression AND shows the value
+      // immediately. When no result is known the formula is written alone and the
+      // spreadsheet application calculates it on open — never a fabricated value.
+      formulaCells.forEach((formula, index) => {
+        if (!formula) return;
+        const resolved = exportCellValue(row, columns[index], formulaValues);
+        const target = added.getCell(index + 1);
+        const expression = String(formula).replace(/^=/, '');
+        if (resolved.missing || (typeof resolved.value === 'string' && resolved.value.startsWith('#'))) {
+          target.value = { formula: expression };
+          return;
+        }
+        target.value = { formula: expression, result: resolved.value };
       });
       added.commit();
       processed += 1;

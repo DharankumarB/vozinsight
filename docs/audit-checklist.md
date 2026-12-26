@@ -176,3 +176,17 @@ exports and reports.
 | P1-6 | Exports read `rowData`, so a formula cell exports its raw value | **Open** — export writers must prefer formula results |
 | P1-7 | Recalculation requires a page reload | **Open by design** — server-side recalculation on read; no live in-browser recalc |
 | P1-8 | Worksheets above 20,000 rows are not formula-evaluated | **Open by design** — skipped with an explicit reason rather than a partial answer |
+
+---
+
+## Phase 1.1 — export integrity and live recalculation
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| E1 | CSV and XLSX exports read `rowData`, so a formula cell exported its raw value | **Verified fixed** — 5 tests reopen the exported XLSX with ExcelJS and assert formula + cached result |
+| E2 | An XLSX export could cache an error code as if it were a value | **Verified fixed** — error results are written as a formula only |
+| E3 | A CSV export could write a blank for a formula with no result | **Verified fixed** — the export is refused with an actionable message |
+| E4 | Formula results required a full page reload | **Verified fixed** — in-place refresh, coalesced, with a stale-response guard |
+| E5 | Every recalculation re-read the worksheet as one large array | **Verified fixed** — batched cursor reads plus column pruning |
+| E6 | The shared fake-model harness lacked `DatasetRow.exists`, which broke export jobs | **Verified fixed** — harness extended; 9/9 export-job tests pass |
+| E7 | MongoDB-backed behaviour is unverified | **Blocked** — no mongod, no docker, and `fastdl.mongodb.org` is unreachable |

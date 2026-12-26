@@ -1,4 +1,30 @@
-import { calculateWorkbook, isFormulaError } from './formulaEngine.js';
+import { calculateWorkbook, extractReferences, isFormulaError, parseFormula } from './formulaEngine.js';
+
+/**
+ * Small in-process cache of calculated worksheet results.
+ *
+ * Keyed by dataset, worksheet and the dataset's dataVersion, which every cell
+ * write increments, so an edit invalidates the entry automatically. This keeps a
+ * burst of edits (or a re-fetch of the visible page) from recalculating the whole
+ * worksheet each time, while never serving a result from before the last write.
+ */
+const calculationCache = new Map();
+const MAX_CACHE_ENTRIES = 50;
+
+export function formulaCacheKey({ datasetId, sheetId, dataVersion }) {
+  return `${datasetId}:${sheetId ?? 'default'}:${dataVersion ?? 0}`;
+}
+
+export function getCachedWorksheetFormulas(key) {
+  return calculationCache.get(key) || null;
+}
+
+export function setCachedWorksheetFormulas(key, payload) {
+  if (calculationCache.size >= MAX_CACHE_ENTRIES) {
+    calculationCache.delete(calculationCache.keys().next().value);
+  }
+  calculationCache.set(key, payload);
+}
 
 /**
  * Worksheet formula evaluation.
@@ -91,6 +117,42 @@ export function calculateWorksheetFormulas({ columns = [], rows = [], today = ne
   }
 
   return { results, errors, skipped: false, reason: null, formulaCells };
+}
+
+/**
+ * Works out which worksheet columns any formula actually reads.
+ *
+ * Loading only those columns keeps a wide worksheet (up to 200 columns) from
+ * being pulled into memory when the formulas touch a handful of them. Returns
+ * null when the formulas cover every column, or when a formula could not be
+ * parsed, so the caller can fall back to reading the full row.
+ */
+export function collectReferencedColumns({ columns = [], rows = [] }) {
+  const referenced = new Set();
+  try {
+    for (const row of rows) {
+      const formulas = row.formulas || {};
+      for (const formula of Object.values(formulas)) {
+        if (typeof formula !== 'string' || formula.trim() === '') continue;
+        const ast = parseFormula(formula.replace(/^=/, ''));
+        const { cells, ranges } = extractReferences(ast);
+        for (const cell of cells) {
+          const [, columnIndex] = String(cell).split(',');
+          referenced.add(Number(columnIndex));
+        }
+        for (const range of ranges) {
+          for (let column = range.left; column <= range.right; column += 1) {
+            referenced.add(column);
+          }
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (referenced.size === 0) return new Set();
+  if (referenced.size >= columns.length) return null;
+  return new Set([...referenced].filter((index) => index >= 0 && index < columns.length));
 }
 
 /**
