@@ -4,12 +4,14 @@ import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import Dataset from '../models/Dataset.js';
 import { streamXlsxAnalysisReport } from '../services/xlsxReport.service.js';
+import { parseFilterSpec } from '../services/filterEngine.js';
 
 const querySchema = z.object({
   startDate: z.string().date().optional(),
   endDate: z.string().date().optional(),
   dateColumn: z.string().trim().min(1).max(100).optional(),
   period: z.enum(['day', 'month', 'year']).default('month'),
+  filters: z.string().max(20000).optional(),
 }).strict().refine((query) => !query.startDate || !query.endDate || query.startDate <= query.endDate, {
   message: 'Start date must be on or before end date.',
   path: ['startDate'],
@@ -53,6 +55,7 @@ export async function exportAnalysisWorkbook(request, response) {
       ownerId: request.authUserId,
       datasetId: request.params.datasetId,
       query: parsed.data,
+      filters: parseFilterSpec(parsed.data.filters),
       output,
     });
     if (!found) throw notFoundError();

@@ -4,6 +4,13 @@ import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { answerDatasetQuestion } from './analysisService.js';
 import { buildVisualIqDashboard, dateValue } from './visualiq.service.js';
+import { loadQueryContext } from './datasetQuery.service.js';
+import {
+  createFilterPredicate,
+  describeFilterSpec,
+  isFilterSpecActive,
+  validateFilterSpecForDataset,
+} from './filterEngine.js';
 
 const brandBlue = '173B78';
 
@@ -74,17 +81,22 @@ function buildQualityFollowUps(summary, columns) {
   return followUps;
 }
 
-export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, output }) {
-  const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns rowCount profilingSummary healthScore scoreBreakdown columnMetadata insights profiledAt createdAt')
-    .lean();
-  if (!dataset) return false;
+export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, filters = null, output }) {
+  const queryContext = await loadQueryContext({ ownerId, datasetId });
+  if (!queryContext) return false;
+  const dataset = queryContext.dataset;
+  const filterSpec = validateFilterSpecForDataset(
+    filters || { logic: 'and', conditions: [] },
+    queryContext.columnTypes,
+  );
+  const filterPredicate = createFilterPredicate({ columnTypes: queryContext.columnTypes, spec: filterSpec });
+  const filterSummary = describeFilterSpec(filterSpec, queryContext.columnTypes);
   if (!dataset.profiledAt || !dataset.profilingSummary) {
     const error = new Error('Dataset profile is unavailable. Run profiling first.');
     error.statusCode = 409;
     throw error;
   }
-  const dashboard = await buildVisualIqDashboard({ ownerId, datasetId, query });
+  const dashboard = await buildVisualIqDashboard({ ownerId, datasetId, query, filters: filterSpec });
   const insights = await Promise.all(insightQuestions(dashboard)
     .map((question) => answerDatasetQuestion({ ownerId, datasetId, question })));
   const workbook = new ExcelJS.Workbook();
@@ -94,16 +106,26 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
   workbook.title = `${dataset.name} analysis report`;
 
   const summary = dataset.profilingSummary;
-  const period = dashboard.selectedColumns.startDate || dashboard.selectedColumns.endDate
+  const datePeriod = dashboard.selectedColumns.startDate || dashboard.selectedColumns.endDate
     ? `${dashboard.selectedColumns.startDate || 'earliest'} to ${dashboard.selectedColumns.endDate || 'latest'} (${dashboard.selectedColumns.dateColumn})`
     : 'Full dataset';
+  const period = filterSummary.length
+    ? `${datePeriod} · Filters: ${filterSummary.join('; ')}`
+    : datePeriod;
+  const filteredScope = isFilterSpecActive(filterSpec)
+    || Boolean(dashboard.selectedColumns.startDate || dashboard.selectedColumns.endDate);
 
   const executive = addReportSheet(workbook, 'Executive Summary', 6);
   executive.addRow(['VOZINSIGHT ANALYSIS REPORT', dataset.name]);
   executive.addRow(['A VozLook Studios Product', 'Imagine. Design. Build. Impact.']);
   executive.addRow(['Generated at', new Date().toISOString()]);
   executive.addRow(['Reporting period', period]);
-  executive.addRow(['Profile and data quality scope', 'Full dataset']);
+  executive.addRow([
+    'Profile and data quality scope',
+    filteredScope
+      ? `Filtered view (${dashboard.scope.filteredRows} of ${dataset.rowCount} rows); profile and quality metrics describe the complete dataset`
+      : 'Full dataset',
+  ]);
   configureSheet(executive, ['Measure', 'Result'], 6);
   executive.getColumn(1).width = 32;
   executive.getColumn(2).width = 44;
@@ -259,6 +281,7 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, outp
   try {
     for await (const document of cursor) {
       const row = document.rowData || {};
+      if (isFilterSpecActive(filterSpec) && !filterPredicate(row)) continue;
       if (query.startDate || query.endDate) {
         const rowDate = dateValue(row[dashboard.selectedColumns.dateColumn]);
         if (!rowDate || rowDate < start || rowDate > end) continue;

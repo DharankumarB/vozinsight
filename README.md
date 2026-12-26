@@ -18,7 +18,8 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 - **DataCore Profiling:** Type detection, numeric distributions and outliers, categorical frequencies, date ranges/trends, duplicate/missing analysis, and a weighted **Data Health Score** (0–100).
 - **VisualIQ Dashboard:** Dataset-driven KPIs and applicable category, time-trend, histogram, pie, category-comparison, and scatter charts.
 - **InsightAI:** Dataset-aware natural-language question answering computed directly from stored dataset rows. It supports dynamic columns, filtering, aggregation, ranking, record retrieval, and follow-up context without sending entire datasets to an external AI service.
-- **Reports & Export:** Print-to-PDF report layout, a formatted multi-sheet XLSX analysis report, processed analysis CSV, and a separate streaming original-data CSV export.
+- **Reports & Export:** Print-to-PDF report layout, a formatted multi-sheet XLSX analysis report, processed analysis CSV, and background CSV/XLSX/PDF exports across filtered, selected, complete-dataset, and current-page scopes.
+- **Excel-Style Filtering Engine:** Per-column filter dropdowns with type-aware operators, unique-value selection, multi-condition AND/OR logic, removable filter chips, multi-column sorting, and backend filtering before sorting and pagination — shared by Dataset Preview, VisualIQ, InsightAI, and every export.
 - **Date Filtering:** Date-range filters apply to VisualIQ report calculations and workbook KPIs when a profiled date column is available.
 
 ---
@@ -26,11 +27,12 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 ## 3. Main Features
 
 - **Account Management:** Registration, login, session persistence (`/api/auth/me`), and logout.
-- **Dataset Explorer:** Paginated dataset list (10 per page), debounced name search, sorting (`createdAt` / `name`), and paginated row preview (20 per page).
+- **Dataset Explorer:** Paginated dataset list (10 per page), debounced name search, sorting (`createdAt` / `name`), paginated row preview (20 per page), per-column filters, Excel-style value pickers, multi-condition AND/OR filters, multi-column sorting, and a column-selection menu.
+- **Export Menu:** Filtered records, selected records, complete dataset, current visible table, and professional PDF reports in CSV, XLSX, and PDF, with live progress and background processing for large datasets.
 - **DataCore Profiling:** Column-level statistics (min, max, mean, median, standard deviation, IQR outliers, distributions, unique count, and category frequencies), quality issues, and saved findings.
 - **VisualIQ Analytics:** Dynamic metric, category, and date selectors; KPI cards; Bar, Line, Pie, Histogram, category-comparison, and paired-numeric Scatter charts when applicable.
 - **InsightAI Question Engine:** Deterministic pattern matching for totals, averages, highest/lowest categories, top 5 categories, and lowest/highest time periods.
-- **Report & Export:** Print-ready report view (`DatasetReport`), original CSV export (`/api/datasets/:datasetId/export`), and streamed XLSX analysis report (`/api/datasets/:datasetId/report.xlsx`).
+- **Report & Export:** Print-ready report view (`DatasetReport`), original CSV export (`/api/datasets/:datasetId/export`), streamed XLSX analysis report (`/api/datasets/:datasetId/report.xlsx`), and asynchronous export jobs (`/api/datasets/:datasetId/exports`) for filtered/selected/complete/current-page CSV, XLSX, and PDF output.
 
 ---
 
@@ -73,7 +75,7 @@ See [docs/architecture.md](docs/architecture.md) for the full architecture expla
 vozinsight/
 ├── client/                     # React + Vite frontend workspace
 │   ├── src/
-│   │   ├── components/         # ProtectedRoute, PublicOnlyRoute
+│   │   ├── components/         # ProtectedRoute, PublicOnlyRoute, FilterBar, ColumnFilterMenu, ExportMenu, shared filterEngine
 │   │   ├── context/            # AuthContext
 │   │   ├── layouts/            # AuthLayout, DashboardLayout
 │   │   ├── pages/              # Login, Register, Dashboard, DatasetProfile, VisualIqDashboard, AskDataset, DatasetReport
@@ -86,7 +88,7 @@ vozinsight/
 │   │   ├── middleware/         # auth, error, requireAllowedOrigin
 │   │   ├── models/             # User, Dataset, DatasetRow
 │   │   ├── routes/             # auth.routes.js, dataset.routes.js
-│   │   ├── services/           # profiling, visualiq, questionMatcher, analysisService, csvExport, etc.
+│   │   ├── services/           # filterEngine, datasetQuery, export service/writers/jobs, profiling, visualiq, questionMatcher, analysisService, csvExport, etc.
 │   │   ├── utils/              # auth.js, dataset.constants.js
 │   │   ├── validators/         # auth.validators.js
 │   │   ├── app.js              # Express app configuration
@@ -115,11 +117,11 @@ All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-docum
 
 - **Health:** `GET /api/health`
 - **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
-- **Datasets:** `POST /api/datasets/workbook-sheets`, `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/:datasetId`, `GET /api/datasets/:datasetId/rows`, `DELETE /api/datasets/:datasetId`
+- **Datasets:** `POST /api/datasets/workbook-sheets`, `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/:datasetId`, `GET /api/datasets/:datasetId/rows`, `GET /api/datasets/:datasetId/columns`, `GET /api/datasets/:datasetId/columns/:column/values`, `DELETE /api/datasets/:datasetId`
 - **Profiling:** `GET /api/datasets/:datasetId/profile`, `GET /api/datasets/:datasetId/quality`, `POST /api/datasets/:datasetId/profile`
 - **VisualIQ:** `GET /api/datasets/:datasetId/dashboard`
 - **InsightAI:** `POST /api/datasets/:datasetId/ask`
-- **Export:** `GET /api/datasets/:datasetId/export`
+- **Export:** `GET /api/datasets/:datasetId/export` (direct CSV/XLSX/PDF), `POST /api/datasets/:datasetId/exports`, `GET /api/datasets/:datasetId/exports/:jobId`, `GET /api/datasets/:datasetId/exports/:jobId/download`, `DELETE /api/datasets/:datasetId/exports/:jobId`
 
 ---
 
@@ -129,7 +131,7 @@ All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-docum
 - **JWT Cookies:** Signed with `JWT_SECRET` (minimum 32 characters required at startup), stored in `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production).
 - **CSRF / Origin Protection:** `requireAllowedOrigin` validates `Origin`/`Referer` on state-changing requests; CORS is restricted to `CLIENT_ORIGIN` with `credentials: true`.
 - **Rate Limiting:** Applied to registration (5/15m), login (10/15m), dataset uploads (10/15m), InsightAI questions (30/15m), and dataset exports (20/15m).
-- **Owner Scoping:** Every dataset, row, profile, dashboard, question, and export query filters by `ownerId === request.user.id`.
+- **Owner Scoping:** Every dataset, row, profile, dashboard, question, column facet, and export query filters by `ownerId === request.user.id`; export jobs are bound to both the owner and the dataset, so a job ID from another account or dataset returns `404`.
 
 ---
 
@@ -160,7 +162,20 @@ InsightAI (`questionMatcher.js` + `analysisService.js`) dynamically maps natural
 
 ---
 
-## 13. Dataset Upload & Report Export Details
+## 13. Filtering & Export Engine Details
+
+All filtering, sorting, pagination, and export selection run on the backend against stored `DatasetRow` documents — the browser never downloads the whole dataset.
+
+- **Shared contract:** `server/src/services/filterEngine.js` defines the column-type operator matrix, validates filter/sort specs, and builds the comparison predicates. `client/src/components/filterEngine.js` mirrors the contract so the UI can render operators, chips, and sort state without duplicating rules.
+- **Query pipeline:** `server/src/services/datasetQuery.service.js` loads the owned dataset, resolves column types from profiling metadata, then applies filters → sort → pagination. Filtered counts are returned alongside the page so the UI can show "X of Y records".
+- **Dataset Preview:** Per-column dropdowns offer type-aware operators plus Excel-style unique-value lists (search, Select All, Deselect All, multi-select, counts). Multiple conditions per column combine with AND/OR, individual conditions can be removed, and active filters appear as removable chips.
+- **Sorting:** Numeric columns sort by numeric value, dates by normalized date, and text alphabetically; blank cells always sort last, and up to five columns can be sorted together.
+- **Exports:** The export menu offers filtered records, selected records, the complete dataset, the current visible table, and professional PDF reports in CSV, XLSX, and PDF. CSV/XLSX/PDF preserve types, dates, numeric precision, and headers; exports stream from MongoDB and run as background jobs with progress polling, expiring after 30 minutes.
+- **Filtered vs complete:** VisualIQ and exports report the active scope and compare filtered statistics against complete-dataset statistics so the difference is explicit.
+
+---
+
+## 14. Dataset Upload & Report Export Details
 
 - **Upload:** Multipart `POST /api/datasets` (`file` + optional `name` and `worksheet`). Accepts CSV, `.xlsx`, and legacy `.xls`; blank and duplicate headers are normalized without dropping row values. For workbooks, `POST /api/datasets/workbook-sheets` lists worksheets so the user can select one before upload.
 - **Original export:** `GET /api/datasets/:datasetId/export` streams rows from MongoDB in `rowIndex` order, escapes RFC-4180 CSV fields, and neutralizes spreadsheet formula injection.
@@ -170,7 +185,7 @@ InsightAI (`questionMatcher.js` + `analysisService.js`) dynamically maps natural
 
 ---
 
-## 14. Installation Instructions
+## 15. Installation Instructions
 
 ```bash
 # 1. Clone the repository
@@ -191,7 +206,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 
 ---
 
-## 15. Environment Variable Documentation
+## 16. Environment Variable Documentation
 
 | Variable | Required | Default / Example | Description |
 | :--- | :--- | :--- | :--- |
@@ -205,7 +220,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 
 ---
 
-## 16. Frontend & Backend Startup Commands
+## 17. Frontend & Backend Startup Commands
 
 ```bash
 # Run both client (localhost:5173) and server (localhost:5000) in development
@@ -220,7 +235,7 @@ npm start
 
 ---
 
-## 17. Testing Instructions & Actual Results
+## 18. Testing Instructions & Actual Results
 
 ```bash
 # Run all tests (server + client)
@@ -237,16 +252,17 @@ See [docs/testing.md](docs/testing.md) for the full test breakdown and actual ob
 
 ---
 
-## 18. Known Limitations
+## 19. Known Limitations
 
-- **Synchronous, In-Memory Processing:** Upload parsing and profiling are synchronous; profiling and VisualIQ load owned `DatasetRow` documents into server memory. Uploads are bounded by 10 MiB, 100,000 rows, and 200 columns, but large valid uploads can still exceed serverless request-duration limits. No asynchronous job queue is implemented; production/serverless suitability needs load and deployment verification.
+- **Synchronous, In-Memory Processing:** Upload parsing and profiling are synchronous; profiling and VisualIQ load owned `DatasetRow` documents into server memory. Uploads are bounded by 10 MiB, 100,000 rows, and 200 columns, but large valid uploads can still exceed serverless request-duration limits. Exports are processed asynchronously in memory (single-instance job store), so multi-instance deployments need a shared queue/store; production/serverless suitability needs load and deployment verification.
 - **Date & Number Parsing:** Numeric detection does not infer currency symbols or locale-specific separators; ambiguous slash dates (`MM/DD/YYYY` vs `DD/MM/YYYY`) default to month-first when both components are $\le 12$.
-- **Category Filter Cap:** VisualIQ category filter choices are capped at 100 distinct values.
+- **Value Facet Caps:** Excel-style value pickers scan up to 5,000 distinct values per column and page through 200 at a time; the category filter in VisualIQ remains capped at 100 distinct values.
+- **Export Job Lifetime:** Background export jobs and their temporary files live in the API process and expire after 30 minutes (500 jobs maximum). Restarting the API discards pending jobs.
 - **Deterministic InsightAI:** Supports structured analytical patterns only; does not answer open-ended generative queries.
 
 ---
 
-## 19. Future Roadmap
+## 20. Future Roadmap
 
 - MongoDB aggregation pipelines for large-scale VisualIQ and DataCore workloads.
 - Background job queue for asynchronous profiling of large datasets.
@@ -255,7 +271,7 @@ See [docs/testing.md](docs/testing.md) for the full test breakdown and actual ob
 
 ---
 
-## 20. Attribution
+## 21. Attribution
 
 **VOZINSIGHT** — *Turn Data Into Decisions.*  
 Prepared for **Frigga Cloud Software Developer Intern** assessment submission.

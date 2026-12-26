@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { answerDatasetQuestion } from '../services/analysisService.js';
+import { parseFilterSpec } from '../services/filterEngine.js';
 
 const questionSchema = z.object({
   question: z.string().trim().min(1).max(300),
@@ -8,6 +9,7 @@ const questionSchema = z.object({
     question: z.string().trim().max(300).optional(),
     result: z.unknown().optional(),
   }).strict()).max(10).optional(),
+  filters: z.unknown().optional(),
 }).strict();
 
 function validationError(error) {
@@ -34,6 +36,7 @@ export async function askDatasetQuestion(request, response) {
     datasetId: request.params.datasetId,
     question: parsed.data.question,
     context: parsed.data.context || [],
+    filters: parseFilterSpec(parsed.data.filters),
   });
   if (!data) throw notFoundError();
 

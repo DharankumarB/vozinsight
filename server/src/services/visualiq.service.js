@@ -1,6 +1,13 @@
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { parseDateValue } from '../utils/date.js';
+import {
+  createFilterPredicate,
+  describeFilterSpec,
+  isFilterSpecActive,
+  resolveColumnTypes,
+  validateFilterSpecForDataset,
+} from './filterEngine.js';
 
 const FILTER_VALUE_LIMIT = 100;
 const CATEGORY_CHART_LIMIT = 10;
@@ -180,7 +187,7 @@ function validateSelection(dataset, query) {
   };
 }
 
-export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} }) {
+export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, filters = null }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
     .select('name originalFileName rowCount columns status healthScore profiledAt columnMetadata')
     .lean();
@@ -191,6 +198,10 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
 
   const selected = validateSelection(dataset, query);
   const columnMetadata = dataset.columnMetadata;
+  const columnTypes = resolveColumnTypes(dataset);
+  const filterSpec = validateFilterSpecForDataset(filters || { logic: 'and', conditions: [] }, columnTypes);
+  const filterPredicate = createFilterPredicate({ columnTypes, spec: filterSpec });
+  const structuredFiltersActive = isFilterSpecActive(filterSpec);
   const categoryType = selected.categoryType;
   const comparisonMetric = selected.metric ? chooseComparisonMetric(columnMetadata, selected.metric) : null;
   const categoryCounts = new Map();
@@ -199,6 +210,9 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
   const trendSums = new Map();
   let includedRecordCount = 0;
   let dateRangeExcludedCount = 0;
+  let filterExcludedCount = 0;
+  let filteredMetricMin = Infinity;
+  let filteredMetricMax = -Infinity;
   let metricValueCount = 0;
   let total = 0;
   let totalIsFinite = true;
@@ -225,6 +239,10 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
         continue;
       }
     }
+    if (structuredFiltersActive && !filterPredicate(row)) {
+      filterExcludedCount += 1;
+      continue;
+    }
     const rowCategory = selected.category
       ? categoryValue(row[selected.category], categoryType)
       : null;
@@ -241,6 +259,8 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
     const numeric = selected.metric ? numericValue(row[selected.metric]) : null;
     if (numeric !== null) {
       metricValueCount += 1;
+      filteredMetricMin = Math.min(filteredMetricMin, numeric);
+      filteredMetricMax = Math.max(filteredMetricMax, numeric);
       if (totalIsFinite) {
         const nextTotal = total + numeric;
         if (Number.isFinite(nextTotal)) total = nextTotal;
@@ -352,6 +372,47 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {} })
       value: filterValue ?? null,
       availableValues: availableFilterValues,
       availableValuesTruncated: filterOptions.size > FILTER_VALUE_LIMIT,
+    },
+    filterState: {
+      active: structuredFiltersActive,
+      spec: filterSpec,
+      summary: describeFilterSpec(filterSpec, columnTypes),
+    },
+    scope: {
+      filtered: structuredFiltersActive
+        || Boolean(selected.startDate || selected.endDate)
+        || filterValue !== undefined,
+      totalRows: dataset.rowCount,
+      filteredRows: includedRecordCount,
+      excludedRows: Math.max(0, dataset.rowCount - includedRecordCount),
+      filterExcludedCount,
+      dateRangeExcludedCount,
+      filterSummary: describeFilterSpec(filterSpec, columnTypes),
+    },
+    statistics: {
+      filtered: {
+        rowCount: includedRecordCount,
+        metricName: selected.metric,
+        total: metricValueCount > 0 && totalIsFinite ? total : null,
+        average: metricValueCount > 0 && Number.isFinite(average) ? average : null,
+        minimum: filteredMetricMin === Infinity ? null : filteredMetricMin,
+        maximum: filteredMetricMax === -Infinity ? null : filteredMetricMax,
+        validMetricValues: metricValueCount,
+      },
+      complete: {
+        rowCount: dataset.rowCount,
+        metricName: selected.metric,
+        total: columnMetadata.find((column) => column.name === selected.metric)
+          ?.numericStatistics?.sum ?? null,
+        average: columnMetadata.find((column) => column.name === selected.metric)
+          ?.numericStatistics?.mean ?? null,
+        minimum: columnMetadata.find((column) => column.name === selected.metric)
+          ?.numericStatistics?.minimum ?? null,
+        maximum: columnMetadata.find((column) => column.name === selected.metric)
+          ?.numericStatistics?.maximum ?? null,
+        validMetricValues: columnMetadata.find((column) => column.name === selected.metric)
+          ?.numericStatistics?.count ?? 0,
+      },
     },
     emptyStates: {
       metric: selected.metric ? null : 'No eligible numeric metric column is available.',

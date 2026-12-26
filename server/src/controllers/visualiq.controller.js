@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { buildVisualIqDashboard } from '../services/visualiq.service.js';
+import { parseFilterSpec } from '../services/filterEngine.js';
 
 const dashboardQuerySchema = z.object({
   metric: z.string().trim().min(1).max(100).optional(),
@@ -10,6 +11,7 @@ const dashboardQuerySchema = z.object({
   filterValue: z.string().max(512).optional(),
   startDate: z.string().date().optional(),
   endDate: z.string().date().optional(),
+  filters: z.string().max(20000).optional(),
 });
 
 function validationError(error) {
@@ -35,6 +37,7 @@ export async function getVisualIqDashboard(request, response) {
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
     query: query.data,
+    filters: parseFilterSpec(query.data.filters),
   });
   if (!data) throw notFoundError();
 

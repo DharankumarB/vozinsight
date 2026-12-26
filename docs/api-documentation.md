@@ -1,7 +1,7 @@
 # VOZINSIGHT API Documentation
 
 **Base URL:** `http://localhost:5000/api` (or `/api` via Vite dev proxy)  
-**Authentication:** `HttpOnly`, `SameSite=Lax` JWT cookie (`token`).  
+**Authentication:** `HttpOnly`, `SameSite=Lax` JWT cookie (`vozinsight_token`).
 **Origin Protection:** State-changing requests (`POST`, `DELETE`) require a valid `Origin` or `Referer` matching `CLIENT_ORIGIN`.
 
 ---
@@ -84,9 +84,40 @@
 
 ### `GET /api/datasets/:datasetId/rows`
 - **Auth:** Required (`requireAuth`, owner-scoped)
-- **Query Params:** `page` (default `1`), `limit` (default `20`, max `100`).
-- **Response (`200 OK`):** `{ "success": true, "rows": [...], "pagination": { "page", "limit", "total", "totalPages" } }`.
-- **Errors:** `400` (invalid ID/params), `401` (unauthorized), `404` (not found).
+- **Query Params:**
+  - `page` (default `1`), `limit` (default `20`, max `100`)
+  - `search` (optional case-insensitive multi-term match across all columns)
+  - `filters` (optional JSON filter spec, max 20,000 chars — see [Filter Spec](#filter-spec))
+  - `sort` (optional JSON sort spec, max 4,000 chars, up to 5 columns)
+- **Response (`200 OK`):** `{ "success": true, "rows": [...], "pagination": { "page", "limit", "total", "totalPages", "filtered" }, "filters": { "spec", "summary", "active", "totalRows", "filteredRows" } }`.
+- **Filtering order:** filters → sort → pagination, all applied on the backend.
+- **Errors:** `400` (invalid ID/params/filter/sort), `401` (unauthorized), `404` (not found).
+
+### `GET /api/datasets/:datasetId/columns`
+- **Auth:** Required (`requireAuth`, owner-scoped)
+- **Response (`200 OK`):** `{ "success": true, "columns": [{ "name", "type", "uniqueCount", "missingCount" }] }` — used to render per-column filter operators and value pickers.
+
+### `GET /api/datasets/:datasetId/columns/:column/values`
+- **Auth:** Required (`requireAuth`, owner-scoped)
+- **Query Params:** `q` (optional search), `offset` (default `0`), `limit` (default `100`, max `200`), `filters` (optional JSON filter spec excluding this column)
+- **Response (`200 OK`):** `{ "success": true, "column", "type", "values": [{ "value", "count" }], "total", "offset", "limit", "hasMore" }` — Excel-style unique value selection, capped at 5,000 distinct values.
+- **Errors:** `400` (unknown column/filter), `401`, `404`.
+
+### Filter Spec
+
+A filter spec is a JSON object: `{ "logic": "and" | "or", "conditions": [ ... ] }`.
+
+| Type | Operators |
+| :--- | :--- |
+| `string` / `mixed` | `equals`, `notEquals`, `contains`, `notContains`, `startsWith`, `endsWith`, `in`, `notIn`, `isBlank`, `isNotBlank` |
+| `number` | `equals`, `notEquals`, `greaterThan`, `greaterThanOrEqual`, `lessThan`, `lessThanOrEqual`, `between`, `in`, `notIn`, `isBlank`, `isNotBlank` |
+| `date` | `equals`, `notEquals`, `before`, `after`, `between`, `in`, `notIn`, `isBlank`, `isNotBlank` |
+| `boolean` | `isTrue`, `isFalse`, `isBlank`, `isNotBlank` |
+| `empty` | `isBlank`, `isNotBlank` |
+
+A condition uses `{ "column", "operator", "value", "value2"?, "values"? }` (`value2` for `between`, `values` for `in`/`notIn`). Up to 50 conditions and 1,000 values per condition are accepted. Unknown columns, unsupported operators, invalid typed values, and reversed ranges return `400`.
+
+A sort spec is a JSON array of `{ "column", "direction": "asc" | "desc" }`, sorted numerically for numeric columns, by normalized date for date columns, and alphabetically for text, with blank cells last. At most 5 columns may be sorted.
 
 ### `DELETE /api/datasets/:datasetId`
 - **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
@@ -125,8 +156,9 @@
   - `period` (`day` | `month` | `year`, default `month`)
   - `filterValue` (optional exact category value)
   - `startDate` / `endDate` (`YYYY-MM-DD`; require a profiled date column)
-- **Response (`200 OK`):** Server-computed KPIs, category frequency and metric comparisons, time series, a numeric histogram, paired numeric samples for scatter plots when available, and dimension selectors.
-- **Errors:** `400` (invalid column selection or period), `401`, `404`.
+  - `filters` (optional JSON filter spec — see [Filter Spec](#filter-spec))
+- **Response (`200 OK`):** Server-computed KPIs, category frequency and metric comparisons, time series, a numeric histogram, paired numeric samples for scatter plots when available, dimension selectors, `scope` (filtered vs complete), and `statistics` comparing filtered and complete-dataset results.
+- **Errors:** `400` (invalid column selection, period, or filter), `401`, `404`.
 
 ---
 
@@ -134,9 +166,9 @@
 
 ### `POST /api/datasets/:datasetId/ask`
 - **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped, Rate limited: 30 requests / 15 min per IP)
-- **Body (JSON):** `{ "question": "string" }`
-- **Response (`200 OK`):** Deterministic analytical answer, matched pattern, computed values, and exclusion explanations.
-- **Errors:** `400` (empty/unsupported question), `401`, `404`, `429` (rate limit).
+- **Body (JSON):** `{ "question": "string", "filters"?: FilterSpec }`
+- **Response (`200 OK`):** Deterministic analytical answer, matched pattern, computed values, exclusion explanations, plus `calculation.filtered` / `calculation.filteredOutCount` when filters were applied.
+- **Errors:** `400` (empty/unsupported question or invalid filter), `401`, `404`, `429` (rate limit).
 
 ---
 
@@ -144,9 +176,36 @@
 
 ### `GET /api/datasets/:datasetId/export`
 - **Auth:** Required (`requireAuth`, owner-scoped, Rate limited: 20 requests / 15 min per IP)
-- **Query Params:** `format` (optional, must be `csv` if provided); optional `dateColumn` with `startDate` and/or `endDate` (`YYYY-MM-DD`) to export only rows in the selected range. A date column is required when a date bound is supplied.
-- **Response (`200 OK`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="<safe-name>.csv"`. Streams rows in `rowIndex` order with spreadsheet formula-injection neutralization.
-- **Errors:** `400` (unsupported format or invalid ID), `401`, `404`, `429` (rate limit).
+- **Query Params:**
+  - `format` (optional: `csv`, `xlsx`, `pdf`; default `csv`)
+  - `scope` (optional: `filtered` | `selected` | `all` | `visible`; default `filtered`)
+  - `filters` (optional JSON filter spec), `sort` (optional JSON sort spec), `columns` (optional comma-separated column names)
+  - `rowIds` (optional comma-separated row IDs for the `selected` scope)
+  - `dateColumn` with `startDate` and/or `endDate` (`YYYY-MM-DD`) to export only rows in the selected range
+  - `page` / `limit` (default `1000`, max `1000`) for the `visible` scope
+- **Response (`200 OK`):** `text/csv`, XLSX, or PDF with `Content-Disposition: attachment`. CSV uses CRLF, DD/MM/YYYY dates, formula-injection neutralization, and preserves types/precision; XLSX preserves numbers, dates, booleans, and text cells; PDF is a branded, paginated report.
+- **Errors:** `400` (unsupported format/scope, invalid filter/sort/columns/IDs), `401`, `404`, `429` (rate limit).
+
+### `POST /api/datasets/:datasetId/exports`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped, Rate limited: 20 requests / 15 min per IP)
+- **Body (JSON):** `{ "format": "csv" | "xlsx" | "pdf", "scope": "filtered" | "selected" | "all" | "visible", "filters"?: FilterSpec, "sort"?: SortSpec, "columns"?: string[], "rowIds"?: string[], "page"?: number, "limit"?: number }`
+- **Response (`202 Accepted`):** `{ "success": true, "job": { "id", "status": "queued", "progress", "processedRows", "totalRows", "format", "scope", "createdAt", "expiresAt" } }` — the export is processed in the background so large datasets never block the request.
+- **Errors:** `400` (invalid body/format/scope/filter/sort), `401`, `404` (not found or not owned), `429` (rate limit).
+
+### `GET /api/datasets/:datasetId/exports/:jobId`
+- **Auth:** Required (`requireAuth`, owner-scoped)
+- **Response (`200 OK`):** Job status (`queued` | `processing` | `completed` | `failed`), `progress` (0–100), `processedRows`, `totalRows`, `filename`, `error`, `downloadUrl` when complete.
+- **Errors:** `401`, `404` (job not found, expired, or belongs to another dataset/user).
+
+### `GET /api/datasets/:datasetId/exports/:jobId/download`
+- **Auth:** Required (`requireAuth`, owner-scoped)
+- **Response (`200 OK`):** The generated file stream with `Content-Disposition: attachment`.
+- **Errors:** `401`, `404`, `409` (job not completed).
+
+### `DELETE /api/datasets/:datasetId/exports/:jobId`
+- **Auth:** Required (`requireAuth`, `requireAllowedOrigin`, owner-scoped)
+- **Response (`200 OK`):** Removes the job and its temporary file. Jobs expire automatically after 30 minutes.
+- **Errors:** `401`, `404`.
 
 ### `GET /api/datasets/:datasetId/report.xlsx`
 - **Auth:** Required (`requireAuth`, owner-scoped, rate limited).

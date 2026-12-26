@@ -92,6 +92,22 @@ describe('DatasetProfile', () => {
       if (path === '/datasets/dataset-1/profile') {
         return Promise.resolve({ data: { profile } });
       }
+      if (path === '/datasets/dataset-1/columns') {
+        return Promise.resolve({
+          data: {
+            columns: [
+              { name: 'quantity', type: 'number', uniqueCount: 2, missingCount: 0 },
+              { name: 'amount', type: 'mixed', uniqueCount: 1, missingCount: 1 },
+            ],
+          },
+        });
+      }
+      if (path === '/datasets/dataset-1/exports/job-1/download') {
+        return Promise.resolve({
+          data: new Blob(['quantity,amount\r\n']),
+          headers: { 'content-disposition': 'attachment; filename="inventory.csv"' },
+        });
+      }
       if (path === '/datasets/dataset-1/rows') {
         return Promise.resolve({
           data: {
@@ -120,26 +136,43 @@ describe('DatasetProfile', () => {
     expect(screen.getByText(/1 missing cells/)).toBeTruthy();
   });
 
-  it('exports the original CSV and displays export errors', async () => {
-    downloadDatasetCsv.mockRejectedValueOnce({
+  it('exports the filtered CSV through the background export job and displays errors', async () => {
+    api.post.mockRejectedValueOnce({
       response: { data: { message: 'Export unavailable.' } },
     });
     renderProfilePage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('button', { name: /CSV/ }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('Export unavailable.');
-    expect(downloadDatasetCsv).toHaveBeenCalledWith('dataset-1');
+    expect(api.post).toHaveBeenCalledWith(
+      '/datasets/dataset-1/exports',
+      expect.objectContaining({ format: 'csv', scope: 'filtered' }),
+      expect.anything(),
+    );
   });
 
   it('starts a CSV download from the dataset profile', async () => {
-    downloadDatasetCsv.mockResolvedValueOnce(undefined);
+    api.post.mockResolvedValueOnce({
+      data: {
+        job: {
+          id: 'job-1',
+          status: 'completed',
+          progress: 100,
+          processedRows: 2,
+          totalRows: 2,
+          filename: 'inventory.csv',
+        },
+      },
+    });
     renderProfilePage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('button', { name: /CSV/ }));
 
     await waitFor(() => {
-      expect(downloadDatasetCsv).toHaveBeenCalledWith('dataset-1');
+      expect(api.get).toHaveBeenCalledWith('/datasets/dataset-1/exports/job-1/download', expect.anything());
     });
   });
 
@@ -147,6 +180,22 @@ describe('DatasetProfile', () => {
     api.get.mockImplementation((path) => {
       if (path === '/datasets/dataset-1') {
         return Promise.resolve({ data: { dataset } });
+      }
+      if (path === '/datasets/dataset-1/columns') {
+        return Promise.resolve({
+          data: {
+            columns: [
+              { name: 'quantity', type: 'number', uniqueCount: 2, missingCount: 0 },
+              { name: 'amount', type: 'mixed', uniqueCount: 1, missingCount: 1 },
+            ],
+          },
+        });
+      }
+      if (path === '/datasets/dataset-1/exports/job-1/download') {
+        return Promise.resolve({
+          data: new Blob(['quantity,amount\r\n']),
+          headers: { 'content-disposition': 'attachment; filename="inventory.csv"' },
+        });
       }
       if (path === '/datasets/dataset-1/rows') {
         return Promise.resolve({ data: { rows: [], pagination: { page: 1, limit: 20, total: 0, pages: 0 } } });

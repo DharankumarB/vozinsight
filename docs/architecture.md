@@ -17,7 +17,7 @@ flowchart TD
     Express["Express 5 API Server (localhost:5000)"]
     AuthMW["Auth & Origin Middleware (JWT Cookie + CORS + Rate Limiter)"]
     Controllers["Controllers (Auth, Dataset, Profiling, VisualIQ, Analysis, Export)"]
-    Services["Domain Services (DataCore, VisualIQ, QuestionMatcher, Analysis, CsvExport)"]
+    Services["Domain Services (FilterEngine, DatasetQuery, Export, DataCore, VisualIQ, QuestionMatcher, Analysis)"]
     MongoDB["MongoDB (Users, Datasets, DatasetRows)"]
 
     Browser -->|"Same-origin /api/*"| ViteProxy
@@ -48,7 +48,7 @@ flowchart TD
 - **Middleware:**
   - `requireAllowedOrigin`: Enforces `Origin` / `Referer` checks on state-changing requests.
   - `requireAuth`: Verifies the JWT from the `HttpOnly` cookie and attaches `request.user`.
-  - `express-rate-limit`: Protects `/api/auth/register` (5/15m), `/api/auth/login` (10/15m), `POST /api/datasets` (10/15m), `POST /api/datasets/:datasetId/ask` (30/15m), and `GET /api/datasets/:datasetId/export` (20/15m).
+  - `express-rate-limit`: Protects `/api/auth/register` (5/15m), `/api/auth/login` (10/15m), `POST /api/datasets` (10/15m), `POST /api/datasets/:datasetId/ask` (30/15m), and export creation (`POST /api/datasets/:datasetId/exports` and `GET /api/datasets/:datasetId/export`, 20/15m).
   - `errorHandler` & `notFoundHandler`: Standardized JSON error responses without leaking stack traces in production.
 
 ---
@@ -102,18 +102,18 @@ Three Mongoose models store all application data:
 
 ## 8. Dashboard Analytics Pipeline (VisualIQ)
 
-- `GET /api/datasets/:datasetId/dashboard` accepts `metric`, `category`, `date`, `period` (`day` | `month` | `year`), and optional `categoryFilter`.
-- `visualiq.service.js` validates requested columns against saved DataCore `columnMetadata`, loads owned `DatasetRow` documents on the server, applies optional exact category filtering, and computes:
+- `GET /api/datasets/:datasetId/dashboard` accepts `metric`, `category`, `dateColumn`, `period` (`day` | `month` | `year`), optional `filterValue` category filtering, optional `startDate`/`endDate`, and an optional JSON `filters` spec from the shared filter engine.
+- `visualiq.service.js` validates requested columns against saved DataCore `columnMetadata`, loads owned `DatasetRow` documents on the server, applies category/date/filter predicates during the cursor scan, and computes:
   - **KPIs:** Total, Average, Valid Metric Count, Filtered Record Count.
   - **Category Breakdown:** Frequency counts (top 9 + `Other`, max 10 bars).
   - **Time Series:** Metric sums grouped by UTC `day`, `month`, or `year`, sorted chronologically.
-- Only aggregated summaries and chart series are sent to the browser.
+- Only aggregated summaries and chart series are sent to the browser, alongside `scope` (filtered vs complete) and `statistics` comparing filtered and complete-dataset results.
 
 ---
 
 ## 9. Deterministic Question Engine (InsightAI)
 
-- `POST /api/datasets/:datasetId/ask` accepts `{ question }`.
+- `POST /api/datasets/:datasetId/ask` accepts `{ question, filters? }`; when filters are supplied, the row cursor drops non-matching rows before calculation and reports `calculation.filtered` / `calculation.filteredOutCount`.
 - `questionMatcher.js` parses the natural-language question against strict deterministic patterns (no external LLM or AI API):
   - Total / sum of a metric
   - Average / mean of a metric
@@ -127,5 +127,18 @@ Three Mongoose models store all application data:
 ## 10. Report & Export Pipeline
 
 - **Print-Ready Report:** `DatasetReport.jsx` reuses the owner-scoped DataCore profile, VisualIQ dashboard, and InsightAI endpoints to render a structured, print-friendly executive report.
-- **Streaming CSV Export:** `GET /api/datasets/:datasetId/export` (`export.controller.js` + `csvExport.service.js`) streams `DatasetRow` documents from MongoDB in `rowIndex` order using a cursor, sanitizes cells against spreadsheet formula injection (prefixing leading `=`, `+`, `-`, `@`, `\t`, `\r` with `'`), and streams RFC-4180 CSV with `Content-Disposition: attachment`.
+- **Direct Export:** `GET /api/datasets/:datasetId/export` (`export.controller.js` + `export.service.js`) supports `format=csv|xlsx|pdf`, `scope=filtered|selected|all|visible`, JSON `filters`/`sort`, an explicit `columns` list, and `rowIds` for selected records. CSV sanitizes cells against spreadsheet formula injection (prefixing leading `=`, `+`, `-`, `@`, `\t`, `\r` with `'`), formats dates as DD/MM/YYYY, and preserves numeric precision; XLSX writes typed cells with a frozen header, autofilter, and `yyyy-mm-dd` date format; PDF renders a branded, paginated report with filter summary and numeric statistics.
+- **Background Export Jobs:** `POST /api/datasets/:datasetId/exports` creates a job that runs on `setImmediate`, so large exports never block the request. `GET /api/datasets/:datasetId/exports/:jobId` returns status/progress (`queued` → `processing` → `completed`/`failed`), `.../download` streams the generated file, and `DELETE ...` removes it. Jobs and temporary files expire after 30 minutes; the job store keeps at most 500 jobs in the API process.
 - **XLSX Analysis Export:** `GET /api/datasets/:datasetId/report.xlsx` generates branded executive, overview, numeric, categorical, quality, findings, data-quality follow-up, trends, and processed-data worksheets. Follow-ups are derived only from measured quality flags. Optional date bounds filter VisualIQ metrics/trends and processed rows; saved quality profiles and InsightAI remain full-dataset scope and are labelled.
+---
+
+## 11. Shared Filtering & Query Engine
+
+VozInsight uses one backend contract for every dataset view and export, so filtering behaviour cannot drift between Dataset Preview, VisualIQ, InsightAI, and reports.
+
+1. **`filterEngine.js`** defines the column-type operator matrix (`string`, `number`, `date`, `boolean`, `mixed`, `empty`), normalizes filter and sort specs, validates them against a dataset's columns, and builds comparison predicates. Numeric comparisons use parsed numbers, date comparisons use normalized calendar days, text comparisons are case-insensitive, and blank cells always sort last.
+2. **`datasetQuery.service.js`** loads the owner-scoped dataset, resolves column types from saved profiling metadata, and runs the pipeline **filters → sort → pagination**. Unfiltered page requests use a direct `skip`/`limit` fast path; filtered or sorted requests collect row references, apply predicates, sort, then paginate. `streamDatasetRows` yields the same ordered results for exports, and `getColumnValueFacets` powers Excel-style unique-value lists with search and paging.
+3. **`client/src/components/filterEngine.js`** mirrors the operator matrix and spec helpers for the UI, while `FilterBar.jsx`, `ColumnFilterMenu.jsx`, and `ExportMenu.jsx` render per-column dropdowns, multi-condition AND/OR chips, sortable headers, and export scopes.
+4. **`export.service.js` + `exportWriters.js` + `exportJob.store.js`** turn the same resolved rows into CSV, XLSX, or PDF files, either streamed directly or queued as a background job with progress reporting.
+
+Ownership is enforced at the query boundary: `loadQueryContext` requires `{ _id, ownerId }`, and every facet, page, export plan, and job lookup is scoped to the authenticated owner and dataset.

@@ -86,13 +86,16 @@ export function downloadAnalysisCsv(report) {
   window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
 }
 
-export async function downloadAnalysisWorkbook(datasetId, dashboard) {
+export async function downloadAnalysisWorkbook(datasetId, dashboard, filters = null) {
   const selected = dashboard.selectedColumns;
   const params = {
     ...(selected.startDate ? { startDate: selected.startDate } : {}),
     ...(selected.endDate ? { endDate: selected.endDate } : {}),
     ...(selected.dateRangeApplied && selected.dateColumn ? { dateColumn: selected.dateColumn } : {}),
     period: selected.period || 'month',
+    ...(filters && Array.isArray(filters.conditions) && filters.conditions.length > 0
+      ? { filters: JSON.stringify(filters) }
+      : {}),
   };
   const response = await api.get(`/datasets/${datasetId}/report.xlsx`, {
     params,

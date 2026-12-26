@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, Funnel, Search, X } from 'lucide-react';
 import api from '../services/api.js';
-import { downloadDatasetCsv } from '../services/datasetExport.js';
+import { buildRowsParams, fetchDatasetColumns } from '../services/filterApi.js';
+import {
+  createEmptyFilterSpec,
+  nextSortState,
+  sortDirection,
+} from '../components/filterEngine.js';
+import FilterBar from '../components/FilterBar.jsx';
+import ColumnFilterMenu from '../components/ColumnFilterMenu.jsx';
+import ExportMenu from '../components/ExportMenu.jsx';
 
 function formatValue(value) {
   if (value === null || value === undefined) return 'Unavailable';
@@ -98,12 +107,18 @@ export default function DatasetProfile() {
   const [rowPage, setRowPage] = useState(1);
   const [rowPagination, setRowPagination] = useState({ page: 1, limit: 20, total: 0, pages: 0 });
   const [profiling, setProfiling] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState('');
   const [error, setError] = useState('');
   const [needsProfile, setNeedsProfile] = useState(false);
   const [rowSearch, setRowSearch] = useState('');
   const [debouncedRowSearch, setDebouncedRowSearch] = useState('');
+  const [columns, setColumns] = useState([]);
+  const [columnsError, setColumnsError] = useState('');
+  const [filters, setFilters] = useState(createEmptyFilterSpec());
+  const [sort, setSort] = useState([]);
+  const [visibleColumns, setVisibleColumns] = useState([]);
+  const [selectedRowIds, setSelectedRowIds] = useState([]);
+  const [openFilterColumn, setOpenFilterColumn] = useState(null);
+  const [columnMenuOpen, setColumnMenuOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -142,12 +157,34 @@ export default function DatasetProfile() {
     loadProfile();
   }, [loadProfile]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setColumnsError('');
+    fetchDatasetColumns(datasetId)
+      .then((nextColumns) => {
+        if (cancelled) return;
+        setColumns(nextColumns);
+        setVisibleColumns(nextColumns.map((column) => column.name));
+      })
+      .catch((requestError) => {
+        if (cancelled) return;
+        setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
+      });
+    return () => { cancelled = true; };
+  }, [datasetId]);
+
   const loadRows = useCallback(async () => {
     setRowsLoading(true);
     setRowsError('');
     try {
       const { data } = await api.get(`/datasets/${datasetId}/rows`, {
-        params: { page: rowPage, limit: 20, ...(debouncedRowSearch ? { search: debouncedRowSearch } : {}) },
+        params: buildRowsParams({
+          page: rowPage,
+          limit: 20,
+          search: debouncedRowSearch,
+          filters,
+          sort,
+        }),
       });
       setRows(data.rows);
       setRowPagination(data.pagination);
@@ -156,7 +193,11 @@ export default function DatasetProfile() {
     } finally {
       setRowsLoading(false);
     }
-  }, [datasetId, rowPage, debouncedRowSearch]);
+  }, [datasetId, rowPage, debouncedRowSearch, filters, sort]);
+
+  useEffect(() => {
+    setSelectedRowIds([]);
+  }, [datasetId, rowPage, debouncedRowSearch, filters, sort]);
 
   useEffect(() => {
     loadRows();
@@ -181,18 +222,11 @@ export default function DatasetProfile() {
     }
   }
 
-  async function handleExport() {
-    setExporting(true);
-    setExportError('');
-    try {
-      if (debouncedRowSearch) await downloadDatasetCsv(datasetId, { search: debouncedRowSearch });
-      else await downloadDatasetCsv(datasetId);
-    } catch (requestError) {
-      setExportError(requestError.response?.data?.message || 'Could not export this dataset.');
-    } finally {
-      setExporting(false);
-    }
-  }
+  const columnsByName = useMemo(
+    () => Object.fromEntries(columns.map((column) => [column.name, column])),
+    [columns],
+  );
+  const tableColumns = visibleColumns.length > 0 ? visibleColumns : (dataset?.columns || []);
 
   if (loading) {
     return <div className="profile-feedback" role="status">Loading dataset profile…</div>;
@@ -234,8 +268,8 @@ export default function DatasetProfile() {
     );
   }
 
-  const { summary, columns, scoreBreakdown, healthScore } = profile;
-  const missingColumns = columns.filter((column) => column.missingCount > 0);
+  const { summary, columns: profileColumns, scoreBreakdown, healthScore } = profile;
+  const missingColumns = profileColumns.filter((column) => column.missingCount > 0);
   const totalPages = Math.max(rowPagination.pages, 1);
 
   return (
@@ -250,16 +284,20 @@ export default function DatasetProfile() {
         <div className="profile-heading-actions">
           <Link className="secondary-button" to={`/datasets/${datasetId}/ask`}>Ask InsightAI</Link>
           <Link className="secondary-button" to={`/datasets/${datasetId}/report`}>Dataset report</Link>
-          <button className="secondary-button" type="button" onClick={handleExport} disabled={exporting}>
-            {exporting ? 'Preparing CSV…' : 'Export CSV'}
-          </button>
+          <ExportMenu
+            datasetId={datasetId}
+            filters={filters}
+            sort={sort}
+            columns={tableColumns}
+            visiblePage={{ page: rowPage, limit: 20 }}
+            selectedRowIds={selectedRowIds}
+          />
           <Link className="primary-button upload-button" to={`/datasets/${datasetId}/dashboard`}>Open VisualIQ</Link>
           <button className="secondary-button" type="button" onClick={handleProfile} disabled={profiling}>
             {profiling ? 'Reprofiling…' : 'Rerun profile'}
           </button>
         </div>
       </div>
-      {exportError && <p className="dataset-message dataset-message-error" role="alert">{exportError}</p>}
       {error && <p className="dataset-message dataset-message-error" role="alert">{error}</p>}
 
       <div className="profile-overview-grid">
@@ -286,11 +324,61 @@ export default function DatasetProfile() {
       <article className="profile-section preview-section">
         <div className="profile-section-heading">
           <div><div className="eyebrow">SOURCE RECORDS</div><h2>Dataset preview</h2></div>
-          <span>{rowPagination.total.toLocaleString()} {debouncedRowSearch ? 'matching rows' : 'total rows'}</span>
+          <span>
+            {rowPagination.total.toLocaleString()} {rowPagination.filtered ? 'filtered' : 'total'} rows
+            {rowPagination.filtered && ` of ${dataset.rowCount.toLocaleString()}`}
+          </span>
         </div>
+
+        <div className="preview-toolbar">
+          <FilterBar
+            columns={columns}
+            filters={filters}
+            onChange={(next) => { setFilters(next); setRowPage(1); }}
+            onClear={() => { setFilters(createEmptyFilterSpec()); setRowPage(1); }}
+          />
+          <div className="preview-toolbar-actions">
+            <div className="column-menu-anchor">
+              <button type="button" className="secondary-button" onClick={() => setColumnMenuOpen((current) => !current)} aria-expanded={columnMenuOpen}>
+                <Columns3 size={14} aria-hidden="true" /> Columns ({visibleColumns.length})
+              </button>
+              {columnMenuOpen && (
+                <div className="column-menu-panel">
+                  <div className="column-menu-heading"><strong>Visible columns</strong><button type="button" aria-label="Close columns menu" onClick={() => setColumnMenuOpen(false)}><X size={13} /></button></div>
+                  <div className="column-menu-list">
+                    {columns.map((column) => (
+                      <label key={column.name}>
+                        <input
+                          type="checkbox"
+                          checked={visibleColumns.includes(column.name)}
+                          disabled={visibleColumns.length === 1 && visibleColumns.includes(column.name)}
+                          onChange={(event) => setVisibleColumns((current) => (
+                            event.target.checked
+                              ? [...current, column.name]
+                              : current.filter((name) => name !== column.name)
+                          ))}
+                        />
+                        <span>{column.name}</span>
+                        <small className={`type-badge type-${column.type}`}>{column.type}</small>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="column-menu-actions">
+                    <button type="button" className="text-button" onClick={() => setVisibleColumns(columns.map((column) => column.name))}>Select all</button>
+                    <button type="button" className="text-button" onClick={() => setVisibleColumns(columns.length ? [columns[0].name] : [])}>Minimum</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {columnsError && <p className="preview-error" role="alert">{columnsError}</p>}
+
         <div className="dataset-search-bar" role="search">
           <label htmlFor="dataset-preview-search">Search uploaded records</label>
           <div className="dataset-search-input-row">
+            <Search size={15} aria-hidden="true" />
             <input
               id="dataset-preview-search"
               type="search"
@@ -327,22 +415,78 @@ export default function DatasetProfile() {
               <table className="preview-table">
                 <thead>
                   <tr>
+                    <th scope="col" className="preview-select-cell">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible records"
+                        checked={rows.length > 0 && rows.every((row) => selectedRowIds.includes(row.id))}
+                        onChange={(event) => setSelectedRowIds(event.target.checked
+                          ? [...new Set([...selectedRowIds, ...rows.map((row) => row.id)])]
+                          : selectedRowIds.filter((id) => !rows.some((row) => row.id === id)))}
+                      />
+                    </th>
                     <th scope="col">#</th>
-                    {dataset.columns.map((column) => <th scope="col" key={column}>{column}</th>)}
+                    {tableColumns.map((column) => {
+                      const metadata = columnsByName[column];
+                      const direction = sortDirection(sort, column);
+                      const sortIndex = sort.findIndex((entry) => entry.column === column);
+                      const applied = (filters.conditions || []).some((condition) => condition.column === column);
+                      return (
+                        <th scope="col" key={column} className="preview-th">
+                          <div className="preview-th-inner">
+                            <button type="button" className="preview-sort-button" onClick={() => setSort(nextSortState(sort, column))} title={`Sort by ${column}`}>
+                              <span>{column}</span>
+                              {direction === 'asc' ? <ArrowUp size={12} aria-hidden="true" /> : direction === 'desc' ? <ArrowDown size={12} aria-hidden="true" /> : <ArrowUpDown size={12} className="sort-idle" aria-hidden="true" />}
+                              {sortIndex >= 0 && <small className="sort-order">{sortIndex + 1}</small>}
+                            </button>
+                            <button
+                              type="button"
+                              className={`column-filter-trigger${applied ? ' active' : ''}`}
+                              aria-label={`Filter ${column}`}
+                              aria-expanded={openFilterColumn === column}
+                              onClick={() => setOpenFilterColumn(openFilterColumn === column ? null : column)}
+                            >
+                              <Funnel size={12} aria-hidden="true" />
+                            </button>
+                            {openFilterColumn === column && metadata && (
+                              <ColumnFilterMenu
+                                datasetId={datasetId}
+                                column={metadata}
+                                filters={filters}
+                                onApply={(next) => { setFilters(next); setOpenFilterColumn(null); setRowPage(1); }}
+                                onClose={() => setOpenFilterColumn(null)}
+                              />
+                            )}
+                          </div>
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
                   {rows.length === 0 ? (
-                    <tr><td className="preview-empty" colSpan={dataset.columns.length + 1}>
-                      {debouncedRowSearch ? `No records match "${debouncedRowSearch}". Try a different name or identifier.` : 'No stored rows are available.'}
+                    <tr><td className="preview-empty" colSpan={tableColumns.length + 2}>
+                      {debouncedRowSearch || rowPagination.filtered
+                        ? 'No records match the active search and filters.'
+                        : 'No stored rows are available.'}
                     </td></tr>
                   ) : rows.map((row) => (
-                    <tr key={row.rowIndex}>
+                    <tr key={row.rowIndex} className={selectedRowIds.includes(row.id) ? 'selected' : ''}>
+                      <td className="preview-select-cell">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select record ${row.rowIndex + 1}`}
+                          checked={selectedRowIds.includes(row.id)}
+                          onChange={() => setSelectedRowIds((current) => (
+                            current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id]
+                          ))}
+                        />
+                      </td>
                       <td className="preview-row-index">{row.rowIndex + 1}</td>
-                      {dataset.columns.map((column) => {
+                      {tableColumns.map((column) => {
                         const value = row.rowData?.[column];
                         const missing = value === null || value === undefined || (typeof value === 'string' && value.trim() === '');
-                        const isDateColumn = profile?.columns?.find((item) => item.name === column)?.type === 'date';
+                        const isDateColumn = columnsByName[column]?.type === 'date';
                         return (
                           <td key={column} title={missing ? 'Missing value' : String(value)}>
                             {missing ? <span className="missing-cell">—</span> : (isDateColumn ? formatValue(value) : String(value))}
@@ -359,8 +503,12 @@ export default function DatasetProfile() {
                 {rowPagination.total === 0
                   ? 'No rows'
                   : `Showing ${(rowPage - 1) * rowPagination.limit + 1}–${Math.min(rowPage * rowPagination.limit, rowPagination.total)} of ${rowPagination.total}`}
+                {selectedRowIds.length > 0 && ` · ${selectedRowIds.length} selected`}
               </span>
               <div>
+                {selectedRowIds.length > 0 && (
+                  <button className="secondary-button" type="button" onClick={() => setSelectedRowIds([])}>Clear selection</button>
+                )}
                 <button className="secondary-button" type="button" onClick={() => setRowPage((current) => current - 1)} disabled={rowPage <= 1 || rowsLoading}>Previous</button>
                 <span>Page {rowPage} of {totalPages}</span>
                 <button className="secondary-button" type="button" onClick={() => setRowPage((current) => current + 1)} disabled={rowPage >= totalPages || rowsLoading}>Next</button>
@@ -405,10 +553,10 @@ export default function DatasetProfile() {
       <article className="profile-section">
         <div className="profile-section-heading">
           <div><div className="eyebrow">COLUMN-BY-COLUMN</div><h2>Column profile</h2></div>
-          <span>{columns.length} columns</span>
+          <span>{profileColumns.length} columns</span>
         </div>
         <div className="profile-column-list">
-          {columns.map((column) => (
+          {profileColumns.map((column) => (
             <section className="profile-column" key={column.name}>
               <div className="profile-column-heading">
                 <h3>{column.name}</h3>

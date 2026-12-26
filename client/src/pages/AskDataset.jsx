@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import api from '../services/api.js';
+import { fetchDatasetColumns } from '../services/filterApi.js';
+import { createEmptyFilterSpec, isFilterSpecActive } from '../components/filterEngine.js';
+import FilterBar from '../components/FilterBar.jsx';
 
 function ResultView({ result }) {
   if (result === null || result === undefined) {
@@ -61,6 +64,7 @@ function CalculationDetails({ data }) {
         <span>Grouping <strong>{calculation.groupingColumn || calculation.dateColumn || 'None'}</strong></span>
         <span>Metric <strong>{calculation.metricColumn}</strong></span>
         {calculation.period && <span>Period <strong>{calculation.period}</strong></span>}
+        {calculation.filtered && <span>Filters applied <strong>Yes · {calculation.filteredOutCount.toLocaleString()} rows excluded</strong></span>}
       </div>
       <div className="ask-exclusion-grid">
         {counts.map(([label, count]) => (
@@ -90,6 +94,9 @@ export default function AskDataset() {
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState('');
   const [supportedPatterns, setSupportedPatterns] = useState([]);
+  const [columns, setColumns] = useState([]);
+  const [columnsError, setColumnsError] = useState('');
+  const [filters, setFilters] = useState(createEmptyFilterSpec());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -106,6 +113,17 @@ export default function AskDataset() {
     return () => controller.abort();
   }, [datasetId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setColumnsError('');
+    fetchDatasetColumns(datasetId)
+      .then((nextColumns) => { if (!cancelled) setColumns(nextColumns); })
+      .catch((requestError) => {
+        if (!cancelled) setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
+      });
+    return () => { cancelled = true; };
+  }, [datasetId]);
+
   const suggestions = dataset?.suggestedQuestions || [];
 
   async function handleAsk(event) {
@@ -118,16 +136,18 @@ export default function AskDataset() {
     setSupportedPatterns([]);
     setAnswer(null);
     try {
-      const body = history.length
-        ? {
-            question: submittedQuestion,
-            context: history.slice(0, 10).map((item) => ({
-              question: item.question,
-              result: item.result,
-              selectedRecord: item.selectedRecord || null,
-            })),
-          }
-        : { question: submittedQuestion };
+      const context = history.length
+        ? history.slice(0, 10).map((item) => ({
+            question: item.question,
+            result: item.result,
+            selectedRecord: item.selectedRecord || null,
+          }))
+        : undefined;
+      const body = {
+        question: submittedQuestion,
+        ...(context ? { context } : {}),
+        ...(isFilterSpecActive(filters) ? { filters } : {}),
+      };
       const { data } = await api.post(
         `/datasets/${datasetId}/ask`,
         body,
@@ -173,6 +193,17 @@ export default function AskDataset() {
         </div>
         <Link className="secondary-button ask-profile-link" to={`/datasets/${datasetId}/dashboard`}>Open VisualIQ</Link>
       </header>
+
+      <FilterBar
+        columns={columns}
+        filters={filters}
+        onChange={(next) => setFilters(next)}
+        onClear={() => setFilters(createEmptyFilterSpec())}
+      />
+      {columnsError && <p className="ask-error-message" role="alert">{columnsError}</p>}
+      {isFilterSpecActive(filters) && (
+        <p className="ask-filter-note">InsightAI answers are calculated from the rows matching the active filters.</p>
+      )}
 
       <section className="ask-composer">
         <div className="ask-section-heading">
