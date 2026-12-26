@@ -359,10 +359,12 @@ export function extractReferences(ast, { maxCells = MAX_RANGE_CELLS } = {}) {
 /* ------------------------------------------------------------------ */
 
 class RangeValue {
-  constructor(cells, width = 1, height = cells.length) {
+  constructor(cells, width = 1, height = cells.length, start = null, end = null) {
     this.cells = cells;
     this.width = width;
     this.height = height;
+    this.start = start;
+    this.end = end;
   }
 }
 
@@ -437,6 +439,87 @@ function numericValues(args) {
     if (Number.isFinite(parsed) && String(value).trim() !== '') numbers.push(parsed);
   }
   return numbers;
+}
+
+/** Mean of a numeric list (0 when empty). */
+function meanOf(numbers) {
+  return numbers.length === 0 ? 0 : numbers.reduce((a, b) => a + b, 0) / numbers.length;
+}
+
+/** Sample variance (n-1 denominator). */
+function sampleVariance(numbers) {
+  if (numbers.length < 2) return fail(ERROR_CODES.DIV_ZERO, 'STDEV/VAR need at least two numbers.');
+  const mean = meanOf(numbers);
+  return numbers.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (numbers.length - 1);
+}
+
+/** Population variance (n denominator). */
+function populationVariance(numbers) {
+  if (numbers.length === 0) return fail(ERROR_CODES.DIV_ZERO, 'STDEVP/VARP need at least one number.');
+  const mean = meanOf(numbers);
+  return numbers.reduce((sum, value) => sum + (value - mean) ** 2, 0) / numbers.length;
+}
+
+function sampleDeviation(numbers) {
+  const variance = sampleVariance(numbers);
+  return isFormulaError(variance) ? variance : Math.sqrt(variance);
+}
+
+function populationDeviation(numbers) {
+  const variance = populationVariance(numbers);
+  return isFormulaError(variance) ? variance : Math.sqrt(variance);
+}
+
+/**
+ * Formats a value with a small, documented subset of spreadsheet number formats:
+ * decimal places, thousands separators, percentages and yyyy-mm-dd style dates.
+ */
+function formatValue(value, format) {
+  const date = toDate(value);
+  if (date && /[ymd]/i.test(format)) {
+    const year = date.getUTCFullYear();
+    return format
+      .replace(/yyyy/gi, String(year))
+      .replace(/yy/gi, String(year).slice(-2))
+      .replace(/mm/gi, String(date.getUTCMonth() + 1).padStart(2, '0'))
+      .replace(/dd/gi, String(date.getUTCDate()).padStart(2, '0'))
+      .replace(/m/gi, String(date.getUTCMonth() + 1))
+      .replace(/d/gi, String(date.getUTCDate()));
+  }
+  const number = toNumber(value);
+  if (isFormulaError(number)) return number;
+  const percent = format.includes('%');
+  const decimalMatch = format.match(/0?\.(0+)/);
+  const decimals = decimalMatch ? decimalMatch[1].length : 0;
+  const grouping = format.includes(',');
+  let text = (percent ? number * 100 : number).toFixed(decimals);
+  if (grouping) {
+    const [whole, fraction] = text.split('.');
+    text = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? `.${fraction}` : '');
+  }
+  return percent ? `${text}%` : text;
+}
+
+/** ISO-8601 week number. */
+function isoWeekNumber(date) {
+  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNumber = (target.getUTCDay() + 6) % 7; // Monday = 0
+  target.setUTCDate(target.getUTCDate() - dayNumber + 3);
+  const firstThursday = new Date(Date.UTC(target.getUTCFullYear(), 0, 4));
+  const firstDayNumber = (firstThursday.getUTCDay() + 6) % 7;
+  firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDayNumber + 3);
+  return 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * 86400000));
+}
+
+/** Collects holiday dates from a range or scalar into a Set of UTC timestamps. */
+function holidaySet(value) {
+  const raw = isRange(value) ? value.cells : [value];
+  const set = new Set();
+  for (const entry of raw) {
+    const date = toDate(entry);
+    if (date) set.add(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  }
+  return set;
 }
 
 /** Case-insensitive comparison used by lookup functions. */
@@ -779,9 +862,10 @@ const FUNCTIONS = {
     const columnIndex = toNumber(args[2]);
     if (isFormulaError(columnIndex)) return columnIndex;
     if (columnIndex < 1) return fail(ERROR_CODES.VALUE, 'VLOOKUP column index must be at least 1.');
-    const exact = args.length > 3 ? toBoolean(args[3]) : true;
-    if (isFormulaError(exact)) return exact;
-    if (!exact) throw fail(ERROR_CODES.VALUE, 'Only exact VLOOKUP matches are supported.');
+    // Excel's range_lookup: FALSE (or omitted here) means exact match.
+    const rangeLookup = args.length > 3 ? toBoolean(args[3]) : false;
+    if (isFormulaError(rangeLookup)) return rangeLookup;
+    if (rangeLookup) throw fail(ERROR_CODES.VALUE, 'Only exact VLOOKUP matches are supported.');
 
     const { width, cells } = range;
     const targetColumn = Math.trunc(columnIndex) - 1;
@@ -918,6 +1002,842 @@ const FUNCTIONS = {
       default: return fail(ERROR_CODES.NUM, `Unsupported DATEDIF unit "${unit}".`);
     }
   },
+  /* ================================================================== */
+  /* Mathematical                                                        */
+  /* ================================================================== */
+
+  PRODUCT({ args }) {
+    const numbers = numericValues(args);
+    if (isFormulaError(numbers)) return numbers;
+    return numbers.length === 0 ? 0 : numbers.reduce((product, value) => product * value, 1);
+  },
+
+  ABS({ args }) {
+    requireArgs('ABS', args, 1, 1);
+    const value = toNumber(args[0]);
+    return isFormulaError(value) ? value : Math.abs(value);
+  },
+
+  ROUNDUP({ args }) {
+    requireArgs('ROUNDUP', args, 1, 2);
+    const value = toNumber(args[0]);
+    if (isFormulaError(value)) return value;
+    const digits = args.length > 1 ? toNumber(args[1]) : 0;
+    if (isFormulaError(digits)) return digits;
+    const factor = 10 ** Math.trunc(digits);
+    const scaled = value * factor;
+    return (Math.sign(scaled) * Math.ceil(Math.abs(scaled))) / factor;
+  },
+
+  ROUNDDOWN({ args }) {
+    requireArgs('ROUNDDOWN', args, 1, 2);
+    const value = toNumber(args[0]);
+    if (isFormulaError(value)) return value;
+    const digits = args.length > 1 ? toNumber(args[1]) : 0;
+    if (isFormulaError(digits)) return digits;
+    const factor = 10 ** Math.trunc(digits);
+    const scaled = value * factor;
+    return (Math.sign(scaled) * Math.floor(Math.abs(scaled))) / factor;
+  },
+
+  INT({ args }) {
+    requireArgs('INT', args, 1, 1);
+    const value = toNumber(args[0]);
+    return isFormulaError(value) ? value : Math.floor(value);
+  },
+
+  MOD({ args }) {
+    requireArgs('MOD', args, 2, 2);
+    const value = toNumber(args[0]);
+    if (isFormulaError(value)) return value;
+    const divisor = toNumber(args[1]);
+    if (isFormulaError(divisor)) return divisor;
+    if (divisor === 0) return fail(ERROR_CODES.DIV_ZERO, 'MOD divisor is zero.');
+    return value - divisor * Math.floor(value / divisor);
+  },
+
+  POWER({ args }) {
+    requireArgs('POWER', args, 2, 2);
+    const base = toNumber(args[0]);
+    if (isFormulaError(base)) return base;
+    const exponent = toNumber(args[1]);
+    if (isFormulaError(exponent)) return exponent;
+    const result = base ** exponent;
+    return Number.isFinite(result) ? result : fail(ERROR_CODES.NUM, 'POWER produced an invalid number.');
+  },
+
+  SQRT({ args }) {
+    requireArgs('SQRT', args, 1, 1);
+    const value = toNumber(args[0]);
+    if (isFormulaError(value)) return value;
+    if (value < 0) return fail(ERROR_CODES.NUM, 'SQRT expects a non-negative number.');
+    return Math.sqrt(value);
+  },
+
+  SUBTOTAL({ args }) {
+    requireArgs('SUBTOTAL', args, 2);
+    const code = toNumber(args[0]);
+    if (isFormulaError(code)) return code;
+    const values = flatten(args.slice(1));
+    const error = firstError(values);
+    if (error) return error;
+    const numbers = [];
+    for (const value of values) {
+      if (isBlank(value)) continue;
+      if (typeof value === 'number') { numbers.push(value); continue; }
+      const parsed = Number(String(value).trim());
+      if (Number.isFinite(parsed)) numbers.push(parsed);
+    }
+    switch (Math.trunc(code)) {
+      case 1: return numbers.length === 0 ? fail(ERROR_CODES.DIV_ZERO, 'SUBTOTAL has no numbers.') : numbers.reduce((a, b) => a + b, 0) / numbers.length;
+      case 2: return numbers.length;
+      case 3: return values.filter((value) => !isBlank(value)).length;
+      case 4: return numbers.length === 0 ? 0 : Math.max(...numbers);
+      case 5: return numbers.length === 0 ? 0 : Math.min(...numbers);
+      case 6: return numbers.length === 0 ? 0 : numbers.reduce((p, v) => p * v, 1);
+      case 7: return sampleDeviation(numbers);
+      case 8: return populationDeviation(numbers);
+      case 9: return numbers.reduce((a, b) => a + b, 0);
+      case 10: return sampleVariance(numbers);
+      case 11: return populationVariance(numbers);
+      default: return fail(ERROR_CODES.NUM, `Unsupported SUBTOTAL function number "${code}".`);
+    }
+  },
+
+  /* ================================================================== */
+  /* Statistical                                                         */
+  /* ================================================================== */
+
+  AVERAGEIF({ args }) {
+    requireArgs('AVERAGEIF', args, 2, 3);
+    const range = args[0];
+    if (!isRange(range)) return fail(ERROR_CODES.VALUE, 'AVERAGEIF expects a range.');
+    const averageRange = args[2] !== undefined ? args[2] : range;
+    if (!isRange(averageRange) || averageRange.cells.length !== range.cells.length) {
+      return fail(ERROR_CODES.VALUE, 'AVERAGEIF ranges must be the same size.');
+    }
+    const numbers = [];
+    for (let index = 0; index < range.cells.length; index += 1) {
+      if (!matchCriteria(range.cells[index], args[1])) continue;
+      const value = averageRange.cells[index];
+      if (isFormulaError(value)) return value;
+      if (isBlank(value)) continue;
+      if (typeof value === 'number') { numbers.push(value); continue; }
+      const parsed = Number(String(value).trim());
+      if (Number.isFinite(parsed)) numbers.push(parsed);
+    }
+    if (numbers.length === 0) return fail(ERROR_CODES.DIV_ZERO, 'AVERAGEIF matched no numbers.');
+    return numbers.reduce((a, b) => a + b, 0) / numbers.length;
+  },
+
+  AVERAGEIFS({ args }) {
+    requireArgs('AVERAGEIFS', args, 3);
+    const averageRange = args[0];
+    if (!isRange(averageRange)) return fail(ERROR_CODES.VALUE, 'AVERAGEIFS expects a range.');
+    if ((args.length - 1) % 2 !== 0) throw fail(ERROR_CODES.VALUE, 'AVERAGEIFS expects range/criteria pairs.');
+    for (let index = 1; index < args.length; index += 2) {
+      const range = args[index];
+      if (!isRange(range) || range.cells.length !== averageRange.cells.length) {
+        return fail(ERROR_CODES.VALUE, 'AVERAGEIFS ranges must be the same size.');
+      }
+    }
+    const numbers = [];
+    for (let row = 0; row < averageRange.cells.length; row += 1) {
+      let allMatch = true;
+      for (let index = 1; index < args.length; index += 2) {
+        if (!matchCriteria(args[index].cells[row], args[index + 1])) { allMatch = false; break; }
+      }
+      if (!allMatch) continue;
+      const value = averageRange.cells[row];
+      if (isFormulaError(value)) return value;
+      if (isBlank(value)) continue;
+      if (typeof value === 'number') { numbers.push(value); continue; }
+      const parsed = Number(String(value).trim());
+      if (Number.isFinite(parsed)) numbers.push(parsed);
+    }
+    if (numbers.length === 0) return fail(ERROR_CODES.DIV_ZERO, 'AVERAGEIFS matched no numbers.');
+    return numbers.reduce((a, b) => a + b, 0) / numbers.length;
+  },
+
+  COUNTBLANK({ args }) {
+    requireArgs('COUNTBLANK', args, 1);
+    const values = flatten(args);
+    const error = firstError(values);
+    if (error) return error;
+    return values.filter((value) => isBlank(value) || String(value).trim() === '').length;
+  },
+
+  MEDIAN({ args }) {
+    const numbers = numericValues(args);
+    if (isFormulaError(numbers)) return numbers;
+    if (numbers.length === 0) return fail(ERROR_CODES.NUM, 'MEDIAN has no numbers.');
+    const sorted = [...numbers].sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+  },
+
+  MODE({ args }) {
+    const numbers = numericValues(args);
+    if (isFormulaError(numbers)) return numbers;
+    if (numbers.length === 0) return fail(ERROR_CODES.NA, 'MODE has no numbers.');
+    const counts = new Map();
+    for (const value of numbers) counts.set(value, (counts.get(value) || 0) + 1);
+    let best = null;
+    let bestCount = 0;
+    for (const [value, count] of counts) {
+      if (count > bestCount || (count === bestCount && value < best)) {
+        best = value;
+        bestCount = count;
+      }
+    }
+    if (bestCount < 2) return fail(ERROR_CODES.NA, 'MODE found no repeated value.');
+    return best;
+  },
+
+  STDEV({ args }) {
+    const numbers = numericValues(args);
+    return isFormulaError(numbers) ? numbers : sampleDeviation(numbers);
+  },
+
+  VAR({ args }) {
+    const numbers = numericValues(args);
+    return isFormulaError(numbers) ? numbers : sampleVariance(numbers);
+  },
+
+  LARGE({ args }) {
+    requireArgs('LARGE', args, 2, 2);
+    const numbers = numericValues([args[0]]);
+    if (isFormulaError(numbers)) return numbers;
+    const k = toNumber(args[1]);
+    if (isFormulaError(k)) return k;
+    const sorted = [...numbers].sort((a, b) => b - a);
+    const index = Math.trunc(k) - 1;
+    if (index < 0 || index >= sorted.length) return fail(ERROR_CODES.NUM, 'LARGE index is out of range.');
+    return sorted[index];
+  },
+
+  SMALL({ args }) {
+    requireArgs('SMALL', args, 2, 2);
+    const numbers = numericValues([args[0]]);
+    if (isFormulaError(numbers)) return numbers;
+    const k = toNumber(args[1]);
+    if (isFormulaError(k)) return k;
+    const sorted = [...numbers].sort((a, b) => a - b);
+    const index = Math.trunc(k) - 1;
+    if (index < 0 || index >= sorted.length) return fail(ERROR_CODES.NUM, 'SMALL index is out of range.');
+    return sorted[index];
+  },
+
+  RANK({ args }) {
+    requireArgs('RANK', args, 2, 3);
+    const number = toNumber(args[0]);
+    if (isFormulaError(number)) return number;
+    const numbers = numericValues([args[1]]);
+    if (isFormulaError(numbers)) return numbers;
+    const order = args.length > 2 ? toNumber(args[2]) : 0;
+    if (isFormulaError(order)) return order;
+    if (order === 0) return 1 + numbers.filter((value) => value > number).length;
+    return 1 + numbers.filter((value) => value < number).length;
+  },
+
+  /* ================================================================== */
+  /* Logical                                                             */
+  /* ================================================================== */
+
+  IFS: Object.assign(
+    function IFS({ evaluate, node }) {
+      if (node.args.length < 2 || node.args.length % 2 !== 0) {
+        throw fail(ERROR_CODES.VALUE, 'IFS expects condition/value pairs.');
+      }
+      for (let index = 0; index < node.args.length; index += 2) {
+        const condition = toBoolean(evaluate(node.args[index]));
+        if (isFormulaError(condition)) return condition;
+        if (condition) return evaluate(node.args[index + 1]);
+      }
+      return fail(ERROR_CODES.NA, 'IFS found no true condition.');
+    },
+    { lazy: true },
+  ),
+
+  IFNA: Object.assign(
+    function IFNA({ evaluate, node }) {
+      if (node.args.length !== 2) throw fail(ERROR_CODES.VALUE, 'IFNA expects 2 arguments.');
+      const value = evaluate(node.args[0]);
+      return isFormulaError(value) && value.code === ERROR_CODES.NA ? evaluate(node.args[1]) : value;
+    },
+    { lazy: true },
+  ),
+
+  SWITCH: Object.assign(
+    function SWITCH({ evaluate, node }) {
+      if (node.args.length < 3) throw fail(ERROR_CODES.VALUE, 'SWITCH expects an expression and at least one value/result pair.');
+      const subject = evaluate(node.args[0]);
+      if (isFormulaError(subject)) return subject;
+      const hasDefault = (node.args.length - 1) % 2 === 1;
+      for (let index = 1; index < node.args.length - 1; index += 2) {
+        const candidate = evaluate(node.args[index]);
+        if (isFormulaError(candidate)) return candidate;
+        if (sameLookupValue(subject, candidate)) return evaluate(node.args[index + 1]);
+      }
+      if (hasDefault) return evaluate(node.args[node.args.length - 1]);
+      return fail(ERROR_CODES.NA, 'SWITCH found no match.');
+    },
+    { lazy: true },
+  ),
+
+  /* ================================================================== */
+  /* Text                                                                */
+  /* ================================================================== */
+
+  CLEAN({ args }) {
+    requireArgs('CLEAN', args, 1, 1);
+    const text = toText(args[0]);
+    return isFormulaError(text) ? text : text.replace(/[\u0000-\u001F]/g, '');
+  },
+
+  TEXTJOIN({ args }) {
+    requireArgs('TEXTJOIN', args, 3);
+    const delimiter = toText(args[0]);
+    if (isFormulaError(delimiter)) return delimiter;
+    const ignoreEmpty = toBoolean(args[1]);
+    if (isFormulaError(ignoreEmpty)) return ignoreEmpty;
+    const values = flatten(args.slice(2)).map(toText);
+    const error = firstError(values);
+    if (error) return error;
+    const parts = ignoreEmpty ? values.filter((value) => value !== '') : values;
+    return parts.join(delimiter);
+  },
+
+  UPPER({ args }) {
+    requireArgs('UPPER', args, 1, 1);
+    const text = toText(args[0]);
+    return isFormulaError(text) ? text : text.toUpperCase();
+  },
+
+  LOWER({ args }) {
+    requireArgs('LOWER', args, 1, 1);
+    const text = toText(args[0]);
+    return isFormulaError(text) ? text : text.toLowerCase();
+  },
+
+  PROPER({ args }) {
+    requireArgs('PROPER', args, 1, 1);
+    const text = toText(args[0]);
+    return isFormulaError(text) ? text : text.replace(/\b[\p{L}]+/gu, (word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
+  },
+
+  SUBSTITUTE({ args }) {
+    requireArgs('SUBSTITUTE', args, 3, 4);
+    const text = toText(args[0]);
+    if (isFormulaError(text)) return text;
+    const find = toText(args[1]);
+    if (isFormulaError(find)) return find;
+    const replaceWith = toText(args[2]);
+    if (isFormulaError(replaceWith)) return replaceWith;
+    if (find === '') return text;
+    if (args.length === 4) {
+      const instance = toNumber(args[3]);
+      if (isFormulaError(instance)) return instance;
+      const target = Math.trunc(instance);
+      if (target < 1) return fail(ERROR_CODES.VALUE, 'SUBSTITUTE instance must be positive.');
+      let seen = 0;
+      let result = '';
+      let cursor = 0;
+      while (cursor < text.length) {
+        const found = text.indexOf(find, cursor);
+        if (found === -1) { result += text.slice(cursor); break; }
+        seen += 1;
+        if (seen === target) {
+          result += text.slice(cursor, found) + replaceWith;
+          cursor = found + find.length;
+          continue;
+        }
+        result += text.slice(cursor, found + find.length);
+        cursor = found + find.length;
+      }
+      return result;
+    }
+    return text.split(find).join(replaceWith);
+  },
+
+  REPLACE({ args }) {
+    requireArgs('REPLACE', args, 4, 4);
+    const text = toText(args[0]);
+    if (isFormulaError(text)) return text;
+    const start = toNumber(args[1]);
+    if (isFormulaError(start)) return start;
+    const count = toNumber(args[2]);
+    if (isFormulaError(count)) return count;
+    const replacement = toText(args[3]);
+    if (isFormulaError(replacement)) return replacement;
+    if (start < 1 || count < 0) return fail(ERROR_CODES.VALUE, 'REPLACE arguments are out of range.');
+    const index = Math.trunc(start) - 1;
+    return text.slice(0, index) + replacement + text.slice(index + Math.trunc(count));
+  },
+
+  FIND({ args }) {
+    requireArgs('FIND', args, 2, 3);
+    const find = toText(args[0]);
+    if (isFormulaError(find)) return find;
+    const text = toText(args[1]);
+    if (isFormulaError(text)) return text;
+    const start = args.length > 2 ? toNumber(args[2]) : 1;
+    if (isFormulaError(start)) return start;
+    const index = text.indexOf(find, Math.trunc(start) - 1);
+    return index === -1 ? fail(ERROR_CODES.VALUE, 'FIND did not find the text.') : index + 1;
+  },
+
+  SEARCH({ args }) {
+    requireArgs('SEARCH', args, 2, 3);
+    const find = toText(args[0]);
+    if (isFormulaError(find)) return find;
+    const text = toText(args[1]);
+    if (isFormulaError(text)) return text;
+    const start = args.length > 2 ? toNumber(args[2]) : 1;
+    if (isFormulaError(start)) return start;
+    // Escape regex metacharacters except the Excel wildcards, then translate them.
+    const pattern = find
+      .toLowerCase()
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\?/g, '.')
+      .replace(/\*/g, '.*');
+    const offset = Math.max(0, Math.trunc(start) - 1);
+    const match = new RegExp(pattern).exec(text.toLowerCase().slice(offset));
+    if (!match) return fail(ERROR_CODES.VALUE, 'SEARCH did not find the text.');
+    return match.index + offset + 1;
+  },
+
+  TEXT({ args }) {
+    requireArgs('TEXT', args, 2, 2);
+    const value = args[0];
+    if (isFormulaError(value)) return value;
+    const format = toText(args[1]);
+    if (isFormulaError(format)) return format;
+    return formatValue(value, format);
+  },
+
+  VALUE({ args }) {
+    requireArgs('VALUE', args, 1, 1);
+    const value = args[0];
+    if (isFormulaError(value)) return value;
+    if (typeof value === 'number') return value;
+    const parsed = Number(String(value).trim().replace(/,/g, ''));
+    return Number.isFinite(parsed) ? parsed : fail(ERROR_CODES.VALUE, `VALUE cannot read "${value}".`);
+  },
+
+  CONCATENATE({ args }) {
+    const values = flatten(args).map(toText);
+    const error = firstError(values);
+    return error || values.join('');
+  },
+
+  /* ================================================================== */
+  /* Lookup and reference                                                */
+  /* ================================================================== */
+
+  HLOOKUP({ args }) {
+    requireArgs('HLOOKUP', args, 3, 4);
+    const lookupValue = args[0];
+    const table = args[1];
+    if (!isRange(table)) return fail(ERROR_CODES.VALUE, 'HLOOKUP expects a range.');
+    const rowIndex = toNumber(args[2]);
+    if (isFormulaError(rowIndex)) return rowIndex;
+    // Excel's range_lookup: FALSE (or omitted here) means exact match.
+    const rangeLookup = args.length > 3 ? toBoolean(args[3]) : false;
+    if (isFormulaError(rangeLookup)) return rangeLookup;
+    if (rangeLookup) throw fail(ERROR_CODES.VALUE, 'Only exact HLOOKUP is supported.');
+    const column = table.width;
+    for (let offset = 0; offset < column; offset += 1) {
+      if (sameLookupValue(table.cells[offset], lookupValue)) {
+        const row = Math.trunc(rowIndex) - 1;
+        if (row < 0 || row >= table.height) return fail(ERROR_CODES.REF, 'HLOOKUP row is out of range.');
+        return table.cells[row * table.width + offset];
+      }
+    }
+    return fail(ERROR_CODES.NA, 'HLOOKUP found no match.');
+  },
+
+  CHOOSE({ args }) {
+    requireArgs('CHOOSE', args, 2);
+    const index = toNumber(args[0]);
+    if (isFormulaError(index)) return index;
+    const position = Math.trunc(index);
+    if (position < 1 || position >= args.length) return fail(ERROR_CODES.VALUE, 'CHOOSE index is out of range.');
+    return args[position];
+  },
+
+  ROW({ args }) {
+    requireArgs('ROW', args, 0, 1);
+    const target = args[0];
+    if (target && isRange(target) && target.start) {
+      return Math.min(target.start.row, target.end.row) + 1;
+    }
+    return fail(ERROR_CODES.VALUE, 'ROW needs a reference in this engine.');
+  },
+
+  COLUMN({ args }) {
+    requireArgs('COLUMN', args, 0, 1);
+    const target = args[0];
+    if (target && isRange(target) && target.start) {
+      return Math.min(target.start.col, target.end.col) + 1;
+    }
+    return fail(ERROR_CODES.VALUE, 'COLUMN needs a reference in this engine.');
+  },
+
+  ROWS({ args }) {
+    requireArgs('ROWS', args, 1, 1);
+    const range = args[0];
+    if (!isRange(range)) return fail(ERROR_CODES.VALUE, 'ROWS expects a range.');
+    return range.height;
+  },
+
+  COLUMNS({ args }) {
+    requireArgs('COLUMNS', args, 1, 1);
+    const range = args[0];
+    if (!isRange(range)) return fail(ERROR_CODES.VALUE, 'COLUMNS expects a range.');
+    return range.width;
+  },
+
+  /* ================================================================== */
+  /* Date and time                                                       */
+  /* ================================================================== */
+
+  NOW({ context }) {
+    return new Date(context.now.getTime());
+  },
+
+  DATE({ args }) {
+    requireArgs('DATE', args, 3, 3);
+    const year = toNumber(args[0]);
+    if (isFormulaError(year)) return year;
+    const month = toNumber(args[1]);
+    if (isFormulaError(month)) return month;
+    const day = toNumber(args[2]);
+    if (isFormulaError(day)) return day;
+    return new Date(Date.UTC(Math.trunc(year), Math.trunc(month) - 1, Math.trunc(day)));
+  },
+
+  TIME({ args }) {
+    requireArgs('TIME', args, 3, 3);
+    const hours = toNumber(args[0]);
+    if (isFormulaError(hours)) return hours;
+    const minutes = toNumber(args[1]);
+    if (isFormulaError(minutes)) return minutes;
+    const seconds = toNumber(args[2]);
+    if (isFormulaError(seconds)) return seconds;
+    return new Date(Date.UTC(1899, 11, 30, Math.trunc(hours), Math.trunc(minutes), Math.trunc(seconds)));
+  },
+
+  HOUR({ args }) {
+    requireArgs('HOUR', args, 1, 1);
+    const date = toDate(args[0]);
+    return date ? date.getUTCHours() : fail(ERROR_CODES.VALUE, 'HOUR expects a time.');
+  },
+
+  MINUTE({ args }) {
+    requireArgs('MINUTE', args, 1, 1);
+    const date = toDate(args[0]);
+    return date ? date.getUTCMinutes() : fail(ERROR_CODES.VALUE, 'MINUTE expects a time.');
+  },
+
+  SECOND({ args }) {
+    requireArgs('SECOND', args, 1, 1);
+    const date = toDate(args[0]);
+    return date ? date.getUTCSeconds() : fail(ERROR_CODES.VALUE, 'SECOND expects a time.');
+  },
+
+  EOMONTH({ args }) {
+    requireArgs('EOMONTH', args, 2, 2);
+    const start = toDate(args[0]);
+    if (!start) return fail(ERROR_CODES.VALUE, 'EOMONTH expects a date.');
+    const months = toNumber(args[1]);
+    if (isFormulaError(months)) return months;
+    return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + Math.trunc(months) + 1, 0));
+  },
+
+  EDATE({ args }) {
+    requireArgs('EDATE', args, 2, 2);
+    const start = toDate(args[0]);
+    if (!start) return fail(ERROR_CODES.VALUE, 'EDATE expects a date.');
+    const months = toNumber(args[1]);
+    if (isFormulaError(months)) return months;
+    const day = start.getUTCDate();
+    const target = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + Math.trunc(months), 1));
+    const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+    target.setUTCDate(Math.min(day, lastDay));
+    return target;
+  },
+
+  WEEKDAY({ args }) {
+    requireArgs('WEEKDAY', args, 1, 2);
+    const date = toDate(args[0]);
+    if (!date) return fail(ERROR_CODES.VALUE, 'WEEKDAY expects a date.');
+    const type = args.length > 1 ? toNumber(args[1]) : 1;
+    if (isFormulaError(type)) return type;
+    const weekday = date.getUTCDay(); // 0 = Sunday
+    switch (Math.trunc(type)) {
+      case 1: return weekday + 1;
+      case 2: return ((weekday + 6) % 7) + 1;
+      case 3: return (weekday + 6) % 7;
+      default: return fail(ERROR_CODES.NUM, 'WEEKDAY type must be 1, 2 or 3.');
+    }
+  },
+
+  WEEKNUM({ args }) {
+    requireArgs('WEEKNUM', args, 1, 2);
+    const date = toDate(args[0]);
+    if (!date) return fail(ERROR_CODES.VALUE, 'WEEKNUM expects a date.');
+    const returnType = args.length > 1 ? toNumber(args[1]) : 1;
+    if (isFormulaError(returnType)) return returnType;
+    if (Math.trunc(returnType) === 21) return isoWeekNumber(date);
+    const start = Date.UTC(date.getUTCFullYear(), 0, 1);
+    const firstWeekday = new Date(start).getUTCDay();
+    const dayOfYear = Math.floor((date.getTime() - start) / 86400000) + 1;
+    return Math.ceil((dayOfYear + firstWeekday) / 7);
+  },
+
+  NETWORKDAYS({ args }) {
+    requireArgs('NETWORKDAYS', args, 2, 3);
+    const start = toDate(args[0]);
+    const end = toDate(args[1]);
+    if (!start || !end) return fail(ERROR_CODES.VALUE, 'NETWORKDAYS expects two dates.');
+    const holidays = args.length > 2 ? holidaySet(args[2]) : new Set();
+    if (isFormulaError(holidays)) return holidays;
+    let total = 0;
+    const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()));
+    const last = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
+    while (cursor.getTime() <= last.getTime()) {
+      const weekday = cursor.getUTCDay();
+      if (weekday !== 0 && weekday !== 6 && !holidays.has(cursor.getTime())) total += 1;
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return total;
+  },
+
+  WORKDAY({ args }) {
+    requireArgs('WORKDAY', args, 2, 3);
+    const start = toDate(args[0]);
+    if (!start) return fail(ERROR_CODES.VALUE, 'WORKDAY expects a date.');
+    const days = toNumber(args[1]);
+    if (isFormulaError(days)) return days;
+    const holidays = args.length > 2 ? holidaySet(args[2]) : new Set();
+    if (isFormulaError(holidays)) return holidays;
+    const direction = days >= 0 ? 1 : -1;
+    let remaining = Math.abs(Math.trunc(days));
+    const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()));
+    while (remaining > 0) {
+      cursor.setUTCDate(cursor.getUTCDate() + direction);
+      const weekday = cursor.getUTCDay();
+      if (weekday !== 0 && weekday !== 6 && !holidays.has(cursor.getTime())) remaining -= 1;
+    }
+    return cursor;
+  },
+
+  /* ================================================================== */
+  /* Financial                                                           */
+  /* ================================================================== */
+
+  PMT({ args }) {
+    requireArgs('PMT', args, 3, 5);
+    const rate = toNumber(args[0]);
+    if (isFormulaError(rate)) return rate;
+    const periods = toNumber(args[1]);
+    if (isFormulaError(periods)) return periods;
+    const present = toNumber(args[2]);
+    if (isFormulaError(present)) return present;
+    const future = args.length > 3 ? toNumber(args[3]) : 0;
+    if (isFormulaError(future)) return future;
+    const type = args.length > 4 ? toNumber(args[4]) : 0;
+    if (isFormulaError(type)) return type;
+    if (periods === 0) return fail(ERROR_CODES.NUM, 'PMT needs a non-zero period count.');
+    if (rate === 0) return -(present + future) / periods;
+    const growth = (1 + rate) ** periods;
+    return (-(present * growth + future) * rate) / ((growth - 1) * (1 + rate * type));
+  },
+
+  PV({ args }) {
+    requireArgs('PV', args, 3, 5);
+    const rate = toNumber(args[0]);
+    if (isFormulaError(rate)) return rate;
+    const periods = toNumber(args[1]);
+    if (isFormulaError(periods)) return periods;
+    const payment = toNumber(args[2]);
+    if (isFormulaError(payment)) return payment;
+    const future = args.length > 3 ? toNumber(args[3]) : 0;
+    if (isFormulaError(future)) return future;
+    const type = args.length > 4 ? toNumber(args[4]) : 0;
+    if (isFormulaError(type)) return type;
+    if (rate === 0) return -(payment * periods + future);
+    const growth = (1 + rate) ** periods;
+    return -(payment * (1 + rate * type) * (growth - 1) / rate + future) / growth;
+  },
+
+  FV({ args }) {
+    requireArgs('FV', args, 3, 5);
+    const rate = toNumber(args[0]);
+    if (isFormulaError(rate)) return rate;
+    const periods = toNumber(args[1]);
+    if (isFormulaError(periods)) return periods;
+    const payment = toNumber(args[2]);
+    if (isFormulaError(payment)) return payment;
+    const present = args.length > 3 ? toNumber(args[3]) : 0;
+    if (isFormulaError(present)) return present;
+    const type = args.length > 4 ? toNumber(args[4]) : 0;
+    if (isFormulaError(type)) return type;
+    if (rate === 0) return -(present + payment * periods);
+    const growth = (1 + rate) ** periods;
+    return -(present * growth + payment * (1 + rate * type) * (growth - 1) / rate);
+  },
+
+  NPER({ args }) {
+    requireArgs('NPER', args, 3, 5);
+    const rate = toNumber(args[0]);
+    if (isFormulaError(rate)) return rate;
+    const payment = toNumber(args[1]);
+    if (isFormulaError(payment)) return payment;
+    const present = toNumber(args[2]);
+    if (isFormulaError(present)) return present;
+    const future = args.length > 3 ? toNumber(args[3]) : 0;
+    if (isFormulaError(future)) return future;
+    const type = args.length > 4 ? toNumber(args[4]) : 0;
+    if (isFormulaError(type)) return type;
+    if (rate === 0) {
+      if (payment === 0) return fail(ERROR_CODES.NUM, 'NPER cannot solve with a zero payment.');
+      return -(present + future) / payment;
+    }
+    const adjusted = payment * (1 + rate * type);
+    const numerator = adjusted - future * rate;
+    const denominator = adjusted + present * rate;
+    const ratio = denominator === 0 ? NaN : numerator / denominator;
+    if (!Number.isFinite(ratio) || ratio <= 0) return fail(ERROR_CODES.NUM, 'NPER has no real solution.');
+    return Math.log(ratio) / Math.log(1 + rate);
+  },
+
+  RATE({ args }) {
+    requireArgs('RATE', args, 3, 6);
+    const periods = toNumber(args[0]);
+    if (isFormulaError(periods)) return periods;
+    const payment = toNumber(args[1]);
+    if (isFormulaError(payment)) return payment;
+    const present = toNumber(args[2]);
+    if (isFormulaError(present)) return present;
+    const future = args.length > 3 ? toNumber(args[3]) : 0;
+    if (isFormulaError(future)) return future;
+    const type = args.length > 4 ? toNumber(args[4]) : 0;
+    if (isFormulaError(type)) return type;
+    let rate = args.length > 5 ? toNumber(args[5]) : 0.1;
+    if (isFormulaError(rate)) return rate;
+    const residual = (value) => {
+      const growth = (1 + value) ** periods;
+      return present * growth + payment * (1 + value * type) * (growth - 1) / value + future;
+    };
+    for (let iteration = 0; iteration < 100; iteration += 1) {
+      const f = residual(rate);
+      const derivative = (residual(rate * 1.0001) - f) / (rate * 0.0001 || 1e-9);
+      if (!Number.isFinite(f) || !Number.isFinite(derivative) || derivative === 0) break;
+      const next = rate - f / derivative;
+      if (!Number.isFinite(next) || next <= -1) break;
+      if (Math.abs(next - rate) < 1e-12) return next;
+      rate = next;
+    }
+    return fail(ERROR_CODES.NUM, 'RATE did not converge.');
+  },
+
+  /* ================================================================== */
+  /* Dynamic arrays (return arrays; grid spill rendering is separate)     */
+  /* ================================================================== */
+
+  UNIQUE({ args }) {
+    requireArgs('UNIQUE', args, 1, 1);
+    const range = args[0];
+    if (!isRange(range)) return fail(ERROR_CODES.VALUE, 'UNIQUE expects a range.');
+    const seen = new Set();
+    const output = [];
+    for (const value of range.cells) {
+      const key = isBlank(value) ? '' : String(value);
+      if (!seen.has(key)) { seen.add(key); output.push(value); }
+    }
+    return output;
+  },
+
+  SEQUENCE({ args }) {
+    requireArgs('SEQUENCE', args, 1, 4);
+    const rows = toNumber(args[0]);
+    if (isFormulaError(rows)) return rows;
+    const columns = args.length > 1 ? toNumber(args[1]) : 1;
+    if (isFormulaError(columns)) return columns;
+    const start = args.length > 2 ? toNumber(args[2]) : 1;
+    if (isFormulaError(start)) return start;
+    const step = args.length > 3 ? toNumber(args[3]) : 1;
+    if (isFormulaError(step)) return step;
+    const output = [];
+    for (let index = 0; index < Math.trunc(rows) * Math.trunc(columns); index += 1) {
+      output.push(start + index * step);
+    }
+    return output;
+  },
+
+  FILTER({ args }) {
+    requireArgs('FILTER', args, 2, 3);
+    const range = args[0];
+    const include = args[1];
+    if (!isRange(range) || !isRange(include)) return fail(ERROR_CODES.VALUE, 'FILTER expects ranges.');
+    if (range.cells.length !== include.cells.length) return fail(ERROR_CODES.VALUE, 'FILTER ranges must be the same size.');
+    const output = [];
+    for (let index = 0; index < range.cells.length; index += 1) {
+      const keep = toBoolean(include.cells[index]);
+      if (isFormulaError(keep)) return keep;
+      if (keep) output.push(range.cells[index]);
+    }
+    if (output.length === 0) return args.length > 2 ? args[2] : fail(ERROR_CODES.NA, 'FILTER matched nothing.');
+    return output;
+  },
+
+  SORT({ args }) {
+    requireArgs('SORT', args, 1, 4);
+    const range = args[0];
+    if (!isRange(range)) return fail(ERROR_CODES.VALUE, 'SORT expects a range.');
+    const column = args.length > 1 ? Math.trunc(toNumber(args[1])) - 1 : 0;
+    const descending = args.length > 2 && toNumber(args[2]) === -1;
+    const byColumn = args.length > 3 ? toBoolean(args[3]) : false;
+    const rows = [];
+    if (byColumn) {
+      for (let index = 0; index < range.height; index += 1) {
+        rows.push({ key: range.cells[index], values: [range.cells[index]] });
+      }
+    } else {
+      for (let index = 0; index < range.cells.length; index += range.width) {
+        const slice = range.cells.slice(index, index + range.width);
+        rows.push({ key: slice[column] ?? '', values: slice });
+      }
+    }
+    rows.sort((left, right) => compareValues(left.key, right.key) * (descending ? -1 : 1));
+    return rows.flatMap((row) => row.values);
+  },
+
+  SORTBY({ args }) {
+    requireArgs('SORTBY', args, 3);
+    const source = args[0];
+    if (!isRange(source)) return fail(ERROR_CODES.VALUE, 'SORTBY expects a range.');
+    if ((args.length - 1) % 2 !== 0) throw fail(ERROR_CODES.VALUE, 'SORTBY expects by-array/order pairs.');
+    const keys = [];
+    for (let index = 1; index < args.length; index += 2) {
+      const by = args[index];
+      if (!isRange(by) || by.cells.length !== source.cells.length) {
+        return fail(ERROR_CODES.VALUE, 'SORTBY by-arrays must match the source size.');
+      }
+      keys.push({ values: by.cells, order: toNumber(args[index + 1]) === -1 ? -1 : 1 });
+    }
+    const rows = source.cells.map((value, index) => ({ value, index }));
+    rows.sort((left, right) => {
+      for (const key of keys) {
+        const comparison = compareValues(key.values[left.index], key.values[right.index]);
+        if (comparison !== 0) return comparison * key.order;
+      }
+      return 0;
+    });
+    return rows.map((row) => row.value);
+  },
 };
 
 export const SUPPORTED_FUNCTIONS = Object.freeze(Object.keys(FUNCTIONS));
@@ -939,6 +1859,7 @@ export function evaluateFormula(source, context = {}) {
     return evaluateAst(ast, {
       getCell: context.getCell || (() => ''),
       today: context.today || new Date(),
+      now: context.now || context.today || new Date(),
     });
   } catch (error) {
     return error instanceof FormulaError ? error : fail(ERROR_CODES.VALUE, error.message);
@@ -971,7 +1892,7 @@ function evaluateAst(node, context) {
           cells.push(context.getCell(row, col));
         }
       }
-      return new RangeValue(cells, width, height);
+      return new RangeValue(cells, width, height, { row: top, col: left }, { row: bottom, col: right });
     }
 
     case 'unary': {

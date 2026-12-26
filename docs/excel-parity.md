@@ -167,9 +167,9 @@ A phase may start only after the previous phase’s acceptance tests pass. Curre
 | :--- | :--- |
 | 1 — Architecture & baseline | **Passed** |
 | 2 — Grid & worksheets | **Open** — core implemented and unit-tested; full freeze panes, column virtualization, row insert/delete, and DB-backed CRUD integration remain |
-| 3 — Advanced filtering | **Not started** |
+| 3 — Advanced filtering | **Partially implemented** — dataset-relative Top/Bottom/percent and above/below-average thresholds and all ten date presets are implemented and unit-tested; wiring them into the query pipeline and the filter UI is not done |
 | 4 — Cleaning | **Not started** |
-| 5 — Formulas | **Not started** |
+| 5 — Formulas | **Partially implemented** — engine covers 93 functions across all Rule 5 categories with dependency tracking, cycle detection and no `eval`; it is not yet wired to the grid, so no formula can be entered or recalculated from the UI |
 | 6 — Pivots/charts | **Not started** |
 | 7 — Import/export | **Not started** |
 | 8 — VisualIQ | **Not started** |
@@ -187,3 +187,64 @@ A phase may start only after the previous phase’s acceptance tests pass. Curre
 - Virtual scrolling windows rows in pages of 200; column windowing is not yet implemented.
 - Background export jobs remain in-memory with a 30-minute TTL and 500-job cap.
 - MongoDB is required for runtime; the sandbox cannot download the `mongodb-memory-server` binary, so DB-backed integration tests remain blocked.
+
+
+---
+
+## 5. Engine and library decisions (Rule 19)
+
+| Candidate | Licence | Decision | Reason |
+| :--- | :--- | :--- | :--- |
+| **HyperFormula** (Handsontable) | GPLv3 or commercial | **Rejected** | GPLv3 is incompatible with proprietary distribution of VozInsight; a commercial licence would be a paid dependency. |
+| **SheetJS / `xlsx`** | Apache-2.0 (0.18.x) | **Deferred** | Would add XLS (legacy binary) reading. ExcelJS already covers XLSX read/write, so the dependency is not justified yet. |
+| **ExcelJS** | MIT | **Already in use** | Powers XLSX export, the export job store and the report writer. Retained. |
+| **In-house `formulaEngine.js`** | internal | **Adopted and extended** | Tokeniser + AST + explicit interpreter. No `eval`, no `Function`, no dynamic code execution; formulas can only call registered functions. 89 passing tests (36 original + 53 new). |
+
+The formula engine is deliberately not replaced by a third-party library: the
+security requirement (no `eval`/`Function`, no arbitrary code execution) and the
+need to run the same engine on the server for exports and reports are both
+better served by the existing audited interpreter.
+
+## 6. Formula function coverage
+
+Rule 5 asks for ~110 functions. The engine now implements **93**.
+
+| Category | Implemented | Not implemented |
+| :--- | :--- | :--- |
+| Mathematical | SUM, SUMIF, SUMIFS, PRODUCT, ABS, ROUND, ROUNDUP, ROUNDDOWN, INT, MOD, POWER, SQRT, SUBTOTAL | — |
+| Statistical | AVERAGE, AVERAGEIF, AVERAGEIFS, COUNT, COUNTA, COUNTBLANK, COUNTIF, COUNTIFS, MIN, MAX, MEDIAN, MODE, STDEV, VAR, LARGE, SMALL, RANK | STDEVP, VARP as standalone names (available through SUBTOTAL 8/11) |
+| Logical | IF, IFS, AND, OR, NOT, IFERROR, IFNA, SWITCH | — |
+| Text | LEFT, RIGHT, MID, LEN, TRIM, CLEAN, CONCAT, CONCATENATE, TEXTJOIN, UPPER, LOWER, PROPER, SUBSTITUTE, REPLACE, FIND, SEARCH, TEXT, VALUE | — |
+| Lookup | VLOOKUP, HLOOKUP, XLOOKUP, INDEX, MATCH, CHOOSE, ROW, COLUMN, ROWS, COLUMNS | — |
+| Date/time | TODAY, NOW, DATE, TIME, YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, DATEDIF, EOMONTH, EDATE, WEEKDAY, WEEKNUM, NETWORKDAYS, WORKDAY | — |
+| Financial | PMT, PV, FV, RATE, NPER | — |
+| Dynamic arrays | FILTER, SORT, SORTBY, UNIQUE, SEQUENCE | Spill rendering in the grid (functions return arrays; the UI does not display them yet) |
+
+Known limitations of the new functions:
+
+- `VLOOKUP` and `HLOOKUP` support exact matching only. Approximate matching now
+  returns `#VALUE!` instead of silently guessing. Their fourth argument follows
+  Excel's `range_lookup` convention (`FALSE`/omitted = exact), which corrects a
+  previous deviation where `0` was treated as "approximate".
+- `TEXT` supports decimal places, thousands separators, percentages and
+  `yyyy-mm-dd` style date patterns. Other format codes are passed through.
+- `MATCH` supports exact matching only (pre-existing).
+- Dynamic-array functions return plain arrays; the grid does not render spilled
+  ranges yet.
+
+## 7. Advanced filtering (Rule 6)
+
+Implemented and unit-tested as **pure resolvers** in `server/src/services/filterEngine.js`:
+
+- `resolveNumericThreshold(operator, values, amount)` — Top N, Bottom N, Top
+  percent, Bottom percent, above average, below average. It resolves a
+  dataset-relative threshold so the rule can be applied to the whole dataset
+  rather than only loaded rows, and keeps Excel's tie behaviour at the boundary.
+- `resolveDatePresetRange(operator, today)` — today, yesterday, tomorrow, this
+  week, last week, this month, last month, this quarter, this year, last year.
+- Both operator sets are now advertised through `OPERATORS_BY_TYPE`.
+
+**Not yet done:** these resolvers are not wired into the Mongo query path, the
+count/facets path, or the filter UI. Until they are, selecting them from the UI
+would have no effect, so no UI control exposes them yet. This is recorded as
+partially implemented rather than complete.

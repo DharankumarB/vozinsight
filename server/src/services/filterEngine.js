@@ -31,6 +31,12 @@ export const OPERATORS_BY_TYPE = Object.freeze({
     { value: 'lessThan', label: 'Less than', arity: 'one' },
     { value: 'lessThanOrEqual', label: 'Less than or equal', arity: 'one' },
     { value: 'between', label: 'Between', arity: 'two' },
+    { value: 'topN', label: 'Top 10', arity: 'amount' },
+    { value: 'bottomN', label: 'Bottom 10', arity: 'amount' },
+    { value: 'topPercent', label: 'Top 10 percent', arity: 'amount' },
+    { value: 'bottomPercent', label: 'Bottom 10 percent', arity: 'amount' },
+    { value: 'aboveAverage', label: 'Above average', arity: 'none' },
+    { value: 'belowAverage', label: 'Below average', arity: 'none' },
     { value: 'in', label: 'Is any of', arity: 'list' },
     { value: 'notIn', label: 'Is none of', arity: 'list' },
     { value: 'isBlank', label: 'Is blank', arity: 'none' },
@@ -42,6 +48,16 @@ export const OPERATORS_BY_TYPE = Object.freeze({
     { value: 'before', label: 'Before', arity: 'one' },
     { value: 'after', label: 'After', arity: 'one' },
     { value: 'between', label: 'Between dates', arity: 'two' },
+    { value: 'today', label: 'Today', arity: 'none' },
+    { value: 'yesterday', label: 'Yesterday', arity: 'none' },
+    { value: 'tomorrow', label: 'Tomorrow', arity: 'none' },
+    { value: 'thisWeek', label: 'This week', arity: 'none' },
+    { value: 'lastWeek', label: 'Last week', arity: 'none' },
+    { value: 'thisMonth', label: 'This month', arity: 'none' },
+    { value: 'lastMonth', label: 'Last month', arity: 'none' },
+    { value: 'thisQuarter', label: 'This quarter', arity: 'none' },
+    { value: 'thisYear', label: 'This year', arity: 'none' },
+    { value: 'lastYear', label: 'Last year', arity: 'none' },
     { value: 'in', label: 'Is any of', arity: 'list' },
     { value: 'notIn', label: 'Is none of', arity: 'list' },
     { value: 'isBlank', label: 'Is blank', arity: 'none' },
@@ -117,6 +133,107 @@ export function normalizeColumnType(type) {
   if (type === 'mixed') return 'mixed';
   if (type === 'empty') return 'empty';
   return 'string';
+}
+
+export const ADVANCED_NUMERIC_OPERATORS = Object.freeze([
+  'aboveAverage', 'belowAverage', 'topN', 'bottomN', 'topPercent', 'bottomPercent',
+]);
+
+export const DATE_PRESET_OPERATORS = Object.freeze([
+  'today', 'yesterday', 'tomorrow', 'thisWeek', 'lastWeek',
+  'thisMonth', 'lastMonth', 'thisQuarter', 'thisYear', 'lastYear',
+]);
+
+/**
+ * Resolves a dataset-relative numeric filter (Top 10, above average, ...) into a
+ * concrete threshold.
+ *
+ * These operators cannot be evaluated per row: the threshold depends on every
+ * value in the column. Resolving it here means the same threshold can be applied
+ * across the whole dataset (including rows the browser has not loaded) instead of
+ * only the current viewport.
+ *
+ * Returns null for operators that are not dataset-relative, or when the column
+ * holds no numeric values.
+ */
+export function resolveNumericThreshold(operator, values, amount = 10) {
+  const numbers = [];
+  for (const value of values || []) {
+    if (isMissingValue(value)) continue;
+    const parsed = parseNumericValue(value);
+    if (parsed !== null) numbers.push(parsed);
+  }
+  if (numbers.length === 0) return null;
+
+  if (operator === 'aboveAverage' || operator === 'belowAverage') {
+    const mean = numbers.reduce((total, value) => total + value, 0) / numbers.length;
+    return { threshold: mean, inclusive: false, matchedBy: operator };
+  }
+
+  const isTop = operator === 'topN' || operator === 'topPercent';
+  if (!isTop && operator !== 'bottomN' && operator !== 'bottomPercent') return null;
+
+  let count;
+  if (operator === 'topN' || operator === 'bottomN') {
+    count = Math.max(1, Math.trunc(Number(amount) || 0));
+  } else {
+    const percent = Math.max(0, Math.min(100, Number(amount) || 0));
+    count = Math.max(1, Math.ceil((numbers.length * percent) / 100));
+  }
+
+  // Sort in the direction that puts the qualifying values first, then take the
+  // value at the boundary. Comparing inclusively keeps Excel's tie behaviour:
+  // values equal to the boundary are included.
+  const sorted = [...numbers].sort((left, right) => (isTop ? right - left : left - right));
+  return {
+    threshold: sorted[Math.min(count, sorted.length) - 1],
+    inclusive: true,
+    matchedBy: operator,
+  };
+}
+
+/**
+ * Resolves a relative date preset into an inclusive [start, end] range of UTC
+ * milliseconds. Returns null for operators that are not date presets.
+ */
+export function resolveDatePresetRange(operator, today = new Date()) {
+  const DAY = 86400000;
+  const startOf = (date) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const base = startOf(today);
+  const monthStart = (year, month) => Date.UTC(year, month, 1);
+
+  switch (operator) {
+    case 'today':
+      return { start: base, end: base + DAY - 1 };
+    case 'yesterday':
+      return { start: base - DAY, end: base - 1 };
+    case 'tomorrow':
+      return { start: base + DAY, end: base + 2 * DAY - 1 };
+    case 'thisWeek': {
+      const weekday = (today.getUTCDay() + 6) % 7; // Monday = 0
+      const weekStart = base - weekday * DAY;
+      return { start: weekStart, end: weekStart + 7 * DAY - 1 };
+    }
+    case 'lastWeek': {
+      const weekday = (today.getUTCDay() + 6) % 7;
+      const weekStart = base - weekday * DAY - 7 * DAY;
+      return { start: weekStart, end: weekStart + 7 * DAY - 1 };
+    }
+    case 'thisMonth':
+      return { start: monthStart(today.getUTCFullYear(), today.getUTCMonth()), end: monthStart(today.getUTCFullYear(), today.getUTCMonth() + 1) - 1 };
+    case 'lastMonth':
+      return { start: monthStart(today.getUTCFullYear(), today.getUTCMonth() - 1), end: monthStart(today.getUTCFullYear(), today.getUTCMonth()) - 1 };
+    case 'thisQuarter': {
+      const quarter = Math.floor(today.getUTCMonth() / 3);
+      return { start: monthStart(today.getUTCFullYear(), quarter * 3), end: monthStart(today.getUTCFullYear(), quarter * 3 + 3) - 1 };
+    }
+    case 'thisYear':
+      return { start: monthStart(today.getUTCFullYear(), 0), end: monthStart(today.getUTCFullYear() + 1, 0) - 1 };
+    case 'lastYear':
+      return { start: monthStart(today.getUTCFullYear() - 1, 0), end: monthStart(today.getUTCFullYear(), 0) - 1 };
+    default:
+      return null;
+  }
 }
 
 export function getOperatorsForType(type) {

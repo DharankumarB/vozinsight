@@ -46,13 +46,19 @@ test('exposes the required operators for each detected data type', () => {
     'equals', 'notEquals', 'contains', 'notContains', 'startsWith', 'endsWith',
     'in', 'notIn', 'isBlank', 'isNotBlank',
   ]);
+  // The dataset-relative operators (Top 10, above average, ...) were added for
+  // Excel-style number filtering; they resolve to a whole-column threshold.
   assert.deepEqual(getOperatorsForType('number').map((entry) => entry.value), [
     'equals', 'notEquals', 'greaterThan', 'greaterThanOrEqual', 'lessThan',
-    'lessThanOrEqual', 'between', 'in', 'notIn', 'isBlank', 'isNotBlank',
+    'lessThanOrEqual', 'between', 'topN', 'bottomN', 'topPercent', 'bottomPercent',
+    'aboveAverage', 'belowAverage', 'in', 'notIn', 'isBlank', 'isNotBlank',
   ]);
+  // Relative date presets (today, this week, last month, ...) were added for
+  // Excel-style date filtering.
   assert.deepEqual(getOperatorsForType('date').map((entry) => entry.value), [
-    'equals', 'notEquals', 'before', 'after', 'between', 'in', 'notIn',
-    'isBlank', 'isNotBlank',
+    'equals', 'notEquals', 'before', 'after', 'between', 'today', 'yesterday',
+    'tomorrow', 'thisWeek', 'lastWeek', 'thisMonth', 'lastMonth', 'thisQuarter',
+    'thisYear', 'lastYear', 'in', 'notIn', 'isBlank', 'isNotBlank',
   ]);
   assert.deepEqual(getOperatorsForType('boolean').map((entry) => entry.value), [
     'isTrue', 'isFalse', 'isBlank', 'isNotBlank',

@@ -136,3 +136,28 @@ Tests: `server/test/formulaEngine.test.js` — **36 passing**, including a
 `never executes arbitrary code` case that asserts `require("fs")`,
 `process.exit(1)`, `globalThis.x=1`, `this.constructor` and `eval("1+1")` all
 return `#NAME?`.
+
+---
+
+## Formula engine and advanced filtering (Rule 5 / Rule 6)
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| F1 | Formula engine covered only 31 functions, far short of the Rule 5 list | **Verified fixed** — 93 functions across all eight Rule 5 categories, 53 new tests |
+| F2 | `VLOOKUP`/`HLOOKUP` treated a fourth argument of `0` as "approximate", the opposite of Excel's `range_lookup` | **Verified fixed** — `FALSE`/omitted now means exact; approximate returns `#VALUE!` |
+| F3 | `HLOOKUP` indexed the range column-major while cells are stored row-major, so it returned the wrong cell | **Verified fixed** — offset is now `row * width + column` |
+| F4 | `SEARCH` anchored a regex at `^` and returned the match start rather than the found position | **Verified fixed** — returns `match.index + 1` |
+| F5 | `SEARCH` did not lowercase its pattern, so a mixed-case search never matched | **Verified fixed** |
+| F6 | `NPER` rejected valid inputs because it checked the signs of numerator and denominator separately instead of their ratio | **Verified fixed** |
+| F7 | `RangeValue` carried no anchor, so `ROW()`/`COLUMN()` could not resolve a reference | **Verified fixed** — ranges now carry `start`/`end` |
+| F8 | `SWITCH` contained a dead `hasDefault` assignment | **Verified fixed** |
+| F9 | `evaluateFormula` dropped `context.now`, so `NOW()` could not be tested deterministically | **Verified fixed** |
+| A1 | No dataset-relative numeric filters (Top 10, above/below average) | **Partially verified** — pure resolvers implemented and tested; not wired to the query pipeline or UI |
+| A2 | No relative date presets | **Partially verified** — `resolveDatePresetRange` implemented and tested; not wired to the query pipeline or UI |
+
+### Engine decision (Rule 19)
+
+HyperFormula was **rejected** on licence grounds (GPLv3). SheetJS was **deferred**
+(ExcelJS already covers XLSX). The in-house interpreter is retained and extended:
+it never calls `eval` or `Function`, and the same engine can run server-side for
+exports and reports.
