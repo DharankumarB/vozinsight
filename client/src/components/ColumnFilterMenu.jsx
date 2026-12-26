@@ -31,6 +31,8 @@ export default function ColumnFilterMenu({
   onApply,
   onClose,
   sheetId = null,
+  sort = [],
+  onSort = null,
 }) {
   const conditions = useMemo(() => filtersForColumn(filters, column.name), [filters, column.name]);
   const type = normalizeType(column.type);
@@ -287,6 +289,27 @@ export default function ColumnFilterMenu({
               >
                 Load more values
               </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {onSort && (
+        <div className="column-filter-sort">
+          <span>Sort this column</span>
+          <div>
+            <button
+              type="button"
+              className={`secondary-button${sort[0]?.column === column.name && sort[0]?.direction === 'asc' ? ' active' : ''}`}
+              onClick={() => onSort(column.name, 'asc')}
+            >A → Z / smallest first</button>
+            <button
+              type="button"
+              className={`secondary-button${sort[0]?.column === column.name && sort[0]?.direction === 'desc' ? ' active' : ''}`}
+              onClick={() => onSort(column.name, 'desc')}
+            >Z → A / largest first</button>
+            {sort.length > 0 && (
+              <button type="button" className="text-button" onClick={() => onSort(column.name, null)}>Clear sort</button>
             )}
           </div>
         </div>

@@ -6,6 +6,7 @@ import {
   createSheet,
   deleteSheet,
   duplicateSheet,
+  listFilterViews,
   fetchSheets,
   fetchSheetRows,
   renameSheet,
@@ -25,6 +26,7 @@ vi.mock('../services/spreadsheetApi.js', () => ({
   renameSheet: vi.fn(),
   duplicateSheet: vi.fn(),
   deleteSheet: vi.fn(),
+  listFilterViews: vi.fn(),
   updateSheetLayout: vi.fn(),
   updateSheetCells: vi.fn(),
 }));
@@ -73,6 +75,7 @@ describe('Spreadsheet page', () => {
       rows,
       pagination: { page: 1, limit: 200, total: 2, pages: 1 },
     });
+    listFilterViews.mockResolvedValue({ views: [] });
   });
 
   afterEach(() => {
@@ -115,6 +118,45 @@ describe('Spreadsheet page', () => {
     expect(await screen.findByRole('tab', { name: /Claims/ })).toBeTruthy();
   });
 
+  it('recalculates dependent formulas in place after an edit, without a page reload', async () => {
+    // Row 1 holds a formula whose result is 240000. Editing another cell must
+    // refresh the calculated result in place — no loading state, no scroll reset.
+    const formulaRows = [
+      { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 }, formulas: { Premium: '=B1*2' } },
+      { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 } },
+    ];
+    let call = 0;
+    fetchSheetRows.mockImplementation(async () => {
+      call += 1;
+      return {
+        rows: formulaRows,
+        formulaValues: { 'row-1': { Premium: call === 1 ? 240000 : 260000 } },
+        formulaEvaluation: { skipped: false, reason: null, formulaCells: 1 },
+        pagination: { page: 1, limit: 200, total: 2, pages: 1 },
+      };
+    });
+    updateSheetCells.mockResolvedValue({
+      updated: 1,
+      rejected: [],
+      rows: [{ id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha Rao', Premium: 120000 }, formulas: { Premium: '=B1*2' } }],
+    });
+
+    renderPage();
+    const grid = await screen.findByRole('grid');
+    expect(await within(grid).findByText('240000')).toBeTruthy();
+
+    // Edit an unrelated cell.
+    fireEvent.doubleClick(within(grid).getByText('Asha'));
+    fireEvent.change(screen.getByLabelText('Edit A1'), { target: { value: 'Asha Rao' } });
+    fireEvent.keyDown(screen.getByLabelText('Edit A1'), { key: 'Enter' });
+
+    // The dependent formula is recalculated by the server and shown in place.
+    expect(await within(grid).findByText('260000')).toBeTruthy();
+    expect(call).toBeGreaterThanOrEqual(2);
+    // No page reload happened: the grid never left the screen.
+    expect(screen.getByRole('grid')).toBe(grid);
+  });
+
   it('shows a clear error when worksheets cannot be loaded', async () => {
     fetchSheets.mockRejectedValueOnce({ response: { data: { message: 'Worksheet service unavailable.' } } });
     renderPage();
@@ -137,6 +179,62 @@ describe('Spreadsheet page', () => {
     // The panel must not render an empty grid as if the dataset were empty.
     expect(screen.queryByRole('grid')).toBeNull();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('filters on the server and reports the filtered record count', async () => {
+    fetchSheetRows.mockImplementation(async (_datasetId, _sheetId, options = {}) => {
+      const filtered = Array.isArray(options.filters?.conditions) && options.filters.conditions.length > 0;
+      return filtered
+        ? {
+          rows: [rows[0]],
+          pagination: { page: 1, limit: 200, total: 1, pages: 1, filtered: true, datasetTotal: 2 },
+        }
+        : {
+          rows,
+          pagination: { page: 1, limit: 200, total: 2, pages: 1, filtered: false, datasetTotal: 2 },
+        };
+    });
+    renderPage();
+    await screen.findByRole('heading', { name: 'Members' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter Premium' }));
+    const menu = await screen.findByRole('dialog', { name: /Filter Premium/ });
+    const select = within(menu).getByRole('combobox');
+    fireEvent.change(select, { target: { value: 'greaterThan' } });
+    // Number columns render a numeric input (role `spinbutton`).
+    fireEvent.change(within(menu).getByRole('spinbutton'), { target: { value: '100000' } });
+    fireEvent.click(within(menu).getByRole('button', { name: 'Apply' }));
+
+    // The condition is sent to the server, not applied to the loaded page.
+    await waitFor(() => {
+      const call = fetchSheetRows.mock.calls.at(-1);
+      expect(call[2].filters.conditions).toHaveLength(1);
+      expect(call[2].filters.conditions[0]).toMatchObject({ column: 'Premium', operator: 'greaterThan', value: '100000' });
+    });
+    expect(await screen.findByText('Showing 1 of 2 records')).toBeTruthy();
+  });
+
+  it('clears every filter with the Clear all filters control', async () => {
+    fetchSheetRows.mockImplementation(async (_datasetId, _sheetId, options = {}) => {
+      const filtered = Array.isArray(options.filters?.conditions) && options.filters.conditions.length > 0;
+      return filtered
+        ? { rows: [rows[0]], pagination: { page: 1, limit: 200, total: 1, pages: 1, filtered: true, datasetTotal: 2 } }
+        : { rows, pagination: { page: 1, limit: 200, total: 2, pages: 1, filtered: false, datasetTotal: 2 } };
+    });
+    renderPage();
+    await screen.findByRole('heading', { name: 'Members' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter Name' }));
+    const menu = await screen.findByRole('dialog', { name: /Filter Name/ });
+    fireEvent.change(within(menu).getByRole('textbox'), { target: { value: 'Asha' } });
+    fireEvent.click(within(menu).getByRole('button', { name: 'Apply' }));
+    expect(await screen.findByText('Showing 1 of 2 records')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all filters' }));
+    await waitFor(() => {
+      const call = fetchSheetRows.mock.calls.at(-1);
+      expect(call[2].filters.conditions).toHaveLength(0);
+    });
   });
 
   it('retries loading rows when the failure panel is acknowledged', async () => {

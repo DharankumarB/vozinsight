@@ -18,6 +18,8 @@ export const OPERATORS_BY_TYPE = Object.freeze({
     { value: 'notContains', label: 'Does not contain', arity: 'one' },
     { value: 'startsWith', label: 'Starts with', arity: 'one' },
     { value: 'endsWith', label: 'Ends with', arity: 'one' },
+    { value: 'doesNotBeginWith', label: 'Does not begin with', arity: 'one' },
+    { value: 'doesNotEndWith', label: 'Does not end with', arity: 'one' },
     { value: 'in', label: 'Is any of', arity: 'list' },
     { value: 'notIn', label: 'Is none of', arity: 'list' },
     { value: 'isBlank', label: 'Is blank', arity: 'none' },
@@ -31,6 +33,12 @@ export const OPERATORS_BY_TYPE = Object.freeze({
     { value: 'lessThan', label: 'Less than', arity: 'one' },
     { value: 'lessThanOrEqual', label: 'Less than or equal', arity: 'one' },
     { value: 'between', label: 'Between', arity: 'two' },
+    { value: 'topN', label: 'Top 10', arity: 'amount' },
+    { value: 'bottomN', label: 'Bottom 10', arity: 'amount' },
+    { value: 'topPercent', label: 'Top 10 percent', arity: 'amount' },
+    { value: 'bottomPercent', label: 'Bottom 10 percent', arity: 'amount' },
+    { value: 'aboveAverage', label: 'Above average', arity: 'none' },
+    { value: 'belowAverage', label: 'Below average', arity: 'none' },
     { value: 'in', label: 'Is any of', arity: 'list' },
     { value: 'notIn', label: 'Is none of', arity: 'list' },
     { value: 'isBlank', label: 'Is blank', arity: 'none' },
@@ -42,6 +50,19 @@ export const OPERATORS_BY_TYPE = Object.freeze({
     { value: 'before', label: 'Before', arity: 'one' },
     { value: 'after', label: 'After', arity: 'one' },
     { value: 'between', label: 'Between dates', arity: 'two' },
+    { value: 'today', label: 'Today', arity: 'none' },
+    { value: 'yesterday', label: 'Yesterday', arity: 'none' },
+    { value: 'tomorrow', label: 'Tomorrow', arity: 'none' },
+    { value: 'thisWeek', label: 'This week', arity: 'none' },
+    { value: 'lastWeek', label: 'Last week', arity: 'none' },
+    { value: 'nextWeek', label: 'Next week', arity: 'none' },
+    { value: 'thisMonth', label: 'This month', arity: 'none' },
+    { value: 'lastMonth', label: 'Last month', arity: 'none' },
+    { value: 'nextMonth', label: 'Next month', arity: 'none' },
+    { value: 'thisQuarter', label: 'This quarter', arity: 'none' },
+    { value: 'lastQuarter', label: 'Last quarter', arity: 'none' },
+    { value: 'thisYear', label: 'This year', arity: 'none' },
+    { value: 'lastYear', label: 'Last year', arity: 'none' },
     { value: 'in', label: 'Is any of', arity: 'list' },
     { value: 'notIn', label: 'Is none of', arity: 'list' },
     { value: 'isBlank', label: 'Is blank', arity: 'none' },
@@ -60,6 +81,8 @@ export const OPERATORS_BY_TYPE = Object.freeze({
     { value: 'notContains', label: 'Does not contain', arity: 'one' },
     { value: 'startsWith', label: 'Starts with', arity: 'one' },
     { value: 'endsWith', label: 'Ends with', arity: 'one' },
+    { value: 'doesNotBeginWith', label: 'Does not begin with', arity: 'one' },
+    { value: 'doesNotEndWith', label: 'Does not end with', arity: 'one' },
     { value: 'in', label: 'Is any of', arity: 'list' },
     { value: 'notIn', label: 'Is none of', arity: 'list' },
     { value: 'isBlank', label: 'Is blank', arity: 'none' },
@@ -117,6 +140,125 @@ export function normalizeColumnType(type) {
   if (type === 'mixed') return 'mixed';
   if (type === 'empty') return 'empty';
   return 'string';
+}
+
+export const ADVANCED_NUMERIC_OPERATORS = Object.freeze([
+  'aboveAverage', 'belowAverage', 'topN', 'bottomN', 'topPercent', 'bottomPercent',
+]);
+
+export const DATE_PRESET_OPERATORS = Object.freeze([
+  'today', 'yesterday', 'tomorrow', 'thisWeek', 'lastWeek', 'nextWeek',
+  'thisMonth', 'lastMonth', 'nextMonth', 'thisQuarter', 'lastQuarter',
+  'thisYear', 'lastYear',
+]);
+
+/**
+ * Resolves a dataset-relative numeric filter (Top 10, above average, ...) into a
+ * concrete threshold.
+ *
+ * These operators cannot be evaluated per row: the threshold depends on every
+ * value in the column. Resolving it here means the same threshold can be applied
+ * across the whole dataset (including rows the browser has not loaded) instead of
+ * only the current viewport.
+ *
+ * Returns null for operators that are not dataset-relative, or when the column
+ * holds no numeric values.
+ */
+export function resolveNumericThreshold(operator, values, amount = 10) {
+  const numbers = [];
+  for (const value of values || []) {
+    if (isMissingValue(value)) continue;
+    const parsed = parseNumericValue(value);
+    if (parsed !== null) numbers.push(parsed);
+  }
+  if (numbers.length === 0) return null;
+
+  if (operator === 'aboveAverage' || operator === 'belowAverage') {
+    const mean = numbers.reduce((total, value) => total + value, 0) / numbers.length;
+    return {
+      threshold: mean,
+      inclusive: false,
+      direction: operator === 'aboveAverage' ? 'above' : 'below',
+      matchedBy: operator,
+    };
+  }
+
+  const isTop = operator === 'topN' || operator === 'topPercent';
+  if (!isTop && operator !== 'bottomN' && operator !== 'bottomPercent') return null;
+
+  let count;
+  if (operator === 'topN' || operator === 'bottomN') {
+    count = Math.max(1, Math.trunc(Number(amount) || 0));
+  } else {
+    const percent = Math.max(0, Math.min(100, Number(amount) || 0));
+    count = Math.max(1, Math.ceil((numbers.length * percent) / 100));
+  }
+
+  // Sort in the direction that puts the qualifying values first, then take the
+  // value at the boundary. Comparing inclusively keeps Excel's tie behaviour:
+  // values equal to the boundary are included.
+  const sorted = [...numbers].sort((left, right) => (isTop ? right - left : left - right));
+  return {
+    threshold: sorted[Math.min(count, sorted.length) - 1],
+    inclusive: true,
+    direction: isTop ? 'above' : 'below',
+    matchedBy: operator,
+  };
+}
+
+/**
+ * Resolves a relative date preset into an inclusive [start, end] range of UTC
+ * milliseconds. Returns null for operators that are not date presets.
+ */
+export function resolveDatePresetRange(operator, today = new Date()) {
+  const DAY = 86400000;
+  const startOf = (date) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const base = startOf(today);
+  const monthStart = (year, month) => Date.UTC(year, month, 1);
+
+  switch (operator) {
+    case 'today':
+      return { start: base, end: base + DAY - 1 };
+    case 'yesterday':
+      return { start: base - DAY, end: base - 1 };
+    case 'tomorrow':
+      return { start: base + DAY, end: base + 2 * DAY - 1 };
+    case 'thisWeek': {
+      const weekday = (today.getUTCDay() + 6) % 7; // Monday = 0
+      const weekStart = base - weekday * DAY;
+      return { start: weekStart, end: weekStart + 7 * DAY - 1 };
+    }
+    case 'lastWeek': {
+      const weekday = (today.getUTCDay() + 6) % 7;
+      const weekStart = base - weekday * DAY - 7 * DAY;
+      return { start: weekStart, end: weekStart + 7 * DAY - 1 };
+    }
+    case 'nextWeek': {
+      const weekday = (today.getUTCDay() + 6) % 7;
+      const weekStart = base - weekday * DAY + 7 * DAY;
+      return { start: weekStart, end: weekStart + 7 * DAY - 1 };
+    }
+    case 'thisMonth':
+      return { start: monthStart(today.getUTCFullYear(), today.getUTCMonth()), end: monthStart(today.getUTCFullYear(), today.getUTCMonth() + 1) - 1 };
+    case 'nextMonth':
+      return { start: monthStart(today.getUTCFullYear(), today.getUTCMonth() + 1), end: monthStart(today.getUTCFullYear(), today.getUTCMonth() + 2) - 1 };
+    case 'lastMonth':
+      return { start: monthStart(today.getUTCFullYear(), today.getUTCMonth() - 1), end: monthStart(today.getUTCFullYear(), today.getUTCMonth()) - 1 };
+    case 'thisQuarter': {
+      const quarter = Math.floor(today.getUTCMonth() / 3);
+      return { start: monthStart(today.getUTCFullYear(), quarter * 3), end: monthStart(today.getUTCFullYear(), quarter * 3 + 3) - 1 };
+    }
+    case 'lastQuarter': {
+      const quarter = Math.floor(today.getUTCMonth() / 3) - 1;
+      return { start: monthStart(today.getUTCFullYear(), quarter * 3), end: monthStart(today.getUTCFullYear(), quarter * 3 + 3) - 1 };
+    }
+    case 'thisYear':
+      return { start: monthStart(today.getUTCFullYear(), 0), end: monthStart(today.getUTCFullYear() + 1, 0) - 1 };
+    case 'lastYear':
+      return { start: monthStart(today.getUTCFullYear() - 1, 0), end: monthStart(today.getUTCFullYear(), 0) - 1 };
+    default:
+      return null;
+  }
 }
 
 export function getOperatorsForType(type) {
@@ -221,6 +363,18 @@ function matchesConditionValue(value, type, condition, options = null) {
   if (normalized === 'number') {
     const numeric = parseNumericValue(value);
     const target = parseNumericValue(condition.value);
+
+    // Top/Bottom N, Top/Bottom percent and above/below average compare against a
+    // threshold resolved from the whole matching dataset, never from the page.
+    if (ADVANCED_NUMERIC_OPERATORS.includes(operator)) {
+      if (numeric === null) return false;
+      const threshold = condition._threshold;
+      if (typeof threshold !== 'number' || !Number.isFinite(threshold)) return false;
+      const above = condition._direction === 'above';
+      if (condition._inclusive) return above ? numeric >= threshold : numeric <= threshold;
+      return above ? numeric > threshold : numeric < threshold;
+    }
+
     if (operator === 'between') {
       const upper = parseNumericValue(condition.value2);
       return numeric !== null && target !== null && upper !== null
@@ -240,6 +394,12 @@ function matchesConditionValue(value, type, condition, options = null) {
 
   if (normalized === 'date') {
     const date = normalizeDateValue(value, options);
+
+    if (DATE_PRESET_OPERATORS.includes(operator)) {
+      if (date === null || !condition._dateRange) return false;
+      return date >= condition._dateRange.start && date <= condition._dateRange.end;
+    }
+
     const target = normalizeDateValue(condition.value, options);
     if (operator === 'between') {
       const upper = normalizeDateValue(condition.value2, options);
@@ -272,12 +432,72 @@ function matchesConditionValue(value, type, condition, options = null) {
     case 'notContains': return target.length === 0 || !text.includes(target);
     case 'startsWith': return text.startsWith(target);
     case 'endsWith': return text.endsWith(target);
+    case 'doesNotBeginWith': return !text.startsWith(target);
+    case 'doesNotEndWith': return !text.endsWith(target);
     default: return false;
   }
 }
 
+/**
+ * Resolves dataset-relative conditions against the rows that already match every
+ * other condition.
+ *
+ * Top N, Top percent, above/below average and the relative date presets cannot be
+ * evaluated per row: their boundary depends on the whole matching dataset. This
+ * function attaches a concrete threshold (or date range) to each such condition so
+ * the normal predicate can then evaluate it row by row, and so the same boundary
+ * applies to every page rather than only the rows currently loaded.
+ *
+ * @param {object} input
+ * @param {object} input.spec      Filter spec.
+ * @param {Map<string,string>} input.columnTypes  Column name -> detected type.
+ * @param {Array<object>} input.rows  Rows matching every non-relative condition.
+ * @returns {object} A new spec with `_threshold` / `_direction` / `_dateRange`.
+ */
+export function resolveAdvancedConditions({ spec, columnTypes, rows = [], today = new Date() }) {
+  const conditions = spec?.conditions || [];
+  const isRelative = (condition) => ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)
+    || DATE_PRESET_OPERATORS.includes(condition.operator);
+  if (!conditions.some(isRelative)) return spec;
+
+  const relativeIndexes = new Set(
+    conditions.map((condition, index) => (isRelative(condition) ? index : -1)).filter((index) => index >= 0),
+  );
+
+  const typeOf = (condition) => normalizeColumnType(columnTypes?.get?.(condition.column) || condition.type || 'string');
+  const candidateRows = rows.filter((row) => conditions.every((condition, index) => {
+    if (relativeIndexes.has(index)) return true;
+    return matchesConditionValue(row?.[condition.column], typeOf(condition), condition, {});
+  }));
+
+  const resolved = conditions.map((condition, index) => {
+    if (!relativeIndexes.has(index)) return { ...condition };
+    if (ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)) {
+      const threshold = resolveNumericThreshold(
+        condition.operator,
+        candidateRows.map((row) => row?.[condition.column]),
+        condition.value,
+      );
+      return {
+        ...condition,
+        _threshold: threshold ? threshold.threshold : null,
+        _inclusive: threshold ? threshold.inclusive : false,
+        _direction: threshold ? threshold.direction : 'above',
+      };
+    }
+    return { ...condition, _dateRange: resolveDatePresetRange(condition.operator, today) };
+  });
+
+  return { logic: spec.logic === 'or' ? 'or' : 'and', conditions: resolved };
+}
+
 export function createFilterPredicate({ columnTypes, spec, dayFirst = false }) {
   const conditions = (spec?.conditions || []).map((condition) => ({
+    // Spread first so resolved fields survive: `_threshold` / `_direction` /
+    // `_inclusive` (dataset-relative numeric operators) and `_dateRange`
+    // (relative date presets) are attached by resolveAdvancedConditions and
+    // must reach the row-by-row evaluation below.
+    ...condition,
     column: condition.column,
     operator: condition.operator,
     value: condition.value,

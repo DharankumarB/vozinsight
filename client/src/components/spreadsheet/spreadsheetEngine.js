@@ -55,6 +55,31 @@ export function typedValue(raw) {
   return { value: text, kind: 'string' };
 }
 
+/**
+ * True when the user's input should be stored as a formula rather than a literal.
+ * A single leading "=" marks a formula, exactly as in a spreadsheet.
+ */
+export function isFormulaInput(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return trimmed.length > 1 && trimmed.startsWith('=');
+}
+
+/**
+ * The value a cell should display: a formula's calculated result when the cell
+ * holds one, otherwise the raw stored value. A formula whose result is not yet
+ * known shows a blank rather than a fabricated number.
+ */
+export function cellDisplayValue(row, column, formulaValues = {}) {
+  const formula = row?.formulas?.[column];
+  if (typeof formula === 'string' && formula.trim() !== '') {
+    const computed = formulaValues?.[row?.id]?.[column];
+    if (computed === undefined || computed === null) return '';
+    return String(computed);
+  }
+  return displayValue(row?.rowData?.[column]);
+}
+
 export function displayValue(value) {
   if (value === null || value === undefined || value === '') return '';
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
@@ -142,7 +167,7 @@ export function selectionMatrix(selection, rows, columns) {
   return matrix;
 }
 
-export function applyPaste(selection, matrix, rows, columns) {
+export function applyPaste(selection, matrix, rows, columns, sourceSelection = null) {
   const updates = [];
   if (!selection || !Array.isArray(matrix) || matrix.length === 0) return updates;
   for (let offsetRow = 0; offsetRow < matrix.length; offsetRow += 1) {
@@ -154,13 +179,26 @@ export function applyPaste(selection, matrix, rows, columns) {
       const columnIndex = selection.startColumn + offsetColumn;
       const column = columns[columnIndex];
       if (!column) continue;
-      updates.push({
+      const value = line[offsetColumn];
+      const update = {
         rowId: row.id,
         rowIndex: row.rowIndex,
         column,
         columnIndex,
-        value: line[offsetColumn],
-      });
+        value,
+      };
+      // A pasted formula keeps its relative references only if the shift is
+      // applied. The source coordinates travel with the update so the server can
+      // shift them, keeping a single implementation of the reference rules.
+      if (isFormulaInput(value)) {
+        const sourceRow = sourceSelection
+          ? rows[sourceSelection.startRow + offsetRow]
+          : null;
+        update.formula = String(value).trim();
+        if (sourceRow) update.sourceRowIndex = sourceRow.rowIndex;
+        if (sourceSelection) update.sourceColumnIndex = sourceSelection.startColumn + offsetColumn;
+      }
+      updates.push(update);
     }
   }
   return updates;
@@ -190,4 +228,39 @@ export function nextSelection(selection, deltaRow, deltaColumn, rowCount, column
   const nextEndRow = Math.max(0, Math.min(selection.endRow + deltaRow, maxRow));
   const nextEndColumn = Math.max(0, Math.min(selection.endColumn + deltaColumn, maxColumn));
   return { ...selection, endRow: nextEndRow, endColumn: nextEndColumn };
+}
+
+/**
+ * Best-effort type inference for the loaded rows of one column.
+ *
+ * This only decides which filter operators the menu offers for that column; the
+ * server re-validates the condition against its own detected type, so a wrong
+ * guess here can never make an invalid filter execute.
+ *
+ * @param {Array<object>} rows  Rows currently loaded in the grid.
+ * @param {string} column  Column name.
+ * @returns {'number'|'date'|'boolean'|'string'} Inferred type.
+ */
+export function inferColumnType(rows = [], column = '') {
+  let hasNumber = false;
+  let hasDate = false;
+  let hasBoolean = false;
+  let hasText = false;
+  for (const row of rows) {
+    const value = row?.rowData?.[column];
+    if (value === null || value === undefined || String(value).trim() === '') continue;
+    if (typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim()))) {
+      hasNumber = true;
+    } else if (typeof value === 'boolean') {
+      hasBoolean = true;
+    } else if (/^\d{4}-\d{2}-\d{2}/.test(String(value).trim())) {
+      hasDate = true;
+    } else {
+      hasText = true;
+    }
+  }
+  if (hasBoolean && !hasNumber && !hasText && !hasDate) return 'boolean';
+  if (hasDate && !hasNumber && !hasText && !hasBoolean) return 'date';
+  if (hasNumber && !hasDate && !hasText && !hasBoolean) return 'number';
+  return 'string';
 }

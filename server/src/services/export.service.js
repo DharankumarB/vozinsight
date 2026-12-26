@@ -13,6 +13,7 @@ import {
 import {
   countFilteredRows,
   getRowsByIds,
+  getWorksheetFormulaValues,
   loadQueryContext,
   queryDatasetRowsPage,
   streamDatasetRows,
@@ -112,8 +113,26 @@ export function normalizeExportOptions({ context, options = {} }) {
   };
 }
 
+/**
+ * Formula results are a property of the worksheet, not of the export scope, so
+ * they are calculated once and looked up by row id. A filtered export therefore
+ * exports the same calculated value the grid shows, never the stale raw value.
+ */
+function formulaGuard({ plan, formulaCells, formulaWarning }) {
+  if (plan.format !== 'csv' || formulaCells === 0 || !formulaWarning) return;
+  throw requestError(
+    'This worksheet is too large to calculate formula results for a CSV export. '
+    + 'Export XLSX instead: the formulas are preserved and the spreadsheet application calculates them on open.',
+  );
+}
+
 async function buildExportPlan({ context, plan }) {
   const dataset = context.dataset;
+  const formulaInfo = await getWorksheetFormulaValues({ context });
+  const formulaValues = formulaInfo.values;
+  const formulaWarning = formulaInfo.skipped ? formulaInfo.reason : null;
+  const formulaCells = formulaInfo.formulaCells;
+  formulaGuard({ plan, formulaCells, formulaWarning });
   if (plan.scope === 'selected') {
     const rows = await getRowsByIds({ context, ids: plan.rowIds });
     return {
@@ -121,6 +140,9 @@ async function buildExportPlan({ context, plan }) {
       rows,
       filterSummary: [],
       scopeLabel: scopeLabel('selected', false),
+      formulaValues,
+      formulaCells,
+      formulaWarning,
     };
   }
   if (plan.scope === 'visible') {
@@ -137,6 +159,9 @@ async function buildExportPlan({ context, plan }) {
       rows: result.rows,
       filterSummary: describeFilterSpec(plan.spec, context.columnTypes),
       scopeLabel: scopeLabel('visible', plan.filtered),
+      formulaValues,
+      formulaCells,
+      formulaWarning,
     };
   }
   const effectiveSpec = plan.scope === 'all' ? { logic: 'and', conditions: [] } : plan.spec;
@@ -154,6 +179,9 @@ async function buildExportPlan({ context, plan }) {
     rows,
     filterSummary: describeFilterSpec(effectiveSpec, context.columnTypes),
     scopeLabel: scopeLabel(plan.scope, isFilterSpecActive(effectiveSpec) || Boolean(effectiveSearch)),
+    formulaValues,
+    formulaCells,
+    formulaWarning,
   };
 }
 
@@ -230,6 +258,8 @@ export async function runExportJob(jobId) {
       rows: exportPlan.rows,
       onProgress,
       meta,
+      formulaValues: exportPlan.formulaValues,
+      formulaWarning: exportPlan.formulaWarning,
     });
     const filename = exportFilename({ dataset: context.dataset, plan, generatedAt });
     updateExportJob(jobId, {
@@ -307,6 +337,8 @@ export async function exportDatasetToResponse({ context, options, response }) {
       columnTypes: context.columnTypes,
       rows: exportPlan.rows,
       meta,
+      formulaValues: exportPlan.formulaValues,
+      formulaWarning: exportPlan.formulaWarning,
     });
     const filename = exportFilename({ dataset: context.dataset, plan, generatedAt });
     response.status(200).set({

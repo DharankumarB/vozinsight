@@ -79,3 +79,90 @@ describe('SpreadsheetGrid', () => {
     expect(within(grid).getByText('Name')).toBeTruthy();
   });
 });
+
+describe('formula bar and formula cells', () => {
+  const formulaRows = [
+    { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 }, formulas: { Premium: '=A1*B1' } },
+    { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 } },
+  ];
+
+  it('shows the calculated result of a formula cell, not the raw stored value', () => {
+    render(
+      <SpreadsheetGrid
+        columns={columns}
+        rows={formulaRows}
+        totalRows={2}
+        sheet={sheet}
+        formulaValues={{ 'row-1': { Premium: 42 } }}
+      />,
+    );
+    const grid = screen.getByRole('grid');
+    expect(within(grid).getByText('42')).toBeTruthy();
+    // The raw 120000 must not be presented as the formula result.
+    expect(within(grid).queryByText('120000')).toBeNull();
+  });
+
+  it('shows the formula itself in the formula bar when a formula cell is selected', () => {
+    render(
+      <SpreadsheetGrid
+        columns={columns}
+        rows={formulaRows}
+        totalRows={2}
+        sheet={sheet}
+        formulaValues={{ 'row-1': { Premium: 42 } }}
+      />,
+    );
+    const grid = screen.getByRole('grid');
+    // Select B1 (the formula cell).
+    fireEvent.mouseDown(within(grid).getByText('42'));
+    expect(screen.getByLabelText('Formula bar').value).toBe('=A1*B1');
+  });
+
+  it('commits a formula typed into the formula bar', () => {
+    const onCellCommit = vi.fn();
+    render(
+      <SpreadsheetGrid columns={columns} rows={formulaRows} totalRows={2} sheet={sheet} onCellCommit={onCellCommit} />,
+    );
+    const bar = screen.getByLabelText('Formula bar');
+    fireEvent.change(bar, { target: { value: '=B1*2' } });
+    fireEvent.keyDown(bar, { key: 'Enter' });
+    expect(onCellCommit).toHaveBeenCalledWith([
+      expect.objectContaining({ rowId: 'row-1', column: 'Name', formula: '=B1*2' }),
+    ]);
+  });
+
+  it('clears the stored formula when a literal is typed into the formula bar', () => {
+    const onCellCommit = vi.fn();
+    render(
+      <SpreadsheetGrid
+        columns={columns}
+        rows={formulaRows}
+        totalRows={2}
+        sheet={sheet}
+        onCellCommit={onCellCommit}
+        formulaValues={{ 'row-1': { Premium: 42 } }}
+      />,
+    );
+    const grid = screen.getByRole('grid');
+    fireEvent.mouseDown(within(grid).getByText('42'));
+    const bar = screen.getByLabelText('Formula bar');
+    fireEvent.change(bar, { target: { value: 'Asha Rao' } });
+    fireEvent.keyDown(bar, { key: 'Enter' });
+    expect(onCellCommit).toHaveBeenCalledWith([
+      expect.objectContaining({ rowId: 'row-1', column: 'Premium', value: 'Asha Rao', formula: '' }),
+    ]);
+  });
+
+  it('marks a formula cell distinctly so it is not mistaken for raw data', () => {
+    const { container } = render(
+      <SpreadsheetGrid
+        columns={columns}
+        rows={formulaRows}
+        totalRows={2}
+        sheet={sheet}
+        formulaValues={{ 'row-1': { Premium: 42 } }}
+      />,
+    );
+    expect(container.querySelector('.sheet-cell-formula')).toBeTruthy();
+  });
+});

@@ -3,11 +3,23 @@ import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
 import {
+  MAX_FORMULA_ROWS,
+  calculateWorksheetFormulas,
+  collectReferencedColumns,
+  formulaCacheKey,
+  getCachedWorksheetFormulas,
+  setCachedWorksheetFormulas,
+  toFormulaValuePayload,
+} from './formulaCalculator.js';
+import {
+  ADVANCED_NUMERIC_OPERATORS,
+  DATE_PRESET_OPERATORS,
   createFilterPredicate,
   createRefComparator,
   createSearchPredicate,
   isFilterSpecActive,
   normalizeColumnType,
+  resolveAdvancedConditions,
   resolveColumnTypes,
   valueForDisplay,
 } from './filterEngine.js';
@@ -38,7 +50,7 @@ function sheetFilterFor(sheet) {
 export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
   if (!mongoose.isValidObjectId(datasetId)) return null;
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt dateFormat')
+    .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt dateFormat dataVersion')
     .lean();
   if (!dataset) return null;
 
@@ -99,13 +111,58 @@ export async function resolveSheetFilter({ ownerId, datasetId, sheetId = null })
 
 function rowCursor(context) {
   return DatasetRow.find({ datasetId: context.dataset._id, ...context.sheetFilter })
-    .select('rowIndex rowData')
+    .select('rowIndex rowData formulas')
     .sort({ rowIndex: 1, _id: 1 })
     .lean()
     .cursor({ batchSize: 500 });
 }
 
+/** Rows are held in memory only while a dataset-relative threshold is resolved. */
+const MAX_THRESHOLD_ROWS = 200000;
+
+function specNeedsResolution(spec) {
+  const conditions = spec?.conditions || [];
+  return conditions.some((condition) => ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)
+    || DATE_PRESET_OPERATORS.includes(condition.operator));
+}
+
+/**
+ * Resolves dataset-relative conditions (Top N, above/below average, relative
+ * date presets) against every row that matches the rest of the spec.
+ *
+ * This is what makes "Top 10" mean the top ten of the whole matching dataset
+ * rather than the top ten of the page the browser happens to have loaded.
+ */
+async function resolveSpecForContext({ context, spec }) {
+  if (!specNeedsResolution(spec)) return spec;
+  const baseSpec = {
+    logic: spec.logic,
+    conditions: (spec.conditions || []).filter((condition) => !ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)
+      && !DATE_PRESET_OPERATORS.includes(condition.operator)),
+  };
+  const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec: baseSpec, dayFirst: context.dayFirst });
+  const searchPredicate = createSearchPredicate(context.sheet.columns, '');
+
+  const rows = [];
+  const cursor = rowCursor(context);
+  try {
+    for await (const document of cursor) {
+      if (rows.length >= MAX_THRESHOLD_ROWS) {
+        throw requestError(`Too many rows to calculate this filter: the worksheet matches more than ${MAX_THRESHOLD_ROWS.toLocaleString()} records.`);
+      }
+      const row = document.rowData || {};
+      if (!searchPredicate(row) || !predicate(row)) continue;
+      rows.push(row);
+    }
+  } finally {
+    await cursor.close();
+  }
+
+  return resolveAdvancedConditions({ spec, columnTypes: context.columnTypes, rows });
+}
+
 async function collectRowRefs({ context, spec, search = '', sort = [] }) {
+  spec = await resolveSpecForContext({ context, spec });
   const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec, dayFirst: context.dayFirst });
   const searchPredicate = createSearchPredicate(context.sheet.columns, search);
   const sortColumns = [...new Set(sort.map((entry) => entry.column))];
@@ -133,7 +190,7 @@ async function collectRowRefs({ context, spec, search = '', sort = [] }) {
 async function fetchRowsByIds(ids) {
   if (ids.length === 0) return new Map();
   const documents = await DatasetRow.find({ _id: { $in: ids } })
-    .select('rowIndex rowData')
+    .select('rowIndex rowData formulas')
     .lean();
   return new Map(documents.map((document) => [document._id.toString(), document]));
 }
@@ -145,6 +202,7 @@ function toRowPayload(document, datasetId) {
     sheetId: document.sheetId ? String(document.sheetId) : null,
     rowIndex: document.rowIndex,
     rowData: document.rowData || {},
+    formulas: document.formulas || {},
   };
 }
 
@@ -154,6 +212,101 @@ export async function countFilteredRows({ context, spec, search = '' }) {
   }
   const refs = await collectRowRefs({ context, spec, search, sort: [] });
   return refs.length;
+}
+
+/**
+ * Computes formula results for a worksheet.
+ *
+ * Formulas are evaluated against the whole worksheet rather than the current
+ * page, so a formula may reference rows the browser has not loaded yet. The scan
+ * is skipped entirely when the worksheet holds no formulas, and when the
+ * worksheet is larger than MAX_FORMULA_ROWS the caller receives `skipped: true`
+ * with a reason instead of a partial answer that would look authoritative.
+ */
+/**
+ * Streams a worksheet's rows in batches. Reading through a cursor keeps peak
+ * memory bounded no matter how large the worksheet is.
+ */
+async function readWorksheetRows({ context, projection }) {
+  const documents = [];
+  const cursor = DatasetRow.find({
+    datasetId: context.dataset._id,
+    ...context.sheetFilter,
+  })
+    .select(projection)
+    .sort({ rowIndex: 1, _id: 1 })
+    .lean()
+    .cursor({ batchSize: 500 });
+  try {
+    for await (const document of cursor) documents.push(document);
+  } finally {
+    await cursor.close();
+  }
+  return documents;
+}
+
+export async function getWorksheetFormulaValues({ context }) {
+  const empty = { values: {}, skipped: false, reason: null, formulaCells: 0 };
+  const rowCount = Number(context.sheet?.rowCount ?? context.dataset?.rowCount ?? 0);
+
+  // Reuse the previous calculation while the worksheet is unchanged.
+  const cacheKey = formulaCacheKey({
+    datasetId: context.dataset._id,
+    sheetId: context.sheet?._id,
+    dataVersion: context.dataset.dataVersion,
+  });
+  const cached = getCachedWorksheetFormulas(cacheKey);
+  if (cached) return cached;
+
+  if (rowCount > MAX_FORMULA_ROWS) {
+    return {
+      ...empty,
+      skipped: true,
+      reason: `This worksheet has ${rowCount.toLocaleString()} rows; formulas are evaluated on read only up to ${MAX_FORMULA_ROWS.toLocaleString()} rows.`,
+    };
+  }
+
+  const hasFormulas = await DatasetRow.exists({
+    datasetId: context.dataset._id,
+    ...context.sheetFilter,
+    formulas: { $exists: true, $ne: {} },
+  });
+  if (!hasFormulas) return empty;
+
+  // Read the worksheet in batches rather than one large document array, so a big
+  // worksheet does not spike memory.
+  const worksheetColumns = context.sheet.columns || [];
+
+  // First pass: only the formulas, which are small. This tells us which columns
+  // any formula actually reads.
+  const formulaDocs = await readWorksheetRows({ context, projection: 'rowIndex formulas' });
+  const referenced = collectReferencedColumns({ columns: worksheetColumns, rows: formulaDocs });
+
+  let projection = 'rowIndex rowData formulas';
+  if (referenced && referenced.size > 0 && referenced.size < worksheetColumns.length) {
+    const paths = ['rowIndex', 'formulas'];
+    for (const columnIndex of referenced) {
+      paths.push(`rowData.${worksheetColumns[columnIndex]}`);
+    }
+    projection = paths.join(' ');
+  }
+
+  const documents = await readWorksheetRows({ context, projection });
+
+  const { results, skipped, reason, formulaCells } = calculateWorksheetFormulas({
+    columns: context.sheet.columns || [],
+    rows: documents,
+  });
+
+  const rowsById = new Map(documents.map((document) => [document.rowIndex, String(document._id)]));
+  const payload = {
+    values: toFormulaValuePayload(results, rowsById),
+    skipped,
+    reason,
+    formulaCells,
+  };
+  setCachedWorksheetFormulas(cacheKey, payload);
+  return payload;
 }
 
 export async function queryDatasetRowsPage({ context, spec, search = '', sort = [], page = 1, limit = 20 }) {
@@ -216,6 +369,7 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
  */
 export async function* streamDatasetRows({ context, spec, search = '', sort = [] }) {
   const dataset = context.dataset;
+  spec = await resolveSpecForContext({ context, spec });
   const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec, dayFirst: context.dayFirst });
   const searchPredicate = createSearchPredicate(context.sheet.columns, search);
 
@@ -252,7 +406,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
     datasetId: context.dataset._id,
     ...context.sheetFilter,
   })
-    .select('rowIndex rowData')
+    .select('rowIndex rowData formulas')
     .sort({ rowIndex: 1, _id: 1 })
     .lean();
   return documents.map((document) => {
@@ -265,6 +419,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
       sheetId: document.sheetId ? String(document.sheetId) : null,
       rowIndex: document.rowIndex,
       rowData,
+      formulas: document.formulas || {},
     };
   });
 }
@@ -281,11 +436,13 @@ export async function getColumnValueFacets({
     throw requestError(`Column "${column}" is not part of this worksheet.`);
   }
   const type = normalizeColumnType(context.columnTypes.get(column) || 'string');
+  const withoutColumn = spec && Array.isArray(spec.conditions)
+    ? { logic: spec.logic, conditions: spec.conditions.filter((condition) => condition.column !== column) }
+    : { logic: 'and', conditions: [] };
+  const resolved = await resolveSpecForContext({ context, spec: withoutColumn });
   const predicate = createFilterPredicate({
     columnTypes: context.columnTypes,
-    spec: spec && Array.isArray(spec.conditions)
-      ? { logic: spec.logic, conditions: spec.conditions.filter((condition) => condition.column !== column) }
-      : { logic: 'and', conditions: [] },
+    spec: resolved,
     dayFirst: context.dayFirst,
   });
   const counts = new Map();

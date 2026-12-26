@@ -15,6 +15,13 @@ const datasetRowSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     required: true,
   },
+  // Formula expressions keyed by column name, e.g. { total: "=B1*C1" }.
+  // Kept separate from rowData so the uploaded raw value is never overwritten
+  // by a calculated result, and so a result can never be mistaken for source data.
+  formulas: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {},
+  },
   sheetId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'DatasetSheet',

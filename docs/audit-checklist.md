@@ -136,3 +136,73 @@ Tests: `server/test/formulaEngine.test.js` — **36 passing**, including a
 `never executes arbitrary code` case that asserts `require("fs")`,
 `process.exit(1)`, `globalThis.x=1`, `this.constructor` and `eval("1+1")` all
 return `#NAME?`.
+
+---
+
+## Formula engine and advanced filtering (Rule 5 / Rule 6)
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| F1 | Formula engine covered only 31 functions, far short of the Rule 5 list | **Verified fixed** — 93 functions across all eight Rule 5 categories, 53 new tests |
+| F2 | `VLOOKUP`/`HLOOKUP` treated a fourth argument of `0` as "approximate", the opposite of Excel's `range_lookup` | **Verified fixed** — `FALSE`/omitted now means exact; approximate returns `#VALUE!` |
+| F3 | `HLOOKUP` indexed the range column-major while cells are stored row-major, so it returned the wrong cell | **Verified fixed** — offset is now `row * width + column` |
+| F4 | `SEARCH` anchored a regex at `^` and returned the match start rather than the found position | **Verified fixed** — returns `match.index + 1` |
+| F5 | `SEARCH` did not lowercase its pattern, so a mixed-case search never matched | **Verified fixed** |
+| F6 | `NPER` rejected valid inputs because it checked the signs of numerator and denominator separately instead of their ratio | **Verified fixed** |
+| F7 | `RangeValue` carried no anchor, so `ROW()`/`COLUMN()` could not resolve a reference | **Verified fixed** — ranges now carry `start`/`end` |
+| F8 | `SWITCH` contained a dead `hasDefault` assignment | **Verified fixed** |
+| F9 | `evaluateFormula` dropped `context.now`, so `NOW()` could not be tested deterministically | **Verified fixed** |
+| A1 | No dataset-relative numeric filters (Top 10, above/below average) | **Partially verified** — pure resolvers implemented and tested; not wired to the query pipeline or UI |
+| A2 | No relative date presets | **Partially verified** — `resolveDatePresetRange` implemented and tested; not wired to the query pipeline or UI |
+
+### Engine decision (Rule 19)
+
+HyperFormula was **rejected** on licence grounds (GPLv3). SheetJS was **deferred**
+(ExcelJS already covers XLSX). The in-house interpreter is retained and extended:
+it never calls `eval` or `Function`, and the same engine can run server-side for
+exports and reports.
+
+---
+
+## Phase 1 — formula integration
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| P1-1 | Formulas had no persistent storage; the 93-function engine was unreachable from the UI | **Verified fixed** — `DatasetRow.formulas`, formula bar, commit path, reload |
+| P1-2 | `HLOOKUP` indexed its range column-major while cells are stored row-major | **Verified fixed** in the previous phase |
+| P1-3 | A formula that failed to parse surfaced as an empty cell instead of an error | **Verified fixed** — parse errors now surface as `#NAME?`/`#VALUE!` |
+| P1-4 | Pasting a formula elsewhere kept its original references | **Verified fixed** — source coordinates travel with the paste and the server shifts them |
+| P1-5 | Formula results were not returned by the rows API | **Verified fixed** — `formulaValues` + `formulaEvaluation` |
+| P1-6 | Exports read `rowData`, so a formula cell exports its raw value | **Open** — export writers must prefer formula results |
+| P1-7 | Recalculation requires a page reload | **Open by design** — server-side recalculation on read; no live in-browser recalc |
+| P1-8 | Worksheets above 20,000 rows are not formula-evaluated | **Open by design** — skipped with an explicit reason rather than a partial answer |
+
+---
+
+## Phase 1.1 — export integrity and live recalculation
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| E1 | CSV and XLSX exports read `rowData`, so a formula cell exported its raw value | **Verified fixed** — 5 tests reopen the exported XLSX with ExcelJS and assert formula + cached result |
+| E2 | An XLSX export could cache an error code as if it were a value | **Verified fixed** — error results are written as a formula only |
+| E3 | A CSV export could write a blank for a formula with no result | **Verified fixed** — the export is refused with an actionable message |
+| E4 | Formula results required a full page reload | **Verified fixed** — in-place refresh, coalesced, with a stale-response guard |
+| E5 | Every recalculation re-read the worksheet as one large array | **Verified fixed** — batched cursor reads plus column pruning |
+| E6 | The shared fake-model harness lacked `DatasetRow.exists`, which broke export jobs | **Verified fixed** — harness extended; 9/9 export-job tests pass |
+| E7 | MongoDB-backed behaviour is unverified | **Blocked** — no mongod, no docker, and `fastdl.mongodb.org` is unreachable |
+
+## Phase 2 — Excel-style filtering and sorting
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| F1 | `resolveNumericThreshold()` / `resolveDatePresetRange()` were never wired to any query, facet or page | **Verified fixed** — resolved inside `resolveSpecForContext()`, shared by paging, counting, streaming and facets |
+| F2 | `createFilterPredicate()` rebuilt conditions and dropped resolved `_threshold` / `_dateRange` fields | **Verified fixed** — conditions are spread first; the defect was proven by a test that returned 0 rows |
+| F3 | The worksheet had no filtering at all; filter components were only used by other pages | **Verified fixed** — header filter button per column, status bar, clear-all, chips |
+| F4 | Filtering did not survive pagination or the export | **Verified fixed** — the spec travels with every page and with `streamDatasetRows`; 4 export tests |
+| F5 | Top/Bottom N boundaries were page-relative in intent | **Verified fixed** — inclusive-at-boundary, resolved over the whole matching dataset |
+| F6 | Date presets were missing `nextWeek`, `nextMonth`, `lastQuarter` | **Verified fixed** — added to catalogue and resolvers, with an injectable clock |
+| F7 | No saved filter views existed | **Verified fixed** — `FilterView` model + 6 routes, isolated by owner and workbook |
+| F8 | Saved views could persist stale thresholds | **Verified fixed** — `_threshold` / `_direction` / `_inclusive` are stripped on save |
+| F9 | Sort controls were absent from the filter menu | **Verified fixed** — A→Z / Z→A / clear, plus header ↑/↓ indicator |
+| F10 | MongoDB-backed filtering, facets and views are unverified | **Blocked** — no mongod, no docker, `fastdl.mongodb.org` unreachable |
+| F11 | Sort by colour/icon and date hierarchy drill-down | **Not implemented** — formatting does not exist yet (Phase 3) |
