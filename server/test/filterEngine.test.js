@@ -226,3 +226,27 @@ test('search predicates match every term across all columns', () => {
   assert.equal(search({ name: 'South', recorded: '2024-01-05' }), false);
   assert.equal(createSearchPredicate(columns, '')({ name: 'anything' }), true);
 });
+
+test('matches duplicate values in every duplicate row', () => {
+  const duplicateRows = [
+    { name: 'North', amount: '10', recorded: '2024-01-01', active: 'true' },
+    { name: 'North', amount: '10', recorded: '2024-01-01', active: 'true' },
+    { name: 'South', amount: '20', recorded: '2024-01-02', active: 'false' },
+  ];
+  const columnTypes = typesFor(duplicateRows);
+  const equals = createFilterPredicate({
+    columnTypes,
+    spec: { logic: 'and', conditions: [{ column: 'name', operator: 'equals', value: 'north' }] },
+  });
+  assert.equal(duplicateRows.filter(equals).length, 2);
+  const inValues = createFilterPredicate({
+    columnTypes,
+    spec: { logic: 'and', conditions: [{ column: 'amount', operator: 'in', values: ['10'] }] },
+  });
+  assert.equal(duplicateRows.filter(inValues).length, 2);
+  const facets = duplicateRows.reduce((counts, row) => {
+    counts.set(row.name, (counts.get(row.name) || 0) + 1);
+    return counts;
+  }, new Map());
+  assert.equal(facets.get('North'), 2);
+});
