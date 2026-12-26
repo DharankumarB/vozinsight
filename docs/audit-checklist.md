@@ -9,6 +9,8 @@ Status legend: **Open** · **Fixed** · **Verified** · **Blocked**
 against the fake-model harness). M2 **Open**. All MongoDB-backed suites remain
 **Blocked** in this sandbox.
 
+**Server suite:** 140 passing, 51 blocked. **Client:** 55 passing, build OK.
+
 ---
 
 ## 0. Inspection coverage
@@ -104,8 +106,33 @@ authoritative signal in this sandbox.
 Recorded so nothing is silently dropped:
 
 - PivotTables, slicers, PivotCharts (Phase 9 item 21) — **Not started**.
-- Formula engine (Phase 9 item 20) — **Not started**.
+- Formula engine (Phase 9 item 20) — **Engine complete, UI not wired.** See below.
 - Data transformation actions (Phase 9 item 19) — **Not started**.
 - Top 10 / bottom 10 / above-below average / saved filter views (Phase 9 item 18) — **Not started**.
 - Full UI/UX pass (Phase 10) — **Not started**.
-- Durable multi-instance export storage on object storage — M1 covers MongoDB persistence; shared filesystem/object store still required for multi-instance deployments.
+- Durable multi-instance export storage on object storage — M1 covers disk persistence; shared object storage is still required for multi-instance deployments.
+
+---
+
+## 5. Formula engine (added)
+
+`server/src/services/formulaEngine.js` — a tokeniser, recursive-descent parser and
+AST interpreter. **`eval`, `Function` and dynamic code execution are never used**;
+a formula can only call functions registered in the module.
+
+| Capability | Status |
+| :--- | :--- |
+| Cell refs (`A1`, `$B$2`, `B$1`), ranges (`A1:B3`) | **Complete** |
+| Arithmetic, `%`, `&`, comparisons, unary minus, precedence | **Complete** |
+| 31 functions: SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, COUNTIF, COUNTIFS, SUMIF, SUMIFS, IF, AND, OR, NOT, IFERROR, LEFT, RIGHT, MID, LEN, TRIM, CONCAT, VLOOKUP, XLOOKUP, INDEX, MATCH, TODAY, YEAR, MONTH, DAY, ROUND, DATEDIF | **Complete** |
+| Excel error values (`#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#NUM!`, `#N/A`, `#CIRC!`) | **Complete** |
+| Criteria matching (`>5`, `<>x`, wildcards, blanks) | **Complete** |
+| Dependency tracking (`extractReferences`) | **Complete** |
+| Circular-reference detection (`calculateWorkbook`) | **Complete** |
+| Lazy IF / IFERROR branch evaluation | **Complete** |
+| Grid UI wiring, formula persistence, recalculation on edit | **Not started** |
+
+Tests: `server/test/formulaEngine.test.js` — **36 passing**, including a
+`never executes arbitrary code` case that asserts `require("fs")`,
+`process.exit(1)`, `globalThis.x=1`, `this.constructor` and `eval("1+1")` all
+return `#NAME?`.
