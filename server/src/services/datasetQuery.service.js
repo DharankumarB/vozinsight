@@ -3,6 +3,11 @@ import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
 import {
+  MAX_FORMULA_ROWS,
+  calculateWorksheetFormulas,
+  toFormulaValuePayload,
+} from './formulaCalculator.js';
+import {
   createFilterPredicate,
   createRefComparator,
   createSearchPredicate,
@@ -154,6 +159,56 @@ export async function countFilteredRows({ context, spec, search = '' }) {
   }
   const refs = await collectRowRefs({ context, spec, search, sort: [] });
   return refs.length;
+}
+
+/**
+ * Computes formula results for a worksheet.
+ *
+ * Formulas are evaluated against the whole worksheet rather than the current
+ * page, so a formula may reference rows the browser has not loaded yet. The scan
+ * is skipped entirely when the worksheet holds no formulas, and when the
+ * worksheet is larger than MAX_FORMULA_ROWS the caller receives `skipped: true`
+ * with a reason instead of a partial answer that would look authoritative.
+ */
+export async function getWorksheetFormulaValues({ context }) {
+  const empty = { values: {}, skipped: false, reason: null, formulaCells: 0 };
+  const rowCount = Number(context.sheet?.rowCount ?? context.dataset?.rowCount ?? 0);
+
+  if (rowCount > MAX_FORMULA_ROWS) {
+    return {
+      ...empty,
+      skipped: true,
+      reason: `This worksheet has ${rowCount.toLocaleString()} rows; formulas are evaluated on read only up to ${MAX_FORMULA_ROWS.toLocaleString()} rows.`,
+    };
+  }
+
+  const hasFormulas = await DatasetRow.exists({
+    datasetId: context.dataset._id,
+    ...context.sheetFilter,
+    formulas: { $exists: true, $ne: {} },
+  });
+  if (!hasFormulas) return empty;
+
+  const documents = await DatasetRow.find({
+    datasetId: context.dataset._id,
+    ...context.sheetFilter,
+  })
+    .select('rowIndex rowData formulas')
+    .sort({ rowIndex: 1 })
+    .lean();
+
+  const { results, skipped, reason, formulaCells } = calculateWorksheetFormulas({
+    columns: context.sheet.columns || [],
+    rows: documents,
+  });
+
+  const rowsById = new Map(documents.map((document) => [document.rowIndex, String(document._id)]));
+  return {
+    values: toFormulaValuePayload(results, rowsById),
+    skipped,
+    reason,
+    formulaCells,
+  };
 }
 
 export async function queryDatasetRowsPage({ context, spec, search = '', sort = [], page = 1, limit = 20 }) {

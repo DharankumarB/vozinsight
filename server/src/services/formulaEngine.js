@@ -355,6 +355,87 @@ export function extractReferences(ast, { maxCells = MAX_RANGE_CELLS } = {}) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Copy/paste reference adjustment                                     */
+/* ------------------------------------------------------------------ */
+
+const CELL_REF_TOKEN_RE = /^\$?([A-Za-z]{1,3})\$?(\d+)/;
+
+function isIdentifierChar(char) {
+  return char !== undefined && /[A-Za-z0-9_.]/.test(char);
+}
+
+/**
+ * Shifts one cell reference token by a row/column delta, honouring the `$`
+ * anchors exactly as a spreadsheet does when a formula is copied.
+ *
+ * Absolute parts (`$A$1`) never move; relative parts (`A1`) always move; mixed
+ * parts (`$A1`, `A$1`) move on one axis only. A shift that would leave the sheet
+ * yields `#REF!`, matching spreadsheet behaviour.
+ */
+export function shiftCellReference(token, { rowDelta = 0, colDelta = 0 } = {}) {
+  const match = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)$/.exec(String(token));
+  if (!match) return token;
+  const [, colAnchor, letters, rowAnchor, digits] = match;
+  const columnIndex = columnLetterToIndex(letters) + (colAnchor ? 0 : colDelta);
+  const rowIndex = Number(digits) - 1 + (rowAnchor ? 0 : rowDelta);
+  if (!Number.isFinite(columnIndex) || !Number.isFinite(rowIndex) || columnIndex < 0 || rowIndex < 0) {
+    return '#REF!';
+  }
+  return `${colAnchor}${columnIndexToLetter(columnIndex)}${rowAnchor}${rowIndex + 1}`;
+}
+
+/**
+ * Shifts every cell reference in a formula by a row/column delta.
+ *
+ * Used when a formula cell is copied or pasted to a different position, so that
+ * `=SUM(A1:A3)` copied one column right becomes `=SUM(B1:B3)` while
+ * `=SUM($A$1:$A$3)` stays put. String literals are copied through untouched, and
+ * function names that merely look like cell references (`LOG10`) are not
+ * rewritten because they are followed by `(`.
+ */
+export function shiftFormulaReferences(formula, { rowDelta = 0, colDelta = 0 } = {}) {
+  const source = String(formula ?? '');
+  if (!source) return source;
+  if (!Number.isFinite(rowDelta) || !Number.isFinite(colDelta)) return source;
+  if (rowDelta === 0 && colDelta === 0) return source;
+
+  let output = '';
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index];
+
+    // Copy string literals verbatim, including doubled quotes.
+    if (char === '"') {
+      let end = index + 1;
+      while (end < source.length) {
+        if (source[end] === '"' && source[end + 1] === '"') { end += 2; continue; }
+        if (source[end] === '"') { end += 1; break; }
+        end += 1;
+      }
+      output += source.slice(index, end);
+      index = end;
+      continue;
+    }
+
+    const match = source.slice(index).match(CELL_REF_TOKEN_RE);
+    if (match) {
+      const before = index === 0 ? '' : source[index - 1];
+      const after = source[index + match[0].length] ?? '';
+      const isFunctionName = /^\s*\(/.test(source.slice(index + match[0].length));
+      if (!isIdentifierChar(before) && !isIdentifierChar(after) && !isFunctionName) {
+        output += shiftCellReference(match[0], { rowDelta, colDelta });
+        index += match[0].length;
+        continue;
+      }
+    }
+
+    output += char;
+    index += 1;
+  }
+  return output;
+}
+
+/* ------------------------------------------------------------------ */
 /* Evaluation                                                          */
 /* ------------------------------------------------------------------ */
 

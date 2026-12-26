@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   applyPaste,
   buildFindMatches,
+  cellDisplayValue,
+  isFormulaInput,
   buildReplaceUpdates,
   clampSelection,
   columnIndex,
@@ -102,5 +104,66 @@ describe('spreadsheet engine', () => {
     expect(nextSelection(selection, 1, 0, 3, 3)).toEqual({ startRow: 1, startColumn: 1, endRow: 2, endColumn: 1 });
     expect(nextSelection(selection, -5, 0, 3, 3)).toEqual({ startRow: 1, startColumn: 1, endRow: 0, endColumn: 1 });
     expect(nextSelection(selection, 0, 5, 3, 3)).toEqual({ startRow: 1, startColumn: 1, endRow: 1, endColumn: 2 });
+  });
+});
+
+describe('formula cells', () => {
+  it('treats only a leading equals sign as a formula', () => {
+    expect(isFormulaInput('=SUM(A1:A3)')).toBe(true);
+    expect(isFormulaInput('SUM(A1:A3)')).toBe(false);
+    expect(isFormulaInput('=')).toBe(false);
+    expect(isFormulaInput('001234')).toBe(false);
+    expect(isFormulaInput(42)).toBe(false);
+  });
+
+  it('displays the calculated result for a formula cell', () => {
+    const row = { id: 'r1', rowData: { total: 999 }, formulas: { total: '=A1*B1' } };
+    expect(cellDisplayValue(row, 'total', { r1: { total: 42 } })).toBe('42');
+  });
+
+  it('never falls back to the raw value when a formula result is missing', () => {
+    const row = { id: 'r1', rowData: { total: 999 }, formulas: { total: '=A1*B1' } };
+    // The raw 999 must not be shown as if it were the formula result.
+    expect(cellDisplayValue(row, 'total', {})).toBe('');
+  });
+
+  it('shows the raw value for a cell without a formula', () => {
+    const row = { id: 'r1', rowData: { name: 'Asha' }, formulas: {} };
+    expect(cellDisplayValue(row, 'name', {})).toBe('Asha');
+  });
+});
+
+describe('pasting formulas', () => {
+  const rows = [
+    { id: 'r1', rowIndex: 0, rowData: { A: 'x' } },
+    { id: 'r2', rowIndex: 1, rowData: { A: 'y' } },
+  ];
+  const columns = ['A', 'B'];
+
+  it('attaches the source coordinates so relative references can be shifted', () => {
+    const source = { startRow: 0, startColumn: 1, endRow: 0, endColumn: 1 };
+    const target = { startRow: 1, startColumn: 1, endRow: 1, endColumn: 1 };
+    const updates = applyPaste(target, [['=A1*2']], rows, columns, source);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      rowId: 'r2',
+      column: 'B',
+      columnIndex: 1,
+      formula: '=A1*2',
+      sourceRowIndex: 0,
+      sourceColumnIndex: 1,
+    });
+  });
+
+  it('does not treat a literal as a formula when pasting', () => {
+    const updates = applyPaste(
+      { startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 },
+      [['001234']],
+      rows,
+      columns,
+      { startRow: 1, startColumn: 0, endRow: 1, endColumn: 0 },
+    );
+    expect(updates[0].formula).toBeUndefined();
+    expect(updates[0].value).toBe('001234');
   });
 });

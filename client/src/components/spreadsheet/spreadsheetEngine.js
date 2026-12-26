@@ -55,6 +55,31 @@ export function typedValue(raw) {
   return { value: text, kind: 'string' };
 }
 
+/**
+ * True when the user's input should be stored as a formula rather than a literal.
+ * A single leading "=" marks a formula, exactly as in a spreadsheet.
+ */
+export function isFormulaInput(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return trimmed.length > 1 && trimmed.startsWith('=');
+}
+
+/**
+ * The value a cell should display: a formula's calculated result when the cell
+ * holds one, otherwise the raw stored value. A formula whose result is not yet
+ * known shows a blank rather than a fabricated number.
+ */
+export function cellDisplayValue(row, column, formulaValues = {}) {
+  const formula = row?.formulas?.[column];
+  if (typeof formula === 'string' && formula.trim() !== '') {
+    const computed = formulaValues?.[row?.id]?.[column];
+    if (computed === undefined || computed === null) return '';
+    return String(computed);
+  }
+  return displayValue(row?.rowData?.[column]);
+}
+
 export function displayValue(value) {
   if (value === null || value === undefined || value === '') return '';
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
@@ -142,7 +167,7 @@ export function selectionMatrix(selection, rows, columns) {
   return matrix;
 }
 
-export function applyPaste(selection, matrix, rows, columns) {
+export function applyPaste(selection, matrix, rows, columns, sourceSelection = null) {
   const updates = [];
   if (!selection || !Array.isArray(matrix) || matrix.length === 0) return updates;
   for (let offsetRow = 0; offsetRow < matrix.length; offsetRow += 1) {
@@ -154,13 +179,26 @@ export function applyPaste(selection, matrix, rows, columns) {
       const columnIndex = selection.startColumn + offsetColumn;
       const column = columns[columnIndex];
       if (!column) continue;
-      updates.push({
+      const value = line[offsetColumn];
+      const update = {
         rowId: row.id,
         rowIndex: row.rowIndex,
         column,
         columnIndex,
-        value: line[offsetColumn],
-      });
+        value,
+      };
+      // A pasted formula keeps its relative references only if the shift is
+      // applied. The source coordinates travel with the update so the server can
+      // shift them, keeping a single implementation of the reference rules.
+      if (isFormulaInput(value)) {
+        const sourceRow = sourceSelection
+          ? rows[sourceSelection.startRow + offsetRow]
+          : null;
+        update.formula = String(value).trim();
+        if (sourceRow) update.sourceRowIndex = sourceRow.rowIndex;
+        if (sourceSelection) update.sourceColumnIndex = sourceSelection.startColumn + offsetColumn;
+      }
+      updates.push(update);
     }
   }
   return updates;

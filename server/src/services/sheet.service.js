@@ -4,11 +4,14 @@ import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
 import { MAX_CSV_ROWS } from '../utils/dataset.constants.js';
 import { normalizeColumnType } from './filterEngine.js';
+import { shiftFormulaReferences } from './formulaEngine.js';
 
 const MAX_SHEET_NAME = 31;
 const INVALID_SHEET_NAME = /[\\/?*[\]:]/;
 const DUPLICATE_BATCH_SIZE = 500;
 const MAX_CELL_UPDATES = 2000;
+// Mirrors MAX_FORMULA_LENGTH in formulaEngine.js; kept local to avoid a cycle.
+const MAX_FORMULA_LENGTH = 8192;
 
 function requestError(message, statusCode = 400) {
   const error = new Error(message);
@@ -230,7 +233,7 @@ export async function duplicateSheet({ ownerId, datasetId, sheetId }) {
   });
   const filter = { datasetId: dataset._id, ...sheetFilterFor(source) };
   const cursor = DatasetRow.find(filter)
-    .select('rowData')
+    .select('rowData formulas')
     .sort({ rowIndex: 1, _id: 1 })
     .lean()
     .cursor({ batchSize: DUPLICATE_BATCH_SIZE });
@@ -245,6 +248,7 @@ export async function duplicateSheet({ ownerId, datasetId, sheetId }) {
         sheetId: target._id,
         rowIndex: index,
         rowData: document.rowData || {},
+        formulas: document.formulas || {},
       });
       index += 1;
       if (batch.length >= DUPLICATE_BATCH_SIZE) {
@@ -326,7 +330,7 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     datasetId: sheet.datasetId,
     ...sheetFilterFor(sheet),
   })
-    .select('_id rowIndex rowData')
+    .select('_id rowIndex rowData formulas')
     .lean();
   const byId = new Map(rows.map((row) => [String(row._id), row]));
   const columnTypes = await loadColumnTypes(sheet);
@@ -341,14 +345,37 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
       rejected.push({ rowId: update.rowId, column: update.column, reason: 'Column is not part of this sheet.' });
       continue;
     }
+    // A formula is stored separately from the raw value, so the uploaded value
+    // is never overwritten by a calculated result. Clearing the formula removes
+    // it from the map instead of leaving a bare "=" behind.
+    const targetRow = byId.get(String(update.rowId));
+    let rawFormula = typeof update.formula === 'string' ? update.formula.trim() : '';
+    if (rawFormula.length > MAX_FORMULA_LENGTH) {
+      rejected.push({ rowId: update.rowId, column: update.column, reason: `Formula is too long (max ${MAX_FORMULA_LENGTH} characters).` });
+      continue;
+    }
+    // A formula pasted from elsewhere keeps its relative references only if they
+    // are shifted by the move, exactly as a spreadsheet does.
+    if (rawFormula !== '' && rawFormula !== '=' && Number.isFinite(update.sourceRowIndex) && Number.isFinite(update.sourceColumnIndex) && Number.isFinite(update.columnIndex)) {
+      const rowDelta = targetRow.rowIndex - Number(update.sourceRowIndex);
+      const colDelta = Number(update.columnIndex) - Number(update.sourceColumnIndex);
+      if (rowDelta !== 0 || colDelta !== 0) {
+        rawFormula = shiftFormulaReferences(rawFormula, { rowDelta, colDelta });
+      }
+    }
+    const set = {
+      [`rowData.${update.column}`]: normalizeCellValue(update.value, columnTypes.get(update.column) || null),
+    };
+    const mongoUpdate = { $set: set };
+    if (rawFormula !== '' && rawFormula !== '=') {
+      set[`formulas.${update.column}`] = rawFormula.startsWith('=') ? rawFormula : `=${rawFormula}`;
+    } else {
+      mongoUpdate.$unset = { [`formulas.${update.column}`]: '' };
+    }
     operations.push({
       updateOne: {
         filter: { _id: update.rowId, datasetId: sheet.datasetId, ...sheetFilterFor(sheet) },
-        update: {
-          $set: {
-            [`rowData.${update.column}`]: normalizeCellValue(update.value, columnTypes.get(update.column) || null),
-          },
-        },
+        update: mongoUpdate,
       },
     });
   }
@@ -374,7 +401,7 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     datasetId: sheet.datasetId,
     ...sheetFilterFor(sheet),
   })
-    .select('_id rowIndex rowData')
+    .select('_id rowIndex rowData formulas')
     .lean();
 
   return {
@@ -384,6 +411,7 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
       id: String(document._id),
       rowIndex: document.rowIndex,
       rowData: document.rowData || {},
+      formulas: document.formulas || {},
     })),
   };
 }

@@ -161,3 +161,18 @@ HyperFormula was **rejected** on licence grounds (GPLv3). SheetJS was **deferred
 (ExcelJS already covers XLSX). The in-house interpreter is retained and extended:
 it never calls `eval` or `Function`, and the same engine can run server-side for
 exports and reports.
+
+---
+
+## Phase 1 — formula integration
+
+| ID | Finding | Status |
+| :--- | :--- | :--- |
+| P1-1 | Formulas had no persistent storage; the 93-function engine was unreachable from the UI | **Verified fixed** — `DatasetRow.formulas`, formula bar, commit path, reload |
+| P1-2 | `HLOOKUP` indexed its range column-major while cells are stored row-major | **Verified fixed** in the previous phase |
+| P1-3 | A formula that failed to parse surfaced as an empty cell instead of an error | **Verified fixed** — parse errors now surface as `#NAME?`/`#VALUE!` |
+| P1-4 | Pasting a formula elsewhere kept its original references | **Verified fixed** — source coordinates travel with the paste and the server shifts them |
+| P1-5 | Formula results were not returned by the rows API | **Verified fixed** — `formulaValues` + `formulaEvaluation` |
+| P1-6 | Exports read `rowData`, so a formula cell exports its raw value | **Open** — export writers must prefer formula results |
+| P1-7 | Recalculation requires a page reload | **Open by design** — server-side recalculation on read; no live in-browser recalc |
+| P1-8 | Worksheets above 20,000 rows are not formula-evaluated | **Open by design** — skipped with an explicit reason rather than a partial answer |

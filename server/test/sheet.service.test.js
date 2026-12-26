@@ -53,6 +53,7 @@ import DatasetSheet from '../src/models/DatasetSheet.js';
 import {
   createSheet,
   deleteSheet,
+  duplicateSheet,
   listSheets,
   renameSheet,
   updateSheetCells,
@@ -90,6 +91,7 @@ function installSheetFakes() {
     rowFind: DatasetRow.find,
     rowDeleteMany: DatasetRow.deleteMany,
     rowBulkWrite: DatasetRow.bulkWrite,
+    rowInsertMany: DatasetRow.insertMany,
   };
   const matches = (sheet, filter = {}) => {
     if (filter._id && String(sheet._id) !== String(filter._id)) return false;
@@ -128,13 +130,22 @@ function installSheetFakes() {
       sort() { return chain; },
       lean() { return chain; },
       then(resolve, reject) { Promise.resolve([...documents]).then(resolve, reject); },
+      cursor() {
+        return {
+          [Symbol.asyncIterator]: async function* () {
+            for (const document of documents) yield document;
+          },
+          async close() {},
+        };
+      },
     };
     return chain;
   };
   DatasetSheet.create = async (document) => {
     const sheet = { _id: new mongoose.Types.ObjectId(), ...document };
     sheets.push(sheet);
-    return { toObject: () => sheet };
+    // A real Mongoose document exposes _id directly as well as toObject().
+    return { ...sheet, toObject: () => ({ ...sheet }) };
   };
   DatasetSheet.updateOne = async (filter, update) => {
     const sheet = sheets.find((entry) => matches(entry, filter));
@@ -158,6 +169,14 @@ function installSheetFakes() {
       sort() { return chain; },
       lean() { return chain; },
       then(resolve, reject) { Promise.resolve([...documents]).then(resolve, reject); },
+      cursor() {
+        return {
+          [Symbol.asyncIterator]: async function* () {
+            for (const document of documents) yield document;
+          },
+          async close() {},
+        };
+      },
     };
     return chain;
   };
@@ -171,13 +190,27 @@ function installSheetFakes() {
     }
     return { deletedCount: before - rows.length };
   };
+  DatasetRow.insertMany = async (batch) => {
+    for (const document of batch) {
+      rows.push({ _id: new mongoose.Types.ObjectId(), ...document });
+    }
+    return batch;
+  };
   DatasetRow.bulkWrite = async (operations) => {
     for (const operation of operations) {
       const row = rows.find((entry) => String(entry._id) === String(operation.updateOne.filter._id));
       if (!row) continue;
       for (const [path, value] of Object.entries(operation.updateOne.update.$set || {})) {
-        if (!path.startsWith('rowData.')) continue;
-        row.rowData[path.slice('rowData.'.length)] = value;
+        if (path.startsWith('rowData.')) {
+          row.rowData[path.slice('rowData.'.length)] = value;
+        } else if (path.startsWith('formulas.')) {
+          row.formulas = row.formulas || {};
+          row.formulas[path.slice('formulas.'.length)] = value;
+        }
+      }
+      for (const path of Object.keys(operation.updateOne.update.$unset || {})) {
+        if (!path.startsWith('formulas.') || !row.formulas) continue;
+        delete row.formulas[path.slice('formulas.'.length)];
       }
     }
     return { modifiedCount: operations.length };
@@ -199,6 +232,7 @@ function installSheetFakes() {
       DatasetRow.find = originals.rowFind;
       DatasetRow.deleteMany = originals.rowDeleteMany;
       DatasetRow.bulkWrite = originals.rowBulkWrite;
+      DatasetRow.insertMany = originals.rowInsertMany;
     },
   };
 }
@@ -264,6 +298,146 @@ test('renames, layouts, edits cells, and deletes worksheets', async () => {
       () => deleteSheet({ ownerId: fake.ownerId, datasetId: fake.datasetId.toString(), sheetId: defaultId }),
       /default sheet cannot be deleted/,
     );
+  } finally {
+    fake.restore();
+  }
+});
+
+test('stores formulas separately from raw values and can clear them', async () => {
+  const fake = installSheetFakes();
+  try {
+    const listed = await listSheets({ ownerId: fake.ownerId, datasetId: fake.datasetId.toString() });
+    const defaultId = listed.sheets[0].id;
+    const rowId = String(fake.rows[0]._id);
+    const rawBefore = fake.rows[0].rowData.Premium;
+
+    // Entering a formula must not destroy the uploaded raw value.
+    const set = await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{ rowId, column: 'Premium', value: '120000', formula: '=120000*2' }],
+    });
+    assert.equal(set.updated, 1);
+    assert.equal(fake.rows[0].formulas.Premium, '=120000*2');
+    assert.equal(fake.rows[0].rowData.Premium, rawBefore, 'the raw uploaded value is preserved');
+    assert.equal(set.rows[0].formulas.Premium, '=120000*2', 'the response echoes the stored formula');
+
+    // Clearing the formula removes it from the map instead of leaving "=".
+    const cleared = await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{ rowId, column: 'Premium', value: '120000', formula: '' }],
+    });
+    assert.equal(cleared.updated, 1);
+    assert.equal(fake.rows[0].formulas.Premium, undefined);
+
+    // A bare expression is normalised to a leading equals sign.
+    await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{ rowId, column: 'Name', value: 'Asha', formula: 'A1' }],
+    });
+    assert.equal(fake.rows[0].formulas.Name, '=A1');
+
+    // An over-long formula is rejected rather than truncated.
+    await assert.rejects(
+      () => updateSheetCells({
+        ownerId: fake.ownerId,
+        datasetId: fake.datasetId.toString(),
+        sheetId: defaultId,
+        updates: [{ rowId, column: 'Name', value: 'Asha', formula: `=${'1+'.repeat(5000)}1` }],
+      }),
+      /Formula is too long/,
+    );
+  } finally {
+    fake.restore();
+  }
+});
+
+test('duplicating a worksheet carries its formulas', async () => {
+  const fake = installSheetFakes();
+  try {
+    const listed = await listSheets({ ownerId: fake.ownerId, datasetId: fake.datasetId.toString() });
+    const defaultId = listed.sheets[0].id;
+    fake.rows[0].formulas = { Premium: '=120000*2' };
+
+    const copy = await duplicateSheet({ ownerId: fake.ownerId, datasetId: fake.datasetId.toString(), sheetId: defaultId });
+    const copiedRows = fake.rows.filter((row) => String(row.sheetId) === String(copy.id));
+    assert.equal(copiedRows.length, 2);
+    assert.equal(copiedRows[0].formulas.Premium, '=120000*2', 'the copy keeps the formula');
+  } finally {
+    fake.restore();
+  }
+});
+
+test('a pasted formula shifts its relative references by the move', async () => {
+  const fake = installSheetFakes();
+  try {
+    const listed = await listSheets({ ownerId: fake.ownerId, datasetId: fake.datasetId.toString() });
+    const defaultId = listed.sheets[0].id;
+
+    // Copy =A1*2 from row 0 into row 1, same column (Premium is column index 1).
+    await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{
+        rowId: String(fake.rows[1]._id),
+        column: 'Premium',
+        value: '=A1*2',
+        formula: '=A1*2',
+        columnIndex: 1,
+        sourceRowIndex: 0,
+        sourceColumnIndex: 1,
+      }],
+    });
+    assert.equal(fake.rows[1].formulas.Premium, '=A2*2', 'the reference moves down one row');
+
+    // A one-column move shifts the column instead.
+    await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{
+        rowId: String(fake.rows[0]._id),
+        column: 'Name',
+        value: '=B1',
+        formula: '=B1',
+        columnIndex: 0,
+        sourceRowIndex: 0,
+        sourceColumnIndex: 1,
+      }],
+    });
+    assert.equal(fake.rows[0].formulas.Name, '=A1');
+
+    // Absolute references must not move.
+    await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{
+        rowId: String(fake.rows[1]._id),
+        column: 'Name',
+        value: '=$B$1',
+        formula: '=$B$1',
+        columnIndex: 0,
+        sourceRowIndex: 0,
+        sourceColumnIndex: 1,
+      }],
+    });
+    assert.equal(fake.rows[1].formulas.Name, '=$B$1');
+
+    // With no source coordinates the formula is stored verbatim.
+    await updateSheetCells({
+      ownerId: fake.ownerId,
+      datasetId: fake.datasetId.toString(),
+      sheetId: defaultId,
+      updates: [{ rowId: String(fake.rows[0]._id), column: 'Premium', value: '=A9', formula: '=A9', columnIndex: 1 }],
+    });
+    assert.equal(fake.rows[0].formulas.Premium, '=A9');
   } finally {
     fake.restore();
   }

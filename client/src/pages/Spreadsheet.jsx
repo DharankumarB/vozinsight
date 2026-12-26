@@ -134,6 +134,10 @@ export default function Spreadsheet() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loadingRows, setLoadingRows] = useState(true);
+  // Formula results are computed by the server from the worksheet's stored
+  // values; the browser never invents a result for a formula cell.
+  const [formulaValues, setFormulaValues] = useState({});
+  const [formulaNote, setFormulaNote] = useState('');
   const [loadingSheets, setLoadingSheets] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -207,6 +211,8 @@ export default function Spreadsheet() {
       .then((data) => {
         if (cancelled) return;
         setRows(data.rows);
+        setFormulaValues(data.formulaValues || {});
+        setFormulaNote(data.formulaEvaluation?.skipped ? data.formulaEvaluation.reason : '');
         setPage(data.pagination.page);
         setHasMore(data.pagination.page < data.pagination.pages);
         setHistory({ past: [], future: [] });
@@ -226,6 +232,7 @@ export default function Spreadsheet() {
       const data = await fetchSheetRows(datasetId, activeSheetId, { page: page + 1, limit: PAGE_SIZE });
       if (activeSheetRef.current !== activeSheetId) return;
       setRows((current) => mergeRows(current, data.rows));
+      setFormulaValues((current) => ({ ...current, ...(data.formulaValues || {}) }));
       setPage(data.pagination.page);
       setHasMore(data.pagination.page < data.pagination.pages);
     } catch (requestError) {
@@ -241,12 +248,18 @@ export default function Spreadsheet() {
       rowId: update.rowId,
       column: update.column,
       value: update.value,
+      formula: update.formula || '',
     })));
     const updatedRows = new Map(result.rows.map((row) => [row.id, row]));
     setRows((current) => current.map((row) => {
       const updated = updatedRows.get(row.id);
-      return updated ? { ...row, rowData: updated.rowData } : row;
+      return updated ? { ...row, rowData: updated.rowData, formulas: updated.formulas || {} } : row;
     }));
+    // A formula edit can change cells elsewhere in the worksheet, so the page is
+    // reloaded and the server recalculates every dependent formula.
+    if (updates.some((update) => typeof update.formula === 'string' && update.formula.trim() !== '')) {
+      setRowsVersion((value) => value + 1);
+    }
     return result;
   }, [datasetId, activeSheetId]);
 
@@ -415,6 +428,7 @@ export default function Spreadsheet() {
 
       {error && <div className="spreadsheet-error" role="alert"><span>{error}</span><button type="button" className="text-button" onClick={() => setError('')}>Dismiss</button></div>}
       {notice && <p className="spreadsheet-notice" role="status">{notice}</p>}
+      {formulaNote && <p className="spreadsheet-notice" role="status">{formulaNote}</p>}
 
       <div className="sheet-tabs" role="tablist" aria-label="Worksheets">
         {sheets.map((sheet) => (
@@ -477,6 +491,7 @@ export default function Spreadsheet() {
         onReplaceRequest={() => setFindOpen(true)}
         onSelectionChange={setGridSelection}
         focusCell={focusCell}
+        formulaValues={formulaValues}
       />
       )}
 

@@ -12,6 +12,7 @@ import {
 import {
   getColumnMetadata,
   getColumnValueFacets,
+  getWorksheetFormulaValues,
   loadQueryContext,
   queryDatasetRowsPage,
 } from '../services/datasetQuery.service.js';
@@ -173,9 +174,19 @@ export async function listDatasetRows(request, response) {
     page: paginationResult.data.page,
     limit: paginationResult.data.limit,
   });
+  // Formula results are computed from the worksheet's stored values, never
+  // stored as if they were uploaded data.
+  const formulaValues = await getWorksheetFormulaValues({ context });
+
   response.json({
     success: true,
     ...result,
+    formulaValues: formulaValues.values,
+    formulaEvaluation: {
+      skipped: formulaValues.skipped,
+      reason: formulaValues.reason,
+      formulaCells: formulaValues.formulaCells,
+    },
     filters: {
       spec,
       summary: describeFilterSpec(spec, context.columnTypes),

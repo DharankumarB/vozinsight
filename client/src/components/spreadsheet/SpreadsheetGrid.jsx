@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyPaste,
+  cellDisplayValue,
   clampSelection,
   columnLabel,
   displayValue,
+  isFormulaInput,
   isCellSelected,
   nextSelection,
   normalizeSelection,
@@ -44,6 +46,8 @@ export default function SpreadsheetGrid({
   onReplaceRequest,
   onSelectionChange,
   focusCell,
+  formulaValues = {},
+  onActiveCellChange,
 }) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
@@ -52,6 +56,7 @@ export default function SpreadsheetGrid({
   const [widthOverrides, setWidthOverrides] = useState({});
   const [heightOverrides, setHeightOverrides] = useState({});
   const [clipboardNote, setClipboardNote] = useState('');
+  const [formulaDraft, setFormulaDraft] = useState('');
   const draggingRef = useRef(false);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
@@ -110,6 +115,30 @@ export default function SpreadsheetGrid({
   const activeRow = displayRows[selection.endRow] || null;
   const activeColumn = visibleColumns[selection.endColumn] || null;
 
+  const activeStoredFormula = activeRow?.formulas?.[activeColumn] || '';
+  const activeCellText = activeStoredFormula || displayValue(activeRow?.rowData?.[activeColumn]);
+
+  useEffect(() => {
+    setFormulaDraft(activeCellText);
+  }, [activeRow?.id, activeColumn, activeCellText]);
+
+  /** Commits the formula bar's contents into the selected cell. */
+  function commitFormulaBar() {
+    if (readOnly || !activeRow || !activeColumn) return;
+    const typed = typedValue(formulaDraft);
+    const formula = isFormulaInput(formulaDraft) ? String(formulaDraft).trim() : '';
+    const next = formula || displayValue(typed.value);
+    if (next === activeCellText) return;
+    onCellCommit?.([{
+      rowId: activeRow.id,
+      rowIndex: activeRow.rowIndex,
+      column: activeColumn,
+      columnIndex: selection.endColumn,
+      value: typed.value,
+      formula,
+    }]);
+  }
+
   const visibleRange = useMemo(() => {
     const overscan = OVERSCAN;
     const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - overscan);
@@ -145,20 +174,31 @@ export default function SpreadsheetGrid({
     const column = visibleColumns[columnIndex];
     if (!row || !column) return;
     setSelection({ startRow: rowIndex, startColumn: columnIndex, endRow: rowIndex, endColumn: columnIndex });
-    setEditing({ row: rowIndex, column: columnIndex, value: initialValue || displayValue(row.rowData?.[column]) });
+    const storedFormula = row.formulas?.[column];
+    const startingValue = initialValue || storedFormula || displayValue(row.rowData?.[column]);
+    setEditing({ row: rowIndex, column: columnIndex, value: startingValue });
   }
 
   function commitEditing(move = null) {
     if (!editing) return;
     const row = displayRows[editing.row];
     const column = visibleColumns[editing.column];
-    const previous = displayValue(row?.rowData?.[column]);
+    const storedFormula = row?.formulas?.[column];
+    const previous = storedFormula || displayValue(row?.rowData?.[column]);
     const typed = typedValue(editing.value);
-    const next = displayValue(typed.value);
+    const formula = isFormulaInput(editing.value) ? String(editing.value).trim() : '';
+    const next = formula || displayValue(typed.value);
     setEditing(null);
     window.setTimeout(() => scrollRef.current?.focus(), 0);
     if (!readOnly && row && column && next !== previous) {
-      onCellCommit?.([{ rowId: row.id, rowIndex: row.rowIndex, column, columnIndex: editing.column, value: typed.value }]);
+      onCellCommit?.([{
+        rowId: row.id,
+        rowIndex: row.rowIndex,
+        column,
+        columnIndex: editing.column,
+        value: typed.value,
+        formula,
+      }]);
     }
     if (move) {
       setSelection((current) => nextSelection(current, move.row, move.column, displayRows.length, visibleColumns.length));
@@ -195,8 +235,13 @@ export default function SpreadsheetGrid({
     }
     const matrix = parseClipboard(text);
     if (matrix.length === 0) return;
-    const updates = applyPaste(selection, matrix, displayRows, visibleColumns)
-      .map((update) => ({ ...update, value: typedValue(update.value).value }));
+    // The selection is still the copied range when the paste happens, so it is
+    // also the source range used to shift relative formula references.
+    const updates = applyPaste(selection, matrix, displayRows, visibleColumns, selection)
+      .map((update) => ({
+        ...update,
+        value: update.formula ? update.formula : typedValue(update.value).value,
+      }));
     if (updates.length > 0) onCellCommit?.(updates);
     setClipboardNote(`Pasted ${updates.length} cells`);
     window.setTimeout(() => setClipboardNote(''), 1800);
@@ -336,6 +381,30 @@ export default function SpreadsheetGrid({
 
   return (
     <div className="sheet-grid-shell">
+      <div className="sheet-formula-bar">
+        <span className="sheet-formula-address">
+          {activeColumn ? `${columnLabel(selection.endColumn)}${activeRow ? activeRow.rowIndex + 1 : ''}` : ''}
+        </span>
+        <input
+          className="sheet-formula-input"
+          aria-label="Formula bar"
+          value={editing?.row === selection.endRow && editing?.column === selection.endColumn ? editing.value : formulaDraft}
+          disabled={readOnly || !activeColumn}
+          onChange={(event) => {
+            if (editing?.row === selection.endRow && editing?.column === selection.endColumn) {
+              setEditing((current) => ({ ...current, value: event.target.value }));
+              return;
+            }
+            setFormulaDraft(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') { event.preventDefault(); commitFormulaBar(); }
+            else if (event.key === 'Escape') { event.preventDefault(); setFormulaDraft(activeCellText); }
+          }}
+          onBlur={commitFormulaBar}
+        />
+        {activeStoredFormula && <span className="sheet-formula-badge" title="This cell contains a formula">fx</span>}
+      </div>
       <div className="sheet-grid-statusbar">
         <span className="sheet-address">{rangeAddress(selection, visibleColumns)}</span>
         <span>{selection.endRow - selection.startRow + 1} row(s) × {selection.endColumn - selection.startColumn + 1} column(s) selected</span>
@@ -405,6 +474,8 @@ export default function SpreadsheetGrid({
                   </th>
                   {visibleColumns.map((column, columnIndex) => {
                     const value = row.rowData?.[column];
+                    const displayed = cellDisplayValue(row, column, formulaValues);
+                    const cellFormula = row.formulas?.[column];
                     const selected = isCellSelected(selection, rowIndex, columnIndex);
                     const isActive = selection.endRow === rowIndex && selection.endColumn === columnIndex;
                     const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
@@ -446,7 +517,10 @@ export default function SpreadsheetGrid({
                             }}
                           />
                         ) : (
-                          <span className="sheet-cell-value" title={displayValue(value)}>{displayValue(value)}</span>
+                          <span
+                            className={`sheet-cell-value${cellFormula ? ' sheet-cell-formula' : ''}`}
+                            title={cellFormula || displayValue(value)}
+                          >{displayed}</span>
                         )}
                       </td>
                     );
@@ -465,12 +539,6 @@ export default function SpreadsheetGrid({
           </tbody>
         </table>
       </div>
-      {activeRow && activeColumn && (
-        <div className="sheet-formula-bar">
-          <span className="sheet-formula-address">{columnLabel(selection.endColumn)}{activeRow.rowIndex + 1}</span>
-          <span className="sheet-formula-value">{displayValue(activeRow.rowData?.[activeColumn])}</span>
-        </div>
-      )}
     </div>
   );
 }

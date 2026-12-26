@@ -169,7 +169,7 @@ A phase may start only after the previous phase’s acceptance tests pass. Curre
 | 2 — Grid & worksheets | **Open** — core implemented and unit-tested; full freeze panes, column virtualization, row insert/delete, and DB-backed CRUD integration remain |
 | 3 — Advanced filtering | **Partially implemented** — dataset-relative Top/Bottom/percent and above/below-average thresholds and all ten date presets are implemented and unit-tested; wiring them into the query pipeline and the filter UI is not done |
 | 4 — Cleaning | **Not started** |
-| 5 — Formulas | **Partially implemented** — engine covers 93 functions across all Rule 5 categories with dependency tracking, cycle detection and no `eval`; it is not yet wired to the grid, so no formula can be entered or recalculated from the UI |
+| 5 — Formulas | **Implemented (server + UI)** — 93-function engine, persistent per-cell formulas, formula bar, copy/paste reference shifting, cycle and error handling. Recalculation happens on the server when the page reloads, not live in the browser |
 | 6 — Pivots/charts | **Not started** |
 | 7 — Import/export | **Not started** |
 | 8 — VisualIQ | **Not started** |
@@ -248,3 +248,60 @@ Implemented and unit-tested as **pure resolvers** in `server/src/services/filter
 count/facets path, or the filter UI. Until they are, selecting them from the UI
 would have no effect, so no UI control exposes them yet. This is recorded as
 partially implemented rather than complete.
+
+
+---
+
+## 8. Phase 1 — formula integration (Rule 5, Phase 1 items 1–10)
+
+| # | Requirement | Status |
+| :--- | :--- | :--- |
+| 1 | Persistent formula storage per cell | **Implemented** — `DatasetRow.formulas` (Mixed, keyed by column) |
+| 2 | Distinguish raw value / expression / result | **Implemented** — `rowData` keeps the uploaded value, `formulas` keeps the expression, results are computed on read and returned separately as `formulaValues` |
+| 3 | Formula bar | **Implemented** — editable bar above the grid, shows the active cell's expression |
+| 4 | Enter formulas in cells and the formula bar | **Implemented** — a leading `=` marks a formula in both places |
+| 5 | Automatic recalculation of dependents | **Implemented, server-side** — a formula edit reloads the page and the server recalculates every formula in the worksheet. Not a live in-browser recalculation |
+| 6 | Relative / absolute / mixed references | **Implemented** — `shiftFormulaReferences` honours `$` on each axis |
+| 7 | Formulas preserved on copy/paste | **Implemented** — the paste carries source coordinates; the server shifts relative references |
+| 8 | Circular references and errors | **Implemented** — `#CIRC!` detection, `#DIV/0!`, `#NAME?`, `#VALUE!`, `#N/A` passed through, never replaced by a number |
+| 9 | Safe persistence | **Implemented** — formulas and raw values are separate fields; nothing is written back into `rowData` |
+| 10 | Survive save/reload | **Implemented** — formulas are stored on the row document; duplication copies them |
+
+### Formula result delivery
+
+`GET /datasets/:id/rows` now returns:
+
+```json
+{
+  "rows": [ ... ],
+  "formulaValues": { "<rowId>": { "<column>": 42 } },
+  "formulaEvaluation": { "skipped": false, "reason": null, "formulaCells": 3 }
+}
+```
+
+Rules the implementation follows:
+
+- A formula result is **never** written into `rowData`, so an uploaded value can
+  never be overwritten by a calculated number.
+- A formula cell whose result is unknown displays blank, never the stale raw
+  value (`cellDisplayValue`).
+- Results are computed against the **whole worksheet**, so a formula may reference
+  rows the browser has not loaded.
+- Above `MAX_FORMULA_ROWS` (20,000) evaluation is skipped and the reason is
+  returned, rather than returning a partial answer that would look authoritative.
+
+### Tests added this phase
+
+- `server/test/formulaCalculator.test.js` — 19 tests (cross-row dependencies, circular references, error propagation, raw-value preservation, oversized worksheets, reference shifting).
+- `server/test/sheet.service.test.js` — +3 tests (formula storage/clearing, duplication carries formulas, paste reference shifting).
+- `client/src/components/spreadsheet/spreadsheetEngine.test.js` — +6 tests (formula detection, display, paste coordinates).
+- `client/src/components/spreadsheet/SpreadsheetGrid.test.jsx` — +5 tests (computed result shown, formula bar content, commit from the bar, literal clears the formula, formula cell styling).
+
+### Not done in Phase 1
+
+- Live in-browser recalculation (results refresh by reloading the page).
+- Formula results in exports: the export writers still read `rowData`, so a
+  formula cell exports its raw value, not its result. This must be fixed before
+  formula exports can be trusted.
+- Named ranges and the name manager.
+- Whole-column references (`A:A`) — references are bounded by the worksheet.
