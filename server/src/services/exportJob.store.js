@@ -28,13 +28,14 @@ function sweepExpiredJobs() {
   }
 }
 
-export function createExportJob({ ownerId, datasetId, options }) {
+export function createExportJob({ ownerId, datasetId, sheetId = null, options }) {
   sweepExpiredJobs();
   const now = Date.now();
   const job = {
     id: randomUUID(),
     ownerId: String(ownerId),
     datasetId: String(datasetId),
+    sheetId: sheetId ? String(sheetId) : null,
     options,
     status: 'queued',
     progress: 0,

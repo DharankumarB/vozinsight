@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import api from '../services/api.js';
 import { downloadAnalysisCsv, downloadAnalysisWorkbook, downloadDatasetCsv } from '../services/datasetExport.js';
 import { fetchDatasetColumns } from '../services/filterApi.js';
@@ -124,6 +124,8 @@ function ReportSkeleton() {
 
 export default function DatasetReport() {
   const { datasetId } = useParams();
+  const [searchParams] = useSearchParams();
+  const sheetId = searchParams.get('sheetId') || null;
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -159,6 +161,7 @@ export default function DatasetReport() {
     } : {};
     const serializedFilters = filtersToQuery(filters);
     if (serializedFilters) dashboardParams.filters = serializedFilters;
+    if (sheetId) dashboardParams.sheetId = sheetId;
     const [datasetResponse, profileResponse, dashboardResponse] = await Promise.all([
       api.get(`/datasets/${datasetId}`, { signal }),
       api.get(`/datasets/${datasetId}/profile`, { signal }),
@@ -172,6 +175,7 @@ export default function DatasetReport() {
       const { data } = await api.post(`/datasets/${datasetId}/ask`, {
         question,
         ...(isFilterSpecActive(effectiveFilters) ? { filters: effectiveFilters } : {}),
+        ...(sheetId ? { sheetId } : {}),
       }, { signal, timeout: 60000 });
       return data.data;
     }));
@@ -183,18 +187,18 @@ export default function DatasetReport() {
       insights,
       generatedAt: new Date().toISOString(),
     };
-  }, [datasetId, dateFilter, filters]);
+  }, [datasetId, sheetId, dateFilter, filters]);
 
   useEffect(() => {
     let cancelled = false;
     setColumnsError('');
-    fetchDatasetColumns(datasetId)
+    fetchDatasetColumns(datasetId, sheetId)
       .then((nextColumns) => { if (!cancelled) setColumns(nextColumns); })
       .catch((requestError) => {
         if (!cancelled) setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
       });
     return () => { cancelled = true; };
-  }, [datasetId]);
+  }, [datasetId, sheetId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -242,7 +246,7 @@ export default function DatasetReport() {
     setExporting(true);
     setExportError('');
     try {
-      await downloadAnalysisWorkbook(datasetId, report.dashboard, effectiveFilters);
+      await downloadAnalysisWorkbook(datasetId, report.dashboard, effectiveFilters, sheetId);
     } catch (requestError) {
       setExportError(requestError.response?.data?.message || 'Could not generate the Excel report.');
     } finally {
@@ -306,6 +310,7 @@ export default function DatasetReport() {
             filters={effectiveFilters}
             sort={[]}
             columns={dataset.columns || []}
+            sheetId={sheetId}
           />
           <button type="button" className="secondary-button" onClick={() => downloadAnalysisCsv(report)}>Download processed analysis CSV</button>
           <button type="button" className="secondary-button" onClick={handleWorkbookExport} disabled={exporting}>{exporting ? 'Preparing report…' : 'Download Excel report'}</button>

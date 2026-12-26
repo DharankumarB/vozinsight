@@ -86,9 +86,10 @@ export function downloadAnalysisCsv(report) {
   window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
 }
 
-export async function downloadAnalysisWorkbook(datasetId, dashboard, filters = null) {
+export async function downloadAnalysisWorkbook(datasetId, dashboard, filters = null, sheetId = null) {
   const selected = dashboard.selectedColumns;
   const params = {
+    ...(sheetId ? { sheetId } : {}),
     ...(selected.startDate ? { startDate: selected.startDate } : {}),
     ...(selected.endDate ? { endDate: selected.endDate } : {}),
     ...(selected.dateRangeApplied && selected.dateColumn ? { dateColumn: selected.dateColumn } : {}),

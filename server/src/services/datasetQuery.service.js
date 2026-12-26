@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
+import DatasetSheet from '../models/DatasetSheet.js';
 import {
   createFilterPredicate,
   createRefComparator,
@@ -21,19 +22,38 @@ function requestError(message, statusCode = 400) {
   return error;
 }
 
+function defaultSheetFilter() {
+  return { $or: [{ sheetId: { $exists: false } }, { sheetId: null }] };
+}
+
+function sheetFilterFor(sheet) {
+  return (!sheet || sheet.isDefault) ? defaultSheetFilter() : { sheetId: sheet._id };
+}
+
 /**
- * Loads the owned dataset and resolves the column types used by every filter,
- * sort, and export path. Returns null when the dataset is not owned by the user.
+ * Loads the owned dataset (and optional worksheet) and resolves the column
+ * types used by every filter, sort, and export path. Returns null when the
+ * dataset or worksheet is not owned by the user.
  */
-export async function loadQueryContext({ ownerId, datasetId }) {
+export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
   if (!mongoose.isValidObjectId(datasetId)) return null;
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
     .select('name originalFileName columns rowCount columnMetadata profilingSummary healthScore scoreBreakdown insights relationships status profiledAt createdAt')
     .lean();
   if (!dataset) return null;
+
+  let sheet = null;
+  if (sheetId) {
+    if (!mongoose.isValidObjectId(sheetId)) return null;
+    sheet = await DatasetSheet.findOne({ _id: sheetId, datasetId: dataset._id, ownerId }).lean();
+    if (!sheet) return null;
+  }
+  const sheetFilter = sheetFilterFor(sheet);
+  const columns = Array.isArray(sheet?.columns) && sheet.columns.length > 0 ? sheet.columns : dataset.columns;
+  const columnDataset = { ...dataset, columns };
   let sampleRows = [];
   if (!Array.isArray(dataset.columnMetadata) || dataset.columnMetadata.length === 0) {
-    const samples = await DatasetRow.find({ datasetId: dataset._id })
+    const samples = await DatasetRow.find({ datasetId: dataset._id, ...sheetFilter })
       .select('rowData')
       .limit(200)
       .lean();
@@ -41,12 +61,41 @@ export async function loadQueryContext({ ownerId, datasetId }) {
   }
   return {
     dataset,
-    columnTypes: resolveColumnTypes(dataset, sampleRows),
+    sheet: sheet || {
+      _id: null,
+      name: 'Sheet1',
+      isDefault: true,
+      columns,
+      rowCount: dataset.rowCount,
+      columnWidths: {},
+      rowHeights: {},
+      hiddenColumns: [],
+      hiddenRows: [],
+      frozenRows: 1,
+      frozenColumns: 0,
+    },
+    sheetFilter,
+    columnTypes: resolveColumnTypes(columnDataset, sampleRows),
   };
 }
 
-function rowCursor(datasetId) {
-  return DatasetRow.find({ datasetId })
+/**
+ * Resolves the Mongo filter that scopes a query to one worksheet. Returns null
+ * when the worksheet is not owned by the user or is malformed. Callers that
+ * already hold a query context should use `context.sheetFilter` instead.
+ */
+export async function resolveSheetFilter({ ownerId, datasetId, sheetId = null }) {
+  if (!sheetId) return defaultSheetFilter();
+  if (!mongoose.isValidObjectId(sheetId)) return null;
+  const sheet = await DatasetSheet.findOne({ _id: sheetId, datasetId, ownerId })
+    .select('isDefault')
+    .lean();
+  if (!sheet) return null;
+  return sheetFilterFor(sheet);
+}
+
+function rowCursor(context) {
+  return DatasetRow.find({ datasetId: context.dataset._id, ...context.sheetFilter })
     .select('rowIndex rowData')
     .sort({ rowIndex: 1, _id: 1 })
     .lean()
@@ -55,10 +104,10 @@ function rowCursor(datasetId) {
 
 async function collectRowRefs({ context, spec, search = '', sort = [] }) {
   const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec });
-  const searchPredicate = createSearchPredicate(context.dataset.columns, search);
+  const searchPredicate = createSearchPredicate(context.sheet.columns, search);
   const sortColumns = [...new Set(sort.map((entry) => entry.column))];
   const refs = [];
-  const cursor = rowCursor(context.dataset._id);
+  const cursor = rowCursor(context);
   try {
     for await (const document of cursor) {
       const row = document.rowData || {};
@@ -90,6 +139,7 @@ function toRowPayload(document, datasetId) {
   return {
     id: document._id.toString(),
     datasetId: datasetId.toString(),
+    sheetId: document.sheetId ? String(document.sheetId) : null,
     rowIndex: document.rowIndex,
     rowData: document.rowData || {},
   };
@@ -97,7 +147,7 @@ function toRowPayload(document, datasetId) {
 
 export async function countFilteredRows({ context, spec, search = '' }) {
   if (!isFilterSpecActive(spec) && !search) {
-    return DatasetRow.countDocuments({ datasetId: context.dataset._id });
+    return DatasetRow.countDocuments({ datasetId: context.dataset._id, ...context.sheetFilter });
   }
   const refs = await collectRowRefs({ context, spec, search, sort: [] });
   return refs.length;
@@ -110,13 +160,13 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
 
   if (!hasConditions && sort.length === 0) {
     const [documents, total] = await Promise.all([
-      DatasetRow.find({ datasetId: dataset._id })
+      DatasetRow.find({ datasetId: dataset._id, ...context.sheetFilter })
         .select('rowIndex rowData')
         .sort({ rowIndex: 1, _id: 1 })
         .skip(offset)
         .limit(limit)
         .lean(),
-      DatasetRow.countDocuments({ datasetId: dataset._id }),
+      DatasetRow.countDocuments({ datasetId: dataset._id, ...context.sheetFilter }),
     ]);
     return {
       rows: documents.map((document) => toRowPayload(document, dataset._id)),
@@ -125,9 +175,9 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
         limit,
         total,
         pages: Math.ceil(total / limit),
-        datasetTotal: dataset.rowCount,
+        datasetTotal: context.sheet.rowCount ?? dataset.rowCount,
         search: search || '',
-        columnsSearched: dataset.columns,
+        columnsSearched: context.sheet.columns,
         filtered: false,
         sort,
       },
@@ -148,9 +198,9 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
       limit,
       total: refs.length,
       pages: Math.ceil(refs.length / limit),
-      datasetTotal: dataset.rowCount,
+      datasetTotal: context.sheet.rowCount ?? dataset.rowCount,
       search: search || '',
-      columnsSearched: dataset.columns,
+      columnsSearched: context.sheet.columns,
       filtered: true,
       sort,
     },
@@ -164,10 +214,10 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
 export async function* streamDatasetRows({ context, spec, search = '', sort = [] }) {
   const dataset = context.dataset;
   const predicate = createFilterPredicate({ columnTypes: context.columnTypes, spec });
-  const searchPredicate = createSearchPredicate(dataset.columns, search);
+  const searchPredicate = createSearchPredicate(context.sheet.columns, search);
 
   if (sort.length === 0) {
-    const cursor = rowCursor(dataset._id);
+    const cursor = rowCursor(context);
     try {
       for await (const document of cursor) {
         const row = document.rowData || {};
@@ -197,6 +247,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
   const documents = await DatasetRow.find({
     _id: { $in: validIds },
     datasetId: context.dataset._id,
+    ...context.sheetFilter,
   })
     .select('rowIndex rowData')
     .sort({ rowIndex: 1, _id: 1 })
@@ -208,6 +259,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
     return {
       id: document._id.toString(),
       datasetId: context.dataset._id.toString(),
+      sheetId: document.sheetId ? String(document.sheetId) : null,
       rowIndex: document.rowIndex,
       rowData,
     };
@@ -222,9 +274,8 @@ export async function getColumnValueFacets({
   limit = 50,
   spec = null,
 }) {
-  const dataset = context.dataset;
-  if (!dataset.columns.includes(column)) {
-    throw requestError(`Column "${column}" is not part of this dataset.`);
+  if (!context.sheet.columns.includes(column)) {
+    throw requestError(`Column "${column}" is not part of this worksheet.`);
   }
   const type = normalizeColumnType(context.columnTypes.get(column) || 'string');
   const predicate = createFilterPredicate({
@@ -235,7 +286,7 @@ export async function getColumnValueFacets({
   });
   const counts = new Map();
   let truncatedValues = false;
-  const cursor = rowCursor(dataset._id);
+  const cursor = rowCursor(context);
   try {
     for await (const document of cursor) {
       const row = document.rowData || {};
@@ -280,7 +331,7 @@ export function getColumnMetadata(context) {
   const metadataByName = new Map(
     (context.dataset.columnMetadata || []).map((column) => [column.name, column]),
   );
-  return context.dataset.columns.map((name) => {
+  return context.sheet.columns.map((name) => {
     const metadata = metadataByName.get(name) || {};
     return {
       name,

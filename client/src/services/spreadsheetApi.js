@@ -1,0 +1,43 @@
+import api from './api.js';
+import { buildRowsParams } from './filterApi.js';
+
+export async function fetchSheets(datasetId) {
+  const { data } = await api.get(`/datasets/${datasetId}/sheets`, { timeout: 30000 });
+  return data;
+}
+
+export async function createSheet(datasetId, name, columns) {
+  const { data } = await api.post(`/datasets/${datasetId}/sheets`, { name, columns }, { timeout: 30000 });
+  return data.sheet;
+}
+
+export async function renameSheet(datasetId, sheetId, name) {
+  const { data } = await api.patch(`/datasets/${datasetId}/sheets/${sheetId}`, { name }, { timeout: 30000 });
+  return data.sheet;
+}
+
+export async function duplicateSheet(datasetId, sheetId) {
+  const { data } = await api.post(`/datasets/${datasetId}/sheets/${sheetId}/duplicate`, {}, { timeout: 120000 });
+  return data.sheet;
+}
+
+export async function deleteSheet(datasetId, sheetId) {
+  await api.delete(`/datasets/${datasetId}/sheets/${sheetId}`, { timeout: 30000 });
+}
+
+export async function updateSheetLayout(datasetId, sheetId, layout) {
+  const { data } = await api.patch(`/datasets/${datasetId}/sheets/${sheetId}/layout`, layout, { timeout: 30000 });
+  return data.sheet;
+}
+
+export async function updateSheetCells(datasetId, sheetId, updates) {
+  const { data } = await api.patch(`/datasets/${datasetId}/sheets/${sheetId}/cells`, { updates }, { timeout: 60000 });
+  return data;
+}
+
+export async function fetchSheetRows(datasetId, sheetId, { page = 1, limit = 200, search = '', filters, sort = [] } = {}) {
+  const params = buildRowsParams({ page, limit, search, filters, sort });
+  if (sheetId) params.sheetId = sheetId;
+  const { data } = await api.get(`/datasets/${datasetId}/rows`, { params, timeout: 60000 });
+  return data;
+}

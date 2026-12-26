@@ -1,14 +1,16 @@
 import Dataset from '../../src/models/Dataset.js';
 import DatasetRow from '../../src/models/DatasetRow.js';
+import DatasetSheet from '../../src/models/DatasetSheet.js';
 
 /**
  * Installs an in-memory stand-in for the Mongoose models so filter, sort,
  * pagination, and export behaviour can be tested without a MongoDB server.
  */
-export function installFakeModels(dataset, rows) {
+export function installFakeModels(dataset, rows, sheets = []) {
   const originalFindOne = Dataset.findOne;
   const originalFind = DatasetRow.find;
   const originalCount = DatasetRow.countDocuments;
+  const originalSheetFindOne = DatasetSheet.findOne;
 
   Dataset.findOne = (filter = {}) => {
     const matches = String(filter._id) === String(dataset._id)
@@ -22,7 +24,28 @@ export function installFakeModels(dataset, rows) {
   const matchesFilter = (row, filter = {}) => {
     if (filter.datasetId && String(row.datasetId) !== String(filter.datasetId)) return false;
     if (filter._id?.$in && !filter._id.$in.map(String).includes(String(row._id))) return false;
+    const sheetClause = filter.sheetId;
+    if (sheetClause && typeof sheetClause === 'object' && '$exists' in sheetClause) {
+      if (sheetClause.$exists && row.sheetId === undefined) return false;
+      if (!sheetClause.$exists && row.sheetId !== undefined) return false;
+    } else if (sheetClause !== undefined && String(row.sheetId ?? null) !== String(sheetClause)) {
+      return false;
+    }
+    if (filter.$or && !filter.$or.some((clause) => matchesFilter(row, clause))) return false;
     return true;
+  };
+
+  DatasetSheet.findOne = (filter = {}) => {
+    const matches = sheets.find((sheet) => {
+      if (filter._id && String(sheet._id) !== String(filter._id)) return false;
+      if (filter.datasetId && String(sheet.datasetId) !== String(filter.datasetId)) return false;
+      if (filter.ownerId && String(sheet.ownerId) !== String(filter.ownerId)) return false;
+      return true;
+    }) || null;
+    return {
+      select() { return this; },
+      async lean() { return matches; },
+    };
   };
 
   DatasetRow.find = (filter = {}) => {
@@ -53,5 +76,6 @@ export function installFakeModels(dataset, rows) {
     Dataset.findOne = originalFindOne;
     DatasetRow.find = originalFind;
     DatasetRow.countDocuments = originalCount;
+    DatasetSheet.findOne = originalSheetFindOne;
   };
 }

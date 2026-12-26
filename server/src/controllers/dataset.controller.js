@@ -40,6 +40,7 @@ const rowQuerySchema = paginationSchema.extend({
   q: z.string().trim().max(300).optional(),
   filters: z.string().max(20000).optional(),
   sort: z.string().max(4000).optional(),
+  sheetId: z.string().max(50).optional(),
 });
 
 const columnValuesSchema = z.object({
@@ -47,6 +48,7 @@ const columnValuesSchema = z.object({
   offset: z.coerce.number().int().min(0).max(100000).default(0),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   filters: z.string().max(20000).optional(),
+  sheetId: z.string().max(50).optional(),
 });
 
 const datasetListSchema = paginationSchema.extend({
@@ -108,6 +110,7 @@ export async function listDatasetRows(request, response) {
   const context = await loadQueryContext({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
+    sheetId: paginationResult.data.sheetId,
   });
   if (!context) throw notFoundError();
 
@@ -144,6 +147,7 @@ export async function listDatasetColumns(request, response) {
   const context = await loadQueryContext({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
+    sheetId: request.query.sheetId,
   });
   if (!context) throw notFoundError();
   response.json({
@@ -160,6 +164,7 @@ export async function listColumnValues(request, response) {
   const context = await loadQueryContext({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
+    sheetId: parsed.data.sheetId,
   });
   if (!context) throw notFoundError();
   const spec = validateFilterSpecForDataset(

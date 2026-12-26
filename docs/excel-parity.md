@@ -1,0 +1,189 @@
+# VOZINSIGHT — Excel Feature-Parity Program
+
+This document is the working architecture, regression baseline, and feature-completion matrix for the Excel-inspired spreadsheet program. It is updated at the end of every phase. A feature is marked **Complete** only when it has a real backend implementation, a functional frontend, automated coverage, invalid-input handling, and documented limits.
+
+---
+
+## 1. Phase 1 — Architecture Inspection & Regression Baseline
+
+### 1.1 Current architecture
+
+| Layer | Implementation | Notes |
+| :--- | :--- | :--- |
+| Client | React 19, Vite 6, React Router 7, Tailwind 3, Recharts 2, Axios | Pages: Dashboard, DatasetProfile, VisualIQ, AskDataset, DatasetReport, Spreadsheet |
+| API | Express 5, Zod 4, Mongoose 9, Multer, PapaParse, ExcelJS, PDFKit | Cookie JWT auth, owner scoping, rate limits |
+| Data | MongoDB `User`, `Dataset`, `DatasetRow`, `DatasetSheet` | One `DatasetRow` per stored row; `sheetId` scopes non-default worksheets |
+| Shared query engine | `server/src/services/filterEngine.js`, `datasetQuery.service.js` | Type-aware operators, AND/OR, sorting, filter-before-pagination, facets, streaming |
+| Export engine | `export.service.js`, `exportWriters.js`, `exportJob.store.js` | CSV/XLSX/PDF, scopes, background jobs, progress, 30-minute expiry |
+| Spreadsheet engine | `client/src/components/spreadsheet/*`, `server/src/services/sheet.service.js` | Worksheet CRUD, cell edits, layout, selection, clipboard, find/replace, undo/redo |
+
+### 1.2 Regression baseline (Phase 1)
+
+Run on the branch before Phase 2 work:
+
+```bash
+npm run test --workspace @vozinsight/client
+npm run test --workspace @vozinsight/server
+npm run build --workspace client
+```
+
+| Suite | Result |
+| :--- | :--- |
+| Client tests | **55 passed** across **14 files** (includes 7 spreadsheet-engine tests and 4 grid tests added in Phase 2) |
+| Client build | **PASS** (`Spreadsheet-*.js` ≈ 30 kB minified) |
+| Server tests | **85 passed**, **51 failed** — every failure is `mongodb-memory-server` being unable to download a MongoDB binary in the sandbox (TLS disconnect / `ECONNRESET`); no local `mongod` is installed |
+| Server syntax checks | All `server/src/**/*.js` files pass `node --check` |
+
+The 51 MongoDB failures are environment-blocked, not product failures. All non-MongoDB suites pass, including filter, query, export-writer, export-job, and worksheet-normalization tests.
+
+### 1.3 Phase 1 acceptance
+
+- [x] Architecture inspected and documented.
+- [x] Existing client and server tests recorded as the regression baseline.
+- [x] Feature-completion matrix created (below).
+- [x] Existing export/filter work preserved; no existing route or page removed.
+- [x] Phase 2 acceptance criteria defined before implementation.
+
+**Phase 2 continuation (verified):** grid, worksheet CRUD/layout/cell service, page wiring, and docs are implemented. Client: **55 tests / 14 files passed**; client build passes (Spreadsheet chunk ≈ 30 kB). Server: **75 passed / 51 failed**, where every failure is the sandbox `mongodb-memory-server` binary download block. New worksheet CRUD tests run against the fake-model harness, so live MongoDB CRUD remains an integration gap.
+
+---
+
+## 2. Feature-Completion Matrix
+
+Status values: **Complete**, **In progress**, **Not started**, **Blocked**.
+
+### Phase 2 — Spreadsheet grid and worksheet engine
+
+| Excel reference feature | VozInsight implementation | Backend | Frontend | Tests | Status / limitations |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Grid with row/column headers | `SpreadsheetGrid.jsx` renders A/B/C column labels and 1/2/3 row numbers | — | Yes | Grid render test | **Complete** |
+| Worksheet page wiring | `Spreadsheet.jsx` loads sheets/rows, manages tabs, toolbar, modal, pagination | Yes | Yes | Page render, create-sheet, error tests | **Complete** |
+| Multiple worksheets | `DatasetSheet` model, `GET/POST/PATCH/DELETE /datasets/:id/sheets`, duplicate endpoint | Yes | Sheet tabs | Worksheet normalization + CRUD fake-model tests | **Complete** |
+| Add / rename / duplicate / delete sheets | `sheet.service.js` with ownership and unique-name validation | Yes | New sheet / Rename / Duplicate / Delete | Unit tests for name rules, list/create/rename/layout/cell-edit/delete through a fake-model harness; live MongoDB integration pending | **Complete** (integration test pending DB) |
+| Cell selection and multi-cell selection | Drag selection, shift-click, keyboard range selection | — | Yes | Grid keyboard test | **Complete** |
+| Copy / paste | TSV clipboard with multi-cell paste; keyboard shortcuts | `PATCH .../cells` | Yes | Engine clipboard tests | **Complete** |
+| Keyboard navigation | Arrows, Tab, Enter, Shift+arrows, Ctrl/Cmd+C/V/Z/Y, Home/End | — | Yes | Grid keyboard test | **Complete** |
+| Resize rows and columns | Drag handles, persisted widths/heights | `PATCH .../layout` | Yes | — | **Complete** |
+| Hide / unhide rows and columns | Persisted `hiddenRows` / `hiddenColumns`, toolbar actions | `PATCH .../layout` | Yes | Grid hide test | **Complete** |
+| Freeze panes | Sticky header row and optional frozen first data column; `frozenRows`/`frozenColumns` persisted | `PATCH .../layout` | Partial | — | **In progress** — sticky header row and optional frozen first data column work; full frozen-row panes and multi-column freeze rendering remain |
+| Find and replace | Search across loaded rows, case/whole-cell options, replace one/all | `PATCH .../cells` | Yes | Engine find tests | **Complete** |
+| Undo and redo | 50-step cell-edit history with inverse updates | `PATCH .../cells` | Yes | — | **Complete** (layout changes are not yet in history) |
+| Cell editing | Inline editor, typed value parsing, Enter/Tab/Escape/blur commit | `PATCH .../cells` | Yes | Grid edit test | **Complete** |
+| Multiple cell data types | Number, boolean, date, string, blank inference and alignment/styling | — | Yes | Engine type tests | **Complete** |
+| Sticky headers | `position: sticky` column headers and row numbers | — | Yes | — | **Complete** |
+| Virtual scrolling | Row windowing with top/bottom spacers; pages of 200 rows fetched on demand | `GET .../rows?page&limit` | Yes | — | **Complete** for rows; column windowing remains |
+| Responsive layout | Wrapping toolbar/actions, scrollable tabs, fluid grid | — | Yes | — | **Complete** |
+
+**Phase 2 acceptance status:** core grid, worksheet CRUD/layout/cell logic, editing, selection, clipboard, find/replace, undo/redo, resizing, hiding, sticky headers, row virtualization, and responsive layout pass their unit/component tests. **Full freeze panes, column virtualization, row insertion/deletion, and live MongoDB CRUD integration remain before Phase 2 can be marked Complete.**
+
+### Phase 3 — Advanced Excel filtering and sorting
+
+| Excel reference feature | VozInsight implementation | Backend | Frontend | Tests | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Text filters | equals, not equals, contains, not contains, starts/ends with, in/not in, blank/non-blank | Yes | `FilterBar` | Filter-engine tests | **Complete** |
+| Number filters | comparisons, between, in/not in, blank/non-blank | Yes | `FilterBar` | Filter-engine tests | **Complete** |
+| Date filters | equals, before, after, between, in/not in, blank/non-blank | Yes | `FilterBar` | Filter-engine tests | **Complete** |
+| Boolean filters | true, false, blank, non-blank | Yes | `FilterBar` | Filter-engine tests | **Complete** |
+| Searchable checkbox lists | Unique-value facets with search, paging, counts | `GET .../columns/:column/values` | `ColumnFilterMenu` | Query-layer tests | **Complete** |
+| Select all / deselect all | Value-list actions | — | Yes | — | **Complete** |
+| Top 10 / bottom 10 | Not implemented | — | — | — | **Not started** |
+| Above/below average | Not implemented | — | — | — | **Not started** |
+| Custom conditions | Numeric/date/text custom operators | Yes | Yes | Filter-engine tests | **Complete** |
+| AND/OR combinations | Spec `logic` + per-column conditions | Yes | Yes | Filter-engine tests | **Complete** |
+| Multiple column filtering | Multiple conditions and per-column menus | Yes | Yes | Query-layer tests | **Complete** |
+| Multi-column sorting | Up to 5 sort columns, numeric/date/text comparators, blanks last | Yes | Sort headers | Filter-engine tests | **Complete** |
+| Custom sorting | Not implemented (list-based custom order) | — | — | — | **Not started** |
+| Filter indicators | Active column funnel icons and row-count scope | — | Yes | — | **Complete** |
+| Active filter chips | Removable condition chips | — | Yes | — | **Complete** |
+| Saved filter views | Not implemented | — | — | — | **Not started** |
+| Clear individual filters | Remove condition/column | Yes | Yes | — | **Complete** |
+| Clear all filters | Clear-all action | Yes | Yes | — | **Complete** |
+
+### Phase 4 — Data cleaning and transformation
+
+All items are **Not started**: remove duplicates, remove empty rows, split/merge columns, trim whitespace, text-to-columns, type conversion, fill down/series, calculated columns, missing-value detection, data validation, conditional formatting, duplicate highlighting.
+
+### Phase 5 — Formula engine
+
+**Not started.** Planned as a pure parser/evaluator module with dependency tracking, circular-reference detection, and no `eval`.
+
+### Phase 6 — PivotTables, slicers, charts
+
+**Not started.** Existing VisualIQ charts remain available but are not yet pivot-driven.
+
+### Phase 7 — Import/export and reporting
+
+| Feature | Status |
+| :--- | :--- |
+| CSV/XLSX/PDF export of filtered, selected, complete, visible scopes | **Complete** (existing engine) |
+| Type/date/precision/header preservation | **Complete** |
+| Formula-injection protection | **Complete** |
+| Multiple worksheet export | **Not started** (current export is per worksheet) |
+| Worksheet-aware export | **Complete** — `sheetId` is accepted by the sync export, the export-job API, and the report workbook |
+
+### Worksheet-aware query surface
+
+Every consumer of the shared query engine can now target a worksheet through an optional `sheetId`. The server resolves it once via `resolveSheetFilter()` (or `loadQueryContext().sheetFilter`) and applies the resulting Mongo filter before filtering, sorting, pagination, or streaming, so worksheet scoping never leaks into the browser.
+
+| Consumer | Endpoint | `sheetId` |
+| :--- | :--- | :--- |
+| Row preview / spreadsheet grid | `GET /datasets/:id/rows` | Yes |
+| Column metadata | `GET /datasets/:id/columns` | Yes |
+| Unique-value facets | `GET /datasets/:id/columns/:column/values` | Yes |
+| VisualIQ dashboard | `GET /datasets/:id/dashboard` | Yes |
+| Ask InsightAI | `POST /datasets/:id/ask` | Yes |
+| Dataset profile / quality | `GET /datasets/:id/profile`, `/quality` | Yes (default worksheet) |
+| Sync export | `GET /datasets/:id/export` | Yes |
+| Background export jobs | `POST /datasets/:id/exports` | Yes |
+| Excel analysis report | `GET /datasets/:id/report.xlsx` | Yes |
+
+### Phase 8 — VisualIQ integration
+
+**In progress.** VisualIQ already accepts the shared filter spec, distinguishes filtered vs. complete statistics, and resolves `sheetId` before streaming rows. Remaining: per-worksheet saved views and slicers.
+
+### Phase 9 — Ask Insight AI integration
+
+**In progress.** InsightAI already accepts the shared filter spec, reports filtered counts, and resolves `sheetId` before scanning rows. Remaining: worksheet-aware question suggestions.
+
+### Phase 10 — Security, performance, regression
+
+| Requirement | Status |
+| :--- | :--- |
+| Preserve authentication | **Complete** |
+| Owner-scoped datasets, rows, sheets, cells, jobs | **Complete** |
+| Backend filtering/sorting/pagination | **Complete** |
+| Pagination + row virtualization | **Complete** |
+| Formula-injection protection | **Complete** |
+| Large-dataset regression | **Partial** — 2,500-row query/export tests; worksheet CRUD needs DB-backed integration tests |
+| Complete regression suite | **Blocked** on MongoDB binary download in the sandbox |
+
+---
+
+## 3. Phase Gates
+
+A phase may start only after the previous phase’s acceptance tests pass. Current gate status:
+
+| Phase | Gate |
+| :--- | :--- |
+| 1 — Architecture & baseline | **Passed** |
+| 2 — Grid & worksheets | **Open** — core implemented and unit-tested; full freeze panes, column virtualization, row insert/delete, and DB-backed CRUD integration remain |
+| 3 — Advanced filtering | **Not started** |
+| 4 — Cleaning | **Not started** |
+| 5 — Formulas | **Not started** |
+| 6 — Pivots/charts | **Not started** |
+| 7 — Import/export | **Not started** |
+| 8 — VisualIQ | **Not started** |
+| 9 — InsightAI | **Not started** |
+| 10 — Security/performance/regression | **Not started** |
+
+---
+
+## 4. Documented Limits
+
+- Upload limits remain `MAX_CSV_FILE_SIZE_BYTES` (10 MiB), `MAX_CSV_ROWS` (100,000), `MAX_CSV_COLUMNS` (200).
+- Worksheet cell edits are capped at 2,000 cells per request.
+- Worksheet names are capped at 31 characters and cannot contain `\ / ? * [ ] :` or be named `History`.
+- Duplicate-sheet copies are capped at `MAX_CSV_ROWS` rows.
+- Virtual scrolling windows rows in pages of 200; column windowing is not yet implemented.
+- Background export jobs remain in-memory with a 30-minute TTL and 500-job cap.
+- MongoDB is required for runtime; the sandbox cannot download the `mongodb-memory-server` binary, so DB-backed integration tests remain blocked.

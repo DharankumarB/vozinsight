@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
   ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis,
@@ -112,6 +112,8 @@ function reportValue(value) {
 
 export default function VisualIqDashboard() {
   const { datasetId } = useParams();
+  const [searchParams] = useSearchParams();
+  const sheetId = searchParams.get('sheetId') || null;
   const [dashboard, setDashboard] = useState(null);
   const [dashboardDatasetId, setDashboardDatasetId] = useState(null);
   const [options, setOptions] = useState({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '' });
@@ -152,13 +154,13 @@ export default function VisualIqDashboard() {
   useEffect(() => {
     let cancelled = false;
     setColumnsError('');
-    fetchDatasetColumns(datasetId)
+    fetchDatasetColumns(datasetId, sheetId)
       .then((nextColumns) => { if (!cancelled) setColumns(nextColumns); })
       .catch((requestError) => {
         if (!cancelled) setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
       });
     return () => { cancelled = true; };
-  }, [datasetId]);
+  }, [datasetId, sheetId]);
 
   useEffect(() => {
     if (!recordSearch.trim()) {
@@ -176,6 +178,7 @@ export default function VisualIqDashboard() {
     const timer = window.setTimeout(async () => {
       try {
         const params = { page: recordPage, limit: 20, search: recordSearch.trim() };
+        if (sheetId) params.sheetId = sheetId;
         const serializedFilters = filtersToQuery(filters);
         if (serializedFilters) params.filters = serializedFilters;
         const { data } = await api.get(`/datasets/${datasetId}/rows`, {
@@ -196,7 +199,7 @@ export default function VisualIqDashboard() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [datasetId, recordSearch, recordPage, filters]);
+  }, [datasetId, sheetId, recordSearch, recordPage, filters]);
 
   const fetchDashboard = useCallback(async (signal) => {
     const params = {};
@@ -205,9 +208,10 @@ export default function VisualIqDashboard() {
     });
     const serializedFilters = filtersToQuery(filters);
     if (serializedFilters) params.filters = serializedFilters;
+    if (sheetId) params.sheetId = sheetId;
     const response = await api.get(`/datasets/${datasetId}/dashboard`, { params, signal, timeout: 60000 });
     return response.data.data;
-  }, [datasetId, options, filters]);
+  }, [datasetId, sheetId, options, filters]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -352,6 +356,7 @@ export default function VisualIqDashboard() {
             sort={[]}
             columns={data.dataset.columns || []}
             selectedRowIds={activeSelectedRecord ? [activeSelectedRecord.id] : []}
+            sheetId={sheetId}
           />
           <button className="secondary-button" type="button" disabled={loading} onClick={() => setRefreshVersion((value) => value + 1)}>
             {loading ? 'Refreshing…' : 'Refresh'}

@@ -12,7 +12,7 @@
 ## 2. Actual Test Results
 
 ### Backend (`npm run test --workspace @vozinsight/server`)
-- **Status:** **PARTIAL** — 71 passed, 51 failed. Every failure is caused by `mongodb-memory-server` being unable to download its MongoDB binary in the sandbox (TLS disconnect / `ECONNRESET`); no local `mongod` is installed. The 71 passing tests are the suites that do not require MongoDB.
+- **Status:** **PARTIAL** — 85 passed, 51 failed. Every failure is caused by `mongodb-memory-server` being unable to download its MongoDB binary in the sandbox (TLS disconnect / `ECONNRESET`); no local `mongod` is installed. The 85 passing tests are the suites that do not require MongoDB.
 - **Duration:** ~30s (the Mongo download attempts dominate the runtime)
 - **Coverage Areas Verified:**
   - **Authentication & Security (`auth.test.js`, `auth.rateLimit.test.js`, `env.test.js`):** Registration, email normalization, HttpOnly cookie issuance, duplicate email rejection, password strength validation, login/logout, `/api/auth/me`, cross-origin rejection, IP rate limiting, and `JWT_SECRET`/`MONGODB_URI` startup validation.
@@ -24,11 +24,16 @@
   - **Filtering engine (`filterEngine.test.js`, 12 tests):** Operator coverage per detected type, text/number/date/boolean comparisons, blanks and invalid values, `in`/`notIn`, AND/OR combinations, multi-column numeric/date/text sorting with blanks last, duplicate-value matching, and filter/sort spec parsing and validation.
   - **Query layer (`datasetQuery.service.test.js`, 9 tests):** Owner scoping, unfiltered pagination, filter-before-pagination, AND/OR results, numeric/date/alphabetical sorting, multi-column sort plus legacy search, streaming export order, searchable unique-value facets, and a 2,500-row dataset exercising filtered pagination and sorted streaming.
   - **Export writers (`exportWriters.test.js`, 3 tests):** CSV dates/formula escaping, XLSX number/date/boolean/text cell types, and PDF document validity.
-  - **Background exports (`exportJob.test.js`, 7 tests):** Filtered CSV/XLSX/PDF exports, selected-record and visible-page scopes, complete-dataset scope ignoring filters, cross-owner export rejection, and failed-job reporting.
+  - **Background exports (`exportJob.test.js`, 9 tests):** Filtered CSV/XLSX/PDF exports, selected-record and visible-page scopes, complete-dataset scope ignoring filters, cross-owner export rejection, failed-job reporting, worksheet-scoped export contents, and rejection of a foreign worksheet.
+  - **Worksheet engine (`sheet.service.test.js`, 4 tests):** Excel-compatible worksheet-name rules (length, illegal characters, reserved names), typed cell-value normalization, default-sheet creation, sheet CRUD, layout updates, and cell edits through the fake-model harness.
+  - **Worksheet-scoped queries (`sheetQuery.test.js`, 8 tests):** `resolveSheetFilter` default/non-default/foreign/malformed cases, worksheet-aware context resolution, paginated row scoping, filtered counting, streaming, and filtering inside a worksheet.
 
 ### Frontend (`npm run test --workspace @vozinsight/client`)
-- **Status:** **PASS** — 41 tests across 11 files.
-- **New coverage (`components/filterEngine.test.js`, 8 tests):** Query serialization, empty-spec handling, per-column condition lookup, default operators per type, operator coverage, human-readable condition descriptions, sort cycling, and client-side spec validation.
+- **Status:** **PASS** — 55 tests across 14 files.
+- **Filtering coverage (`components/filterEngine.test.js`, 8 tests):** Query serialization, empty-spec handling, per-column condition lookup, default operators per type, operator coverage, human-readable condition descriptions, sort cycling, and client-side spec validation.
+- **Spreadsheet engine coverage (`components/spreadsheet/spreadsheetEngine.test.js`, 7 tests):** Column labels/indexes, TSV clipboard round-trips, typed values, selection normalization/clamping, find matches, replace updates, multi-cell paste, and selection movement.
+- **Spreadsheet grid coverage (`components/spreadsheet/SpreadsheetGrid.test.jsx`, 4 tests):** Real row/header rendering, inline cell edit commit, keyboard navigation, and hidden row/column rendering.
+- **Spreadsheet page coverage (`pages/Spreadsheet.test.jsx`, 3 tests):** Worksheet loading, stored row rendering, new-worksheet creation, and error handling.
 
 ### Production Build (`npm run build`)
 - **Status:** **PASS** — client bundle builds successfully (largest chunk `VisualIqDashboard` ≈ 472 kB minified).

@@ -1,6 +1,7 @@
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { parseDateValue } from '../utils/date.js';
+import { resolveSheetFilter } from './datasetQuery.service.js';
 import {
   createFilterPredicate,
   describeFilterSpec,
@@ -187,11 +188,14 @@ function validateSelection(dataset, query) {
   };
 }
 
-export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, filters = null }) {
+export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, filters = null, sheetId = null }) {
   const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
     .select('name originalFileName rowCount columns status healthScore profiledAt columnMetadata')
     .lean();
   if (!dataset) return null;
+
+  const sheetFilter = await resolveSheetFilter({ ownerId, datasetId: dataset._id, sheetId });
+  if (!sheetFilter) return null;
   if (!dataset.profiledAt || !Array.isArray(dataset.columnMetadata)) {
     throw requestError('Dataset profile is unavailable. Run profiling before opening VisualIQ.', 409);
   }
@@ -222,7 +226,7 @@ export async function buildVisualIqDashboard({ ownerId, datasetId, query = {}, f
   const scatterPoints = [];
   const scatterStride = Math.max(1, Math.ceil(dataset.rowCount / 200));
 
-  const rowCursor = DatasetRow.find({ datasetId: dataset._id })
+  const rowCursor = DatasetRow.find({ datasetId: dataset._id, ...sheetFilter })
     .select('rowData')
     .sort({ rowIndex: 1 })
     .lean()

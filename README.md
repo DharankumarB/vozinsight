@@ -28,6 +28,7 @@ VOZINSIGHT provides an end-to-end, owner-scoped analytics workflow:
 
 - **Account Management:** Registration, login, session persistence (`/api/auth/me`), and logout.
 - **Dataset Explorer:** Paginated dataset list (10 per page), debounced name search, sorting (`createdAt` / `name`), paginated row preview (20 per page), per-column filters, Excel-style value pickers, multi-condition AND/OR filters, multi-column sorting, and a column-selection menu.
+- **Spreadsheet Workspace:** Multi-worksheet grid with cell selection, editing, copy/paste, keyboard navigation, row/column resizing, hide/unhide, freeze, find/replace, undo/redo, sticky headers, row virtualization, and persisted layout — backed by the same dataset query engine.
 - **Export Menu:** Filtered records, selected records, complete dataset, current visible table, and professional PDF reports in CSV, XLSX, and PDF, with live progress and background processing for large datasets.
 - **DataCore Profiling:** Column-level statistics (min, max, mean, median, standard deviation, IQR outliers, distributions, unique count, and category frequencies), quality issues, and saved findings.
 - **VisualIQ Analytics:** Dynamic metric, category, and date selectors; KPI cards; Bar, Line, Pie, Histogram, category-comparison, and paired-numeric Scatter charts when applicable.
@@ -75,7 +76,7 @@ See [docs/architecture.md](docs/architecture.md) for the full architecture expla
 vozinsight/
 ├── client/                     # React + Vite frontend workspace
 │   ├── src/
-│   │   ├── components/         # ProtectedRoute, PublicOnlyRoute, FilterBar, ColumnFilterMenu, ExportMenu, shared filterEngine
+│   │   ├── components/         # ProtectedRoute, PublicOnlyRoute, FilterBar, ColumnFilterMenu, ExportMenu, spreadsheet/ (grid + engine), shared filterEngine
 │   │   ├── context/            # AuthContext
 │   │   ├── layouts/            # AuthLayout, DashboardLayout
 │   │   ├── pages/              # Login, Register, Dashboard, DatasetProfile, VisualIqDashboard, AskDataset, DatasetReport
@@ -86,7 +87,7 @@ vozinsight/
 │   │   ├── config/             # env.js, healthScore.js
 │   │   ├── controllers/        # auth, dataset, profiling, visualiq, analysis, export
 │   │   ├── middleware/         # auth, error, requireAllowedOrigin
-│   │   ├── models/             # User, Dataset, DatasetRow
+│   │   ├── models/             # User, Dataset, DatasetRow, DatasetSheet
 │   │   ├── routes/             # auth.routes.js, dataset.routes.js
 │   │   ├── services/           # filterEngine, datasetQuery, export service/writers/jobs, profiling, visualiq, questionMatcher, analysisService, csvExport, etc.
 │   │   ├── utils/              # auth.js, dataset.constants.js
@@ -118,6 +119,7 @@ All endpoints are prefixed with `/api` (plus `/api/health`). See [docs/api-docum
 - **Health:** `GET /api/health`
 - **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
 - **Datasets:** `POST /api/datasets/workbook-sheets`, `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/:datasetId`, `GET /api/datasets/:datasetId/rows`, `GET /api/datasets/:datasetId/columns`, `GET /api/datasets/:datasetId/columns/:column/values`, `DELETE /api/datasets/:datasetId`
+- **Worksheets:** `GET /api/datasets/:datasetId/sheets`, `POST /api/datasets/:datasetId/sheets`, `PATCH /api/datasets/:datasetId/sheets/:sheetId`, `POST /api/datasets/:datasetId/sheets/:sheetId/duplicate`, `PATCH /api/datasets/:datasetId/sheets/:sheetId/layout`, `PATCH /api/datasets/:datasetId/sheets/:sheetId/cells`, `DELETE /api/datasets/:datasetId/sheets/:sheetId`
 - **Profiling:** `GET /api/datasets/:datasetId/profile`, `GET /api/datasets/:datasetId/quality`, `POST /api/datasets/:datasetId/profile`
 - **VisualIQ:** `GET /api/datasets/:datasetId/dashboard`
 - **InsightAI:** `POST /api/datasets/:datasetId/ask`
@@ -258,6 +260,8 @@ See [docs/testing.md](docs/testing.md) for the full test breakdown and actual ob
 - **Date & Number Parsing:** Numeric detection does not infer currency symbols or locale-specific separators; ambiguous slash dates (`MM/DD/YYYY` vs `DD/MM/YYYY`) default to month-first when both components are $\le 12$.
 - **Value Facet Caps:** Excel-style value pickers scan up to 5,000 distinct values per column and page through 200 at a time; the category filter in VisualIQ remains capped at 100 distinct values.
 - **Export Job Lifetime:** Background export jobs and their temporary files live in the API process and expire after 30 minutes (500 jobs maximum). Restarting the API discards pending jobs.
+- **Spreadsheet Scope:** The spreadsheet workspace currently exports and analyzes the default worksheet; worksheet-aware exports, VisualIQ, and InsightAI remain on the Phase 8–9 roadmap. Full freeze panes and column virtualization are also pending.
+- **Phase Status:** Phase 1 (architecture + regression baseline) is complete and Phase 2 (spreadsheet grid + worksheets) is implemented with core unit/component tests. Live MongoDB CRUD integration, full freeze panes, column virtualization, and row insert/delete remain open. See [`docs/excel-parity.md`](docs/excel-parity.md).
 - **Deterministic InsightAI:** Supports structured analytical patterns only; does not answer open-ended generative queries.
 
 ---

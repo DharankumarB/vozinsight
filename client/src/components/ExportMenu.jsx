@@ -25,6 +25,7 @@ export default function ExportMenu({
   selectedRowIds = [],
   disabled = false,
   label = 'Export',
+  sheetId = null,
 }) {
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState('filtered');
@@ -68,6 +69,7 @@ export default function ExportMenu({
         rowIds: selectedRowIds,
         page: visiblePage?.page,
         limit: visiblePage?.limit,
+        sheetId,
       }, {
         signal: controller.signal,
         onProgress: (next) => setJob(next),

@@ -24,6 +24,7 @@ const exportQuerySchema = z.object({
   rowIds: z.string().max(40000).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(1000).default(1000),
+  sheetId: z.string().max(50).optional(),
 }).strict()
   .refine((query) => (!query.startDate && !query.endDate) || Boolean(query.dateColumn), {
     message: 'Select a date column when filtering the export.',
@@ -56,6 +57,7 @@ export async function exportDataset(request, response) {
   const context = await loadQueryContext({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
+    sheetId: parsed.data.sheetId,
   });
   if (!context) throw notFoundError();
 

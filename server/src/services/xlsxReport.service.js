@@ -81,8 +81,8 @@ function buildQualityFollowUps(summary, columns) {
   return followUps;
 }
 
-export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, filters = null, output }) {
-  const queryContext = await loadQueryContext({ ownerId, datasetId });
+export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, filters = null, output, sheetId = null }) {
+  const queryContext = await loadQueryContext({ ownerId, datasetId, sheetId });
   if (!queryContext) return false;
   const dataset = queryContext.dataset;
   const filterSpec = validateFilterSpecForDataset(
@@ -96,9 +96,9 @@ export async function streamXlsxAnalysisReport({ ownerId, datasetId, query, filt
     error.statusCode = 409;
     throw error;
   }
-  const dashboard = await buildVisualIqDashboard({ ownerId, datasetId, query, filters: filterSpec });
+  const dashboard = await buildVisualIqDashboard({ ownerId, datasetId, query, filters: filterSpec, sheetId });
   const insights = await Promise.all(insightQuestions(dashboard)
-    .map((question) => answerDatasetQuestion({ ownerId, datasetId, question })));
+    .map((question) => answerDatasetQuestion({ ownerId, datasetId, question, sheetId })));
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'VOZINSIGHT';
   workbook.created = new Date();

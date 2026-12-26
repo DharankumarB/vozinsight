@@ -10,6 +10,7 @@ const questionSchema = z.object({
     result: z.unknown().optional(),
   }).strict()).max(10).optional(),
   filters: z.unknown().optional(),
+  sheetId: z.string().max(50).optional(),
 }).strict();
 
 function validationError(error) {
@@ -37,6 +38,7 @@ export async function askDatasetQuestion(request, response) {
     question: parsed.data.question,
     context: parsed.data.context || [],
     filters: parseFilterSpec(parsed.data.filters),
+    sheetId: parsed.data.sheetId,
   });
   if (!data) throw notFoundError();
 
