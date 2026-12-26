@@ -8,11 +8,19 @@ import {
   deleteOwnedDataset,
   getOwnedDataset,
   getOwnedDatasetRow,
+  listColumnValues,
+  listDatasetColumns,
   listWorkbookSheets,
   listDatasetRows,
   listOwnedDatasets,
   uploadDataset,
 } from '../controllers/dataset.controller.js';
+import {
+  createDatasetExport,
+  deleteDatasetExportJob,
+  downloadDatasetExportJob,
+  getDatasetExportJob,
+} from '../controllers/exportJob.controller.js';
 import {
   getDatasetProfile,
   getDatasetQuality,
@@ -117,6 +125,12 @@ router.post('/', requireAllowedOrigin, requireAuth, uploadLimiter, upload.single
 router.get('/', requireAuth, listOwnedDatasets);
 router.post('/:datasetId/ask', requireAllowedOrigin, requireAuth, questionLimiter, askDatasetQuestion);
 router.get('/:datasetId/export', requireAuth, exportLimiter, exportDataset);
+router.post('/:datasetId/exports', requireAllowedOrigin, requireAuth, exportLimiter, createDatasetExport);
+router.get('/:datasetId/exports/:jobId', requireAuth, getDatasetExportJob);
+router.get('/:datasetId/exports/:jobId/download', requireAuth, exportLimiter, downloadDatasetExportJob);
+router.delete('/:datasetId/exports/:jobId', requireAllowedOrigin, requireAuth, deleteDatasetExportJob);
+router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
+router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);
 router.get('/:datasetId/report.xlsx', requireAuth, exportLimiter, exportAnalysisWorkbook);
 router.get('/:datasetId/profile', requireAuth, getDatasetProfile);
 router.get('/:datasetId/quality', requireAuth, getDatasetQuality);

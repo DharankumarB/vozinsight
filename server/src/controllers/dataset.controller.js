@@ -5,10 +5,22 @@ import {
   deleteDataset,
   getDataset,
   getDatasetRow,
-  getDatasetRows,
   getWorkbookSheets,
   listDatasets,
 } from '../services/dataset.service.js';
+import {
+  getColumnMetadata,
+  getColumnValueFacets,
+  loadQueryContext,
+  queryDatasetRowsPage,
+} from '../services/datasetQuery.service.js';
+import {
+  describeFilterSpec,
+  isFilterSpecActive,
+  parseFilterSpec,
+  parseSortSpec,
+  validateFilterSpecForDataset,
+} from '../services/filterEngine.js';
 import { buildQuestionSuggestions } from '../services/questionMatcher.js';
 
 const nameSchema = z.object({
@@ -26,6 +38,15 @@ const rowQuerySchema = paginationSchema.extend({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(300).default(''),
   q: z.string().trim().max(300).optional(),
+  filters: z.string().max(20000).optional(),
+  sort: z.string().max(4000).optional(),
+});
+
+const columnValuesSchema = z.object({
+  q: z.string().trim().max(300).default(''),
+  offset: z.coerce.number().int().min(0).max(100000).default(0),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  filters: z.string().max(20000).optional(),
 });
 
 const datasetListSchema = paginationSchema.extend({
@@ -84,14 +105,76 @@ export async function listDatasetRows(request, response) {
   const paginationResult = rowQuerySchema.safeParse(request.query);
   if (!paginationResult.success) throw validationError(paginationResult.error);
 
-  const result = await getDatasetRows({
+  const context = await loadQueryContext({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
-    ...paginationResult.data,
-    search: paginationResult.data.search || paginationResult.data.q || '',
   });
-  if (!result) throw notFoundError();
-  response.json({ success: true, ...result });
+  if (!context) throw notFoundError();
+
+  const spec = validateFilterSpecForDataset(
+    parseFilterSpec(paginationResult.data.filters),
+    context.columnTypes,
+  );
+  const sort = parseSortSpec(paginationResult.data.sort, context.dataset.columns);
+  const search = paginationResult.data.search || paginationResult.data.q || '';
+
+  const result = await queryDatasetRowsPage({
+    context,
+    spec,
+    search,
+    sort,
+    page: paginationResult.data.page,
+    limit: paginationResult.data.limit,
+  });
+  response.json({
+    success: true,
+    ...result,
+    filters: {
+      spec,
+      summary: describeFilterSpec(spec, context.columnTypes),
+      active: isFilterSpecActive(spec),
+      totalRows: context.dataset.rowCount,
+      filteredRows: result.pagination.total,
+    },
+  });
+}
+
+export async function listDatasetColumns(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
+  const context = await loadQueryContext({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+  });
+  if (!context) throw notFoundError();
+  response.json({
+    success: true,
+    columns: getColumnMetadata(context),
+    rowCount: context.dataset.rowCount,
+  });
+}
+
+export async function listColumnValues(request, response) {
+  if (!mongoose.isValidObjectId(request.params.datasetId)) throw notFoundError();
+  const parsed = columnValuesSchema.safeParse(request.query);
+  if (!parsed.success) throw validationError(parsed.error);
+  const context = await loadQueryContext({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+  });
+  if (!context) throw notFoundError();
+  const spec = validateFilterSpecForDataset(
+    parseFilterSpec(parsed.data.filters),
+    context.columnTypes,
+  );
+  const facets = await getColumnValueFacets({
+    context,
+    column: decodeURIComponent(request.params.column),
+    search: parsed.data.q,
+    offset: parsed.data.offset,
+    limit: parsed.data.limit,
+    spec,
+  });
+  response.json({ success: true, ...facets });
 }
 
 export async function getOwnedDatasetRow(request, response) {

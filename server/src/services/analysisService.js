@@ -1,6 +1,12 @@
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import { matchQuestion } from './questionMatcher.js';
+import {
+  createFilterPredicate,
+  isFilterSpecActive,
+  validateFilterSpecForDataset,
+} from './filterEngine.js';
+import { loadQueryContext } from './datasetQuery.service.js';
 
 const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
@@ -438,22 +444,51 @@ export async function calculateAnalysis({ question, intent, rows }) {
   };
 }
 
-export async function answerDatasetQuestion({ ownerId, datasetId, question, context = [] }) {
-  const dataset = await Dataset.findOne({ _id: datasetId, ownerId })
-    .select('name columns rowCount profiledAt columnMetadata')
-    .lean();
-  if (!dataset) return null;
+export async function answerDatasetQuestion({ ownerId, datasetId, question, context = [], filters = null }) {
+  const queryContext = await loadQueryContext({ ownerId, datasetId });
+  if (!queryContext) return null;
+  const dataset = queryContext.dataset;
   if (!dataset.profiledAt || !Array.isArray(dataset.columnMetadata)) {
     const error = new Error('Dataset profile is unavailable. Run profiling before asking questions.');
     error.statusCode = 409;
     throw error;
   }
 
+  const spec = validateFilterSpecForDataset(
+    filters || { logic: 'and', conditions: [] },
+    queryContext.columnTypes,
+  );
+  const predicate = createFilterPredicate({ columnTypes: queryContext.columnTypes, spec });
+  const filtered = isFilterSpecActive(spec);
   const intent = matchQuestion(question, dataset, context);
-  const rows = DatasetRow.find({ datasetId: dataset._id })
+  const cursor = DatasetRow.find({ datasetId: dataset._id })
     .select('rowData')
     .sort({ rowIndex: 1 })
     .lean()
     .cursor();
-  return calculateAnalysis({ question, intent, rows });
+  let filteredOut = 0;
+  const rows = {
+    model: cursor.model,
+    async *[Symbol.asyncIterator]() {
+      for await (const document of cursor) {
+        if (filtered && !predicate(document.rowData || {})) {
+          filteredOut += 1;
+          continue;
+        }
+        yield document;
+      }
+    },
+  };
+  const result = await calculateAnalysis({ question, intent, rows });
+  if (filtered) {
+    result.calculation.filtered = true;
+    result.calculation.filteredOutCount = filteredOut;
+    result.calculation.totalRowsScanned = result.rowCount + filteredOut;
+    result.scope = {
+      filtered: true,
+      includedRows: result.rowCount,
+      filteredOutCount: filteredOut,
+    };
+  }
+  return result;
 }

@@ -5,6 +5,10 @@ import {
   ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import api from '../services/api.js';
+import { fetchDatasetColumns } from '../services/filterApi.js';
+import { createEmptyFilterSpec, filtersToQuery } from '../components/filterEngine.js';
+import FilterBar from '../components/FilterBar.jsx';
+import ExportMenu from '../components/ExportMenu.jsx';
 
 const chartColors = ['#d6bd67', '#a88dc2', '#8eaa78', '#d28f73', '#7ca8b5', '#bc9ba9', '#c4a765', '#8795bb', '#a0a0a0', '#756e7e'];
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -122,6 +126,9 @@ export default function VisualIqDashboard() {
   const [recordError, setRecordError] = useState('');
   const [recordPage, setRecordPage] = useState(1);
   const [selectionLoading, setSelectionLoading] = useState(false);
+  const [columns, setColumns] = useState([]);
+  const [columnsError, setColumnsError] = useState('');
+  const [filters, setFilters] = useState(createEmptyFilterSpec());
   const selectionRequestId = useRef(0);
   const activeDatasetId = useRef(datasetId);
 
@@ -138,7 +145,19 @@ export default function VisualIqDashboard() {
     setRecordError('');
     if (datasetChanged) {
       setOptions({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '' });
+      setFilters(createEmptyFilterSpec());
     }
+  }, [datasetId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setColumnsError('');
+    fetchDatasetColumns(datasetId)
+      .then((nextColumns) => { if (!cancelled) setColumns(nextColumns); })
+      .catch((requestError) => {
+        if (!cancelled) setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
+      });
+    return () => { cancelled = true; };
   }, [datasetId]);
 
   useEffect(() => {
@@ -156,8 +175,11 @@ export default function VisualIqDashboard() {
     setRecordPagination({ total: 0, pages: 0 });
     const timer = window.setTimeout(async () => {
       try {
+        const params = { page: recordPage, limit: 20, search: recordSearch.trim() };
+        const serializedFilters = filtersToQuery(filters);
+        if (serializedFilters) params.filters = serializedFilters;
         const { data } = await api.get(`/datasets/${datasetId}/rows`, {
-          params: { page: recordPage, limit: 20, search: recordSearch.trim() },
+          params,
           signal: controller.signal,
         });
         setRecordResults(data.rows || []);
@@ -174,16 +196,18 @@ export default function VisualIqDashboard() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [datasetId, recordSearch, recordPage]);
+  }, [datasetId, recordSearch, recordPage, filters]);
 
   const fetchDashboard = useCallback(async (signal) => {
     const params = {};
     ['metric', 'category', 'dateColumn', 'period', 'filterValue'].forEach((key) => {
       if (options[key]) params[key] = options[key];
     });
+    const serializedFilters = filtersToQuery(filters);
+    if (serializedFilters) params.filters = serializedFilters;
     const response = await api.get(`/datasets/${datasetId}/dashboard`, { params, signal, timeout: 60000 });
     return response.data.data;
-  }, [datasetId, options]);
+  }, [datasetId, options, filters]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -322,6 +346,13 @@ export default function VisualIqDashboard() {
         <div className="visualiq-heading-actions">
           <Link className="secondary-button" to={`/datasets/${datasetId}/ask`}>Ask InsightAI</Link>
           <Link className="secondary-button" to={`/datasets/${datasetId}/report`}>Report</Link>
+          <ExportMenu
+            datasetId={datasetId}
+            filters={filters}
+            sort={[]}
+            columns={data.dataset.columns || []}
+            selectedRowIds={activeSelectedRecord ? [activeSelectedRecord.id] : []}
+          />
           <button className="secondary-button" type="button" disabled={loading} onClick={() => setRefreshVersion((value) => value + 1)}>
             {loading ? 'Refreshing…' : 'Refresh'}
           </button>
@@ -401,6 +432,14 @@ export default function VisualIqDashboard() {
         )}
       </section>
 
+      <FilterBar
+        columns={columns}
+        filters={filters}
+        onChange={(next) => setFilters(next)}
+        onClear={() => setFilters(createEmptyFilterSpec())}
+      />
+      {columnsError && <p className="visualiq-inline-error" role="alert">{columnsError}</p>}
+
       <section className="visualiq-controls" aria-label="Dashboard controls">
         <SelectControl label="Numeric metric" value={effectiveMetric} options={selected.metricOptions || []} noneLabel="No metric" onChange={(value) => updateOption('metric', value)} />
         <SelectControl label="Category" value={effectiveCategory} options={selected.categoryOptions || []} noneLabel="No category" onChange={(value) => updateOption('category', value)} />
@@ -435,9 +474,49 @@ export default function VisualIqDashboard() {
         </div>
       )}
 
+      {data.scope && (
+        <section className={`visualiq-scope-banner${data.scope.filtered ? ' filtered' : ''}`} aria-label="Statistics scope">
+          <div>
+            <span className="eyebrow">{data.scope.filtered ? 'FILTERED VIEW' : 'COMPLETE DATASET'}</span>
+            <strong>{data.scope.filteredRows.toLocaleString()} of {data.scope.totalRows.toLocaleString()} rows included</strong>
+            <p>{data.scope.filterSummary?.length
+              ? data.scope.filterSummary.join(' · ')
+              : 'All stored rows are included in these statistics.'}</p>
+          </div>
+          {data.scope.filtered && (
+            <button type="button" className="secondary-button" onClick={() => { setFilters(createEmptyFilterSpec()); updateOption('filterValue', ''); }}>
+              Clear filters
+            </button>
+          )}
+        </section>
+      )}
+
+      {data.statistics && (
+        <section className="profile-section visualiq-stat-compare">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">SCOPE COMPARISON</div><h2>Filtered vs complete statistics</h2></div>
+            <span>{data.statistics.filtered.metricName || 'No metric'}</span>
+          </div>
+          <div className="report-table-scroll">
+            <table className="report-table">
+              <thead><tr><th>Measure</th><th>Filtered view</th><th>Complete dataset</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Rows</th><td>{formatNumber(data.statistics.filtered.rowCount)}</td><td>{formatNumber(data.statistics.complete.rowCount)}</td></tr>
+                <tr><th scope="row">Total</th><td>{formatNumber(data.statistics.filtered.total)}</td><td>{formatNumber(data.statistics.complete.total)}</td></tr>
+                <tr><th scope="row">Average</th><td>{formatNumber(data.statistics.filtered.average)}</td><td>{formatNumber(data.statistics.complete.average)}</td></tr>
+                <tr><th scope="row">Minimum</th><td>{formatNumber(data.statistics.filtered.minimum)}</td><td>{formatNumber(data.statistics.complete.minimum)}</td></tr>
+                <tr><th scope="row">Maximum</th><td>{formatNumber(data.statistics.filtered.maximum)}</td><td>{formatNumber(data.statistics.complete.maximum)}</td></tr>
+                <tr><th scope="row">Valid metric values</th><td>{formatNumber(data.statistics.filtered.validMetricValues)}</td><td>{formatNumber(data.statistics.complete.validMetricValues)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="report-method-note">Filtered statistics are calculated from the rows matching the active filters. Complete-dataset statistics come from the saved profile and do not change with filters.</p>
+        </section>
+      )}
+
       <section className="visualiq-kpis" aria-label="Dataset KPIs">
         <article className="visualiq-kpi"><span>Total · {kpis.metricName || 'No metric'}</span><strong>{formatNumber(kpis.total)}</strong><small>{kpis.metricValueCount?.toLocaleString() || 0} valid metric values</small></article>
-        <article className="visualiq-kpi"><span>Record count</span><strong>{kpis.recordCount.toLocaleString()}</strong><small>of {kpis.totalDatasetRows.toLocaleString()} dataset rows</small></article>
+        <article className="visualiq-kpi"><span>Record count{data.scope?.filtered ? ' · filtered' : ''}</span><strong>{kpis.recordCount.toLocaleString()}</strong><small>{data.scope?.filtered ? 'Matching rows · ' : ''}of {kpis.totalDatasetRows.toLocaleString()} dataset rows</small></article>
         <article className="visualiq-kpi"><span>Average · {kpis.metricName || 'No metric'}</span><strong>{formatNumber(kpis.average)}</strong><small>{kpis.metricValueCount?.toLocaleString() || 0} valid metric values</small></article>
         <article className="visualiq-kpi"><span>Top category</span><strong className="visualiq-kpi-category">{kpis.topCategory?.value ?? '—'}</strong><small>{kpis.topCategory ? `${kpis.topCategory.count.toLocaleString()} records · ${selected.category}` : 'No category values'}</small></article>
       </section>

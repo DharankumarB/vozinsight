@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import api from '../services/api.js';
 import { downloadAnalysisCsv, downloadAnalysisWorkbook, downloadDatasetCsv } from '../services/datasetExport.js';
+import { fetchDatasetColumns } from '../services/filterApi.js';
+import { createEmptyFilterSpec, filtersToQuery, isFilterSpecActive } from '../components/filterEngine.js';
+import FilterBar from '../components/FilterBar.jsx';
+import ExportMenu from '../components/ExportMenu.jsx';
 
 const TREND_PREVIEW_LIMIT = 20;
 
@@ -128,13 +132,33 @@ export default function DatasetReport() {
   const [retryVersion, setRetryVersion] = useState(0);
   const [dateDraft, setDateDraft] = useState({ startDate: '', endDate: '', dateColumn: '' });
   const [dateFilter, setDateFilter] = useState(null);
+  const [columns, setColumns] = useState([]);
+  const [columnsError, setColumnsError] = useState('');
+  const [filters, setFilters] = useState(createEmptyFilterSpec());
+
+  const effectiveFilters = dateFilter
+    ? {
+        logic: 'and',
+        conditions: [
+          ...(filters?.conditions || []),
+          {
+            column: dateFilter.dateColumn,
+            operator: 'between',
+            value: dateFilter.startDate || '0001-01-01',
+            value2: dateFilter.endDate || '9999-12-31',
+          },
+        ],
+      }
+    : filters;
 
   const loadReport = useCallback(async (signal) => {
     const dashboardParams = dateFilter ? {
       ...(dateFilter.startDate ? { startDate: dateFilter.startDate } : {}),
       ...(dateFilter.endDate ? { endDate: dateFilter.endDate } : {}),
       ...(dateFilter.dateColumn ? { dateColumn: dateFilter.dateColumn } : {}),
-    } : undefined;
+    } : {};
+    const serializedFilters = filtersToQuery(filters);
+    if (serializedFilters) dashboardParams.filters = serializedFilters;
     const [datasetResponse, profileResponse, dashboardResponse] = await Promise.all([
       api.get(`/datasets/${datasetId}`, { signal }),
       api.get(`/datasets/${datasetId}/profile`, { signal }),
@@ -145,7 +169,10 @@ export default function DatasetReport() {
     const dashboard = dashboardResponse.data.data;
     const questions = buildInsightQuestions(dashboard);
     const insights = await Promise.all(questions.map(async (question) => {
-      const { data } = await api.post(`/datasets/${datasetId}/ask`, { question }, { signal, timeout: 60000 });
+      const { data } = await api.post(`/datasets/${datasetId}/ask`, {
+        question,
+        ...(isFilterSpecActive(effectiveFilters) ? { filters: effectiveFilters } : {}),
+      }, { signal, timeout: 60000 });
       return data.data;
     }));
 
@@ -156,7 +183,18 @@ export default function DatasetReport() {
       insights,
       generatedAt: new Date().toISOString(),
     };
-  }, [datasetId, dateFilter]);
+  }, [datasetId, dateFilter, filters]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setColumnsError('');
+    fetchDatasetColumns(datasetId)
+      .then((nextColumns) => { if (!cancelled) setColumns(nextColumns); })
+      .catch((requestError) => {
+        if (!cancelled) setColumnsError(requestError.response?.data?.message || 'Could not load column filter options.');
+      });
+    return () => { cancelled = true; };
+  }, [datasetId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -204,7 +242,7 @@ export default function DatasetReport() {
     setExporting(true);
     setExportError('');
     try {
-      await downloadAnalysisWorkbook(datasetId, report.dashboard);
+      await downloadAnalysisWorkbook(datasetId, report.dashboard, effectiveFilters);
     } catch (requestError) {
       setExportError(requestError.response?.data?.message || 'Could not generate the Excel report.');
     } finally {
@@ -263,12 +301,26 @@ export default function DatasetReport() {
               {exporting ? 'Preparing CSV…' : 'Download filtered data CSV'}
             </button>
           )}
+          <ExportMenu
+            datasetId={datasetId}
+            filters={effectiveFilters}
+            sort={[]}
+            columns={dataset.columns || []}
+          />
           <button type="button" className="secondary-button" onClick={() => downloadAnalysisCsv(report)}>Download processed analysis CSV</button>
           <button type="button" className="secondary-button" onClick={handleWorkbookExport} disabled={exporting}>{exporting ? 'Preparing report…' : 'Download Excel report'}</button>
           <button type="button" className="primary-button report-print-button" onClick={() => window.print()}>Print / Save as PDF</button>
         </div>
       </div>
       {exportError && <p className="report-export-error no-print" role="alert">{exportError}</p>}
+
+      <FilterBar
+        columns={columns}
+        filters={filters}
+        onChange={(next) => setFilters(next)}
+        onClear={() => setFilters(createEmptyFilterSpec())}
+      />
+      {columnsError && <p className="report-export-error" role="alert">{columnsError}</p>}
 
       <form className="report-date-controls report-card no-print" onSubmit={applyDateFilter}>
         <div>
@@ -345,6 +397,12 @@ export default function DatasetReport() {
       <section className="report-section">
         <div className="report-section-title"><div className="eyebrow">03 · VISUALIQ ANALYTICS</div><h2>Analytics summary</h2></div>
         <p className="report-method-note">Backend-calculated from actual stored rows. Metric: {dashboard.selectedColumns.metric || 'No eligible numeric metric'}.</p>
+        {dashboard.scope?.filtered && (
+          <div className="report-scope-banner">
+            <strong>Filtered view: {dashboard.scope.filteredRows.toLocaleString()} of {dashboard.scope.totalRows.toLocaleString()} rows</strong>
+            <span>{dashboard.scope.filterSummary?.join(' · ') || 'Date range applied'}</span>
+          </div>
+        )}
         {dashboard.selectedColumns.startDate || dashboard.selectedColumns.endDate ? <p className="report-method-note">Period: {dashboard.selectedColumns.startDate || 'Earliest available'} to {dashboard.selectedColumns.endDate || 'Latest available'} using {dashboard.selectedColumns.dateColumn}. Excluded {dashboard.selectedColumns.dateRangeExcludedCount.toLocaleString()} rows with missing or out-of-range dates.</p> : null}
         <div className="report-overview-grid report-analytics-grid">
           <article className="report-stat"><span>Total {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.total)}</strong></article>
@@ -455,7 +513,7 @@ export default function DatasetReport() {
 
       <section className="report-section report-insights-section">
         <div className="report-section-title"><div className="eyebrow">05 · INSIGHTAI</div><h2>Key insights</h2></div>
-        <p className="report-method-note">These answers use the full dataset and are requested from the existing deterministic question engine. Date filters apply to dashboard metrics and trends; InsightAI does not currently accept date filters.</p>
+        <p className="report-method-note">These answers are requested from the deterministic question engine. Active filters are applied to InsightAI rows before calculation; saved data-quality profiles describe the complete dataset.</p>
         {insights.length ? (
           <div className="report-insights">
             {insights.map((insight, index) => (
