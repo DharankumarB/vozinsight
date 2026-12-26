@@ -5,6 +5,10 @@ inspection, the dependency that gates it, and the verification that closes it.
 
 Status legend: **Open** · **Fixed** · **Verified** · **Blocked**
 
+**Current state:** C1–C4, H1–H3, M1, M3 **Verified** (unit/integration tests green
+against the fake-model harness). M2 **Open**. All MongoDB-backed suites remain
+**Blocked** in this sandbox.
+
 ---
 
 ## 0. Inspection coverage
@@ -30,26 +34,26 @@ Status legend: **Open** · **Fixed** · **Verified** · **Blocked**
 
 | ID | Finding | Evidence | Fix | Depends on |
 | :--- | :--- | :--- | :--- | :--- |
-| **C1** | **Cross-user data exposure (IDOR)** in `updateSheetCells` | `sheet.service.js` final response used `DatasetRow.find({ _id: { $in: rowIds } })` with **no `datasetId` and no `sheetId`**. `rowIds` is built from every user-supplied `rowId`. A caller could pass another user's row IDs and receive their `rowData` in the response. Writes were correctly scoped; the read was not. | Scope the response lookup by `datasetId` + `sheetFilterFor(sheet)`. | — |
-| **C2** | **CSRF exposure on all dataset routes** | Cookie auth uses `sameSite:'none'` in production, but `app.js` mounts `/api/datasets` **without** `requireAllowedOrigin`. State-changing routes (upload, delete, export, ask, profile rerun) were therefore cross-site forgeable. | Mount `requireAllowedOrigin` on `/api/datasets` and remove the now-redundant per-route copies. | — |
-| **C3** | **Worksheet duplication is impossible** | `datasetRowSchema.index({ datasetId: 1, rowIndex: 1 }, { unique: true })`. `duplicateSheet` inserts rows with `rowIndex` restarting at 0 and a new `sheetId`, colliding with the default sheet's rows on `(datasetId, rowIndex)`. | Unique index becomes `{datasetId, sheetId, rowIndex}`; add a migration that drops the old index and creates the new one. | — |
-| **C4** | **Dataset deletion orphans worksheets** | `deleteDataset` deleted only `DatasetRow` and `Dataset`; `DatasetSheet` documents survived with no owning dataset. | Delete sheets in the same operation; make cleanup idempotent. | — |
+| **C1** | **Cross-user data exposure (IDOR)** in `updateSheetCells` — **Verified** | `sheet.service.js` final response used `DatasetRow.find({ _id: { $in: rowIds } })` with **no `datasetId` and no `sheetId`**. `rowIds` is built from every user-supplied `rowId`. A caller could pass another user's row IDs and receive their `rowData` in the response. Writes were correctly scoped; the read was not. | Scope the response lookup by `datasetId` + `sheetFilterFor(sheet)`. | — |
+| **C2** | **CSRF exposure on all dataset routes** — **Verified** | Cookie auth uses `sameSite:'none'` in production, but `app.js` mounts `/api/datasets` **without** `requireAllowedOrigin`. State-changing routes (upload, delete, export, ask, profile rerun) were therefore cross-site forgeable. | Mount `requireAllowedOrigin` on `/api/datasets` and remove the now-redundant per-route copies. | — |
+| **C3** | **Worksheet duplication is impossible** — **Verified** | `datasetRowSchema.index({ datasetId: 1, rowIndex: 1 }, { unique: true })`. `duplicateSheet` inserts rows with `rowIndex` restarting at 0 and a new `sheetId`, colliding with the default sheet's rows on `(datasetId, rowIndex)`. | Unique index becomes `{datasetId, sheetId, rowIndex}`; add a migration that drops the old index and creates the new one. | — |
+| **C4** | **Dataset deletion orphans worksheets** — **Verified** | `deleteDataset` deleted only `DatasetRow` and `Dataset`; `DatasetSheet` documents survived with no owning dataset. | Delete sheets in the same operation; make cleanup idempotent. | — |
 
 ### HIGH
 
 | ID | Finding | Evidence | Fix | Depends on |
 | :--- | :--- | :--- | :--- | :--- |
-| **H1** | **Identifiers corrupted on edit** | `normalizeCellValue` converted any numeric-looking string to `Number`. `001234 → 1234`, `987654321012 → 987654321012` (precision-safe but re-typed), `1e5 → 100000`, `TRUE → true`. Column type was never consulted. | Type-aware coercion using the column's profiled type; identifiers stay strings. | C3 |
-| **H2** | **Legacy row search ignores worksheets and is unbounded** | `getDatasetRows` filtered only by `datasetId`, mixing every worksheet, and `search` had no result cap. | Scope to the default worksheet and cap search results. | C3 |
-| **H3** | **Profile never invalidated after edits** | `updateSheetCells` wrote cells without touching `profiledAt`/`columnMetadata`, so Data Health Score and column stats went stale immediately after any edit. | Mark the dataset profile stale on write; recompute lazily. | H1 |
+| **H1** | **Identifiers corrupted on edit** — **Verified** | `normalizeCellValue` converted any numeric-looking string to `Number`. `001234 → 1234`, `987654321012 → 987654321012` (precision-safe but re-typed), `1e5 → 100000`, `TRUE → true`. Column type was never consulted. | Type-aware coercion using the column's profiled type; identifiers stay strings. | C3 |
+| **H2** | **Legacy row search ignores worksheets and is unbounded** — **Verified** | `getDatasetRows` filtered only by `datasetId`, mixing every worksheet, and `search` had no result cap. | Scope to the default worksheet and cap search results. | C3 |
+| **H3** | **Profile never invalidated after edits** — **Verified** | `updateSheetCells` wrote cells without touching `profiledAt`/`columnMetadata`, so Data Health Score and column stats went stale immediately after any edit. | Mark the dataset profile stale on write; recompute lazily. | H1 |
 
 ### MEDIUM
 
 | ID | Finding | Evidence | Fix | Depends on |
 | :--- | :--- | :--- | :--- | :--- |
-| **M1** | **Export jobs are in-memory** | `exportJob.store.js` uses a module-level `Map`; jobs and their files are lost on restart and not shared across instances. | MongoDB-backed job records with the same public API. | C4 |
-| **M2** | **Filtering loads all matching rows into Node** | `collectRowRefs` streams every matching row to build sort refs before paginating. | Push simple predicates/sorts to MongoDB; keep in-memory path only where type-aware comparison is required. | H2 |
-| **M3** | **Ambiguous dates guessed** | `utils/date.js` accepts multiple formats without an explicit locale. | Explicit per-dataset date-format setting; refuse ambiguity. | H1 |
+| **M1** | **Export jobs are in-memory** — **Verified** | `exportJob.store.js` uses a module-level `Map`; jobs and their files are lost on restart and not shared across instances. | MongoDB-backed job records with the same public API. | C4 |
+| **M2** | **Filtering loads all matching rows into Node** — **Open** | `collectRowRefs` streams every matching row to build sort refs before paginating. | Push simple predicates/sorts to MongoDB; keep in-memory path only where type-aware comparison is required. | H2 |
+| **M3** | **Ambiguous dates had no configuration** | `parseDateValue` already refused to guess, but no dataset-level setting existed to express intent. | Added `dateFormat` (auto \| day-first \| month-first), threaded through filtering, sorting, display and VisualIQ. — **Verified** | H1 |
 
 ---
 
