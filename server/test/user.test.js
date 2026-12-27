@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
+import { describeMongo, startMongo, stopMongo } from './helpers/mongoTestServer.js';
 import app from '../src/app.js';
 import User from '../src/models/User.js';
 
@@ -12,8 +12,9 @@ process.env.JWT_SECRET = 'test-only-secret-that-is-long-enough-123456';
 let mongo;
 
 before(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  mongo = await startMongo();
+  await mongoose.connect(mongo.uri);
+  console.log(`user.test.js using ${describeMongo(mongo)}`);
 });
 
 beforeEach(async () => {
@@ -24,7 +25,7 @@ beforeEach(async () => {
 
 after(async () => {
   if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  if (mongo) await stopMongo(mongo);
 });
 
 const credentials = { name: 'Riley Chen', email: 'riley@example.com', password: 'StrongPass9' };

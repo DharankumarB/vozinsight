@@ -204,3 +204,81 @@ test('an error result is exported as a formula without a bogus cached value', as
     await rm(filePath, { force: true });
   }
 });
+
+/* ------------------------------------------------------------------ */
+/* Phase 2.1 — filtering must not corrupt formula references           */
+/* ------------------------------------------------------------------ */
+
+test('a formula row moved off page 1 by a filter still computes and exports correctly', async () => {
+  // A formula's cell references are relative to its OWN row index, not to its
+  // position in the filtered view. Filtering must never renumber them.
+  const columns = ['key', 'qty', 'price', 'total'];
+  const rows = [];
+  for (let index = 0; index < 12; index += 1) {
+    rows.push({
+      id: `row-${index}`,
+      rowIndex: index,
+      rowData: { key: `K${index}`, qty: index + 1, price: 10, total: 0 },
+      formulas: { total: `=B${index + 1}*C${index + 1}` },
+    });
+  }
+  // The formula cell's stored raw value is deliberately wrong (0), as it is for
+  // every worksheet: only the calculated result may be exported.
+  const { results } = calculateWorksheetFormulas({ columns, rows });
+  const formulaValues = Object.fromEntries(
+    [...results.entries()].map(([rowIndex, values]) => [
+      rows.find((row) => row.rowIndex === rowIndex).id,
+      Object.fromEntries(values),
+    ]),
+  );
+
+  // Simulate a filter that keeps only the LAST three rows, so the formula rows
+  // that were on page 1 are no longer visible and vice versa.
+  const filtered = rows.filter((row) => row.rowData.key === 'K9' || row.rowData.key === 'K10' || row.rowData.key === 'K11');
+  assert.equal(filtered.length, 3);
+  assert.equal(filtered[0].rowIndex, 9, 'the filtered rows are the ones that were off page 1');
+
+  const { exportCellValue } = await import('../src/services/exportWriters.js');
+  for (const row of filtered) {
+    const expected = (row.rowIndex + 1) * 10;
+    const cell = exportCellValue(row, 'total', formulaValues);
+    assert.equal(cell.isFormula, true, 'the cell is a formula and must be exported as one');
+    assert.equal(cell.value, expected,
+      `row ${row.rowIndex} must export its own calculation, not a renumbered one`);
+  }
+  // The exported result must not be the raw stored value.
+  assert.notEqual(exportCellValue(filtered[0], 'total', formulaValues).value, 0);
+});
+
+test('sorting a filtered view does not change any exported calculated value', async () => {
+  const columns = ['key', 'qty', 'price', 'total'];
+  const rows = [];
+  for (let index = 0; index < 6; index += 1) {
+    rows.push({
+      id: `row-${index}`,
+      rowIndex: index,
+      rowData: { key: `K${index}`, qty: index + 1, price: 10, total: 0 },
+      formulas: { total: `=B${index + 1}*C${index + 1}` },
+    });
+  }
+  const { results } = calculateWorksheetFormulas({ columns, rows });
+  const formulaValues = Object.fromEntries(
+    [...results.entries()].map(([rowIndex, values]) => [
+      rows.find((row) => row.rowIndex === rowIndex).id,
+      Object.fromEntries(values),
+    ]),
+  );
+  const { exportCellValue } = await import('../src/services/exportWriters.js');
+
+  const ascending = [...rows].sort((left, right) => left.rowIndex - right.rowIndex);
+  const descending = [...rows].sort((left, right) => right.rowIndex - left.rowIndex);
+  const byId = new Map(ascending.map((row) => [row.id, exportCellValue(row, 'total', formulaValues).value]));
+
+  for (const row of descending) {
+    assert.equal(
+      exportCellValue(row, 'total', formulaValues).value,
+      byId.get(row.id),
+      `row ${row.id} exported a different value after sorting`,
+    );
+  }
+});

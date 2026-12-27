@@ -1,0 +1,180 @@
+import { test, expect } from '@playwright/test';
+
+/**
+ * Real-browser acceptance for the VozGrid worksheet.
+ *
+ * Every assertion observes the rendered UI or the bytes of a downloaded file.
+ * Nothing is stubbed: the page talks to the real API, which talks to real
+ * MongoDB.
+ *
+ * Prerequisites (provided by CI, or set up manually):
+ *   - API on :5000, client on :5173
+ *   - `server/scripts/seed-e2e.mjs` has created the E2E account and dataset
+ */
+
+const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
+const PASSWORD = process.env.E2E_PASSWORD || 'E2eTestPassword!234';
+
+/** Collects console errors, page errors and failed network requests. */
+function observe(page, problems) {
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
+  });
+  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+  page.on('requestfailed', (request) => {
+    // A favicon 404 is noise, not a defect.
+    if (request.url().includes('favicon')) return;
+    problems.push(`requestfailed: ${request.method()} ${request.url()}`);
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 500) problems.push(`HTTP ${response.status()}: ${response.url()}`);
+  });
+}
+
+async function login(page) {
+  await page.goto('/login');
+  await page.getByPlaceholder('you@company.com').fill(EMAIL);
+  await page.getByPlaceholder('Enter your password').fill(PASSWORD);
+  await page.getByRole('button', { name: /sign in|log in/i }).click();
+  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
+}
+
+async function openWorksheet(page) {
+  await page.goto('/');
+  const datasetLink = page.getByRole('link', { name: /E2E Policies/ }).first();
+  await datasetLink.waitFor({ timeout: 30_000 });
+  await datasetLink.click();
+  // The dataset profile offers a VozGrid entry point.
+  const gridLink = page.getByRole('link', { name: /VozGrid|Spreadsheet|Open grid/i }).first();
+  await gridLink.waitFor({ timeout: 30_000 });
+  await gridLink.click();
+  await page.getByRole('grid').waitFor({ timeout: 30_000 });
+}
+
+test.describe('VozGrid worksheet — real browser', () => {
+  test('filters, sorts, saves a view, restores it after reload, and exports', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    // --- 1. Open a column filter menu -------------------------------------
+    await page.getByRole('button', { name: 'Filter City' }).click();
+    const cityMenu = page.getByRole('dialog', { name: 'Filter City' });
+    await expect(cityMenu).toBeVisible();
+
+    // --- 2. Apply a text filter -------------------------------------------
+    await cityMenu.locator('select').first().selectOption('equals');
+    await cityMenu.getByRole('textbox').fill('Chennai');
+    await cityMenu.getByRole('button', { name: 'Apply' }).click();
+
+    // The status bar must report the filtered count against the dataset total.
+    await expect(page.getByText(/Showing \d+ of 250 records/)).toBeVisible({ timeout: 20_000 });
+
+    // --- 3. Apply a numeric filter on top (multiple filters) --------------
+    await page.getByRole('button', { name: 'Filter Premium' }).click();
+    const premiumMenu = page.getByRole('dialog', { name: 'Filter Premium' });
+    await premiumMenu.locator('select').first().selectOption('greaterThan');
+    await premiumMenu.getByRole('spinbutton').fill('3000');
+    await premiumMenu.getByRole('button', { name: 'Apply' }).click();
+
+    // Two chips must be present; clearing one must not remove the other.
+    await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
+    await page.locator('.sheet-filter-chip').first().click();
+    await expect(page.locator('.sheet-filter-chip')).toHaveCount(1);
+
+    // Restore the second filter by applying it again.
+    await page.getByRole('button', { name: 'Filter Premium' }).click();
+    const premiumMenu2 = page.getByRole('dialog', { name: 'Filter Premium' });
+    await premiumMenu2.locator('select').first().selectOption('greaterThan');
+    await premiumMenu2.getByRole('spinbutton').fill('3000');
+    await premiumMenu2.getByRole('button', { name: 'Apply' }).click();
+    await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
+
+    // --- 4. Sort descending from the filter menu --------------------------
+    await page.getByRole('button', { name: 'Filter Premium' }).click();
+    const sortMenu = page.getByRole('dialog', { name: 'Filter Premium' });
+    await sortMenu.getByRole('button', { name: /Z → A/ }).click();
+    await sortMenu.getByRole('button', { name: 'Close filter' }).click();
+    await expect(page.locator('.sheet-col-sort')).toBeVisible();
+
+    // --- 5. Save a filter view --------------------------------------------
+    await page.getByRole('button', { name: 'Save as view' }).click();
+    const viewDialog = page.getByRole('dialog', { name: 'Save filter view' });
+    await expect(viewDialog).toBeVisible();
+    await viewDialog.getByRole('textbox').fill('E2E Chennai high premium');
+    await viewDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('status').filter({ hasText: /Saved view/ })).toBeVisible({ timeout: 20_000 });
+
+    // --- 6. Reload and restore the saved view ------------------------------
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+
+    const viewSelect = page.locator('#sheet-view-select');
+    await expect(viewSelect).toBeVisible();
+    await viewSelect.selectOption({ label: 'E2E Chennai high premium' });
+    await expect(page.getByText(/Showing \d+ of 250 records/)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
+
+    // --- 7. Export the filtered view ---------------------------------------
+    const downloadPromise = page.waitForEvent('download', { timeout: 60_000 });
+    await page.getByRole('button', { name: /^Export/ }).first().click();
+    await page.getByRole('button', { name: /CSV/ }).first().click();
+    const download = await downloadPromise;
+    expect(await download.path(), 'the export must produce a file').toBeTruthy();
+
+    // --- 8. No console errors or failed requests ---------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+
+  /**
+   * Formula entry, calculation, persistence and dependency tracking.
+   *
+   * This used to be conditional on a selector existing, which meant a broken
+   * formula bar would silently skip the whole sequence. It is now unconditional:
+   * if the control is missing the test fails at step 1.
+   */
+  test('enters a formula, recalculates a dependent cell, and persists both across reload', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    // --- 1. The real formula editing control -------------------------------
+    const formulaBar = page.getByLabel('Formula bar');
+    await expect(formulaBar, 'the formula bar must exist on the worksheet').toBeVisible();
+
+    const cellAt = (index) => page.getByRole('gridcell').nth(index).locator('.sheet-cell-value');
+
+    // --- 2. Enter a formula and commit it ----------------------------------
+    await page.getByRole('gridcell').nth(0).click();
+    await formulaBar.fill('=2+3');
+    await formulaBar.press('Enter');
+    // The browser must not compute this: the result comes back from the server.
+    await expect(cellAt(0), 'the first cell must show the calculated result').toHaveText('5', { timeout: 20_000 });
+
+    // --- 3. A second cell depends on the first -----------------------------
+    await page.getByRole('gridcell').nth(1).click();
+    await formulaBar.fill('=A1*2');
+    await formulaBar.press('Enter');
+    await expect(cellAt(1), 'the dependent cell must show A1*2').toHaveText('10', { timeout: 20_000 });
+
+    // --- 4. Reload: both formulas and both results must persist ------------
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+    await expect(cellAt(0), 'the formula must survive a reload').toHaveText('5', { timeout: 20_000 });
+    await expect(cellAt(1), 'the dependent formula must survive a reload').toHaveText('10', { timeout: 20_000 });
+
+    // --- 5. Editing the dependency must recalculate the dependent cell ------
+    await page.getByRole('gridcell').nth(0).click();
+    await formulaBar.fill('=2+4');
+    await formulaBar.press('Enter');
+    await expect(cellAt(0), 'the edited cell must recalculate').toHaveText('6', { timeout: 20_000 });
+    await expect(cellAt(1), 'the dependent cell must follow its precedent').toHaveText('12', { timeout: 20_000 });
+
+    // --- 6. No console errors or failed requests ---------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+});

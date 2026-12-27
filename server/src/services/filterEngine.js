@@ -317,11 +317,12 @@ export function valueForDisplay(value, type, options = null) {
   return String(value);
 }
 
-function textValue(value) {
-  return String(value ?? '').trim().toLocaleLowerCase('en-US');
+function textValue(value, caseSensitive = false) {
+  const text = String(value ?? '').trim();
+  return caseSensitive ? text : text.toLocaleLowerCase('en-US');
 }
 
-function matchesListValue(value, type, candidate) {
+function matchesListValue(value, type, candidate, options = null, caseSensitive = false) {
   const normalized = normalizeColumnType(type);
   if (isMissingValue(value)) return false;
   if (normalized === 'number') {
@@ -339,23 +340,26 @@ function matchesListValue(value, type, candidate) {
     const target = parseBooleanValue(candidate);
     return parsed !== null && target !== null && parsed === target;
   }
-  return textValue(value) === textValue(candidate);
+  return textValue(value, caseSensitive) === textValue(candidate, caseSensitive);
 }
 
 function matchesConditionValue(value, type, condition, options = null) {
   const normalized = normalizeColumnType(type);
   const missing = isMissingValue(value);
   const operator = condition.operator;
+  // `caseSensitive` is an explicit user choice: when it is set, text comparisons
+  // must not fold case. It is threaded through every text operator below.
+  const caseSensitive = condition.caseSensitive === true;
 
   if (operator === 'isBlank') return missing;
   if (operator === 'isNotBlank') return !missing;
   if (missing) return false;
 
   if (operator === 'in') {
-    return condition.values.some((candidate) => matchesListValue(value, normalized, candidate));
+    return condition.values.some((candidate) => matchesListValue(value, normalized, candidate, options, caseSensitive));
   }
   if (operator === 'notIn') {
-    return !condition.values.some((candidate) => matchesListValue(value, normalized, candidate));
+    return !condition.values.some((candidate) => matchesListValue(value, normalized, candidate, options, caseSensitive));
   }
   if (operator === 'isTrue') return parseBooleanValue(value) === true;
   if (operator === 'isFalse') return parseBooleanValue(value) === false;
@@ -423,8 +427,8 @@ function matchesConditionValue(value, type, condition, options = null) {
     return operator === 'equals' ? parsed === target : parsed !== target;
   }
 
-  const text = textValue(value);
-  const target = textValue(condition.value);
+  const text = textValue(value, caseSensitive);
+  const target = textValue(condition.value, caseSensitive);
   switch (operator) {
     case 'equals': return text === target;
     case 'notEquals': return text !== target;
@@ -464,15 +468,31 @@ export function resolveAdvancedConditions({ spec, columnTypes, rows = [], today 
     conditions.map((condition, index) => (isRelative(condition) ? index : -1)).filter((index) => index >= 0),
   );
 
+  const logic = spec.logic === 'or' ? 'or' : 'and';
   const typeOf = (condition) => normalizeColumnType(columnTypes?.get?.(condition.column) || condition.type || 'string');
-  const candidateRows = rows.filter((row) => conditions.every((condition, index) => {
-    if (relativeIndexes.has(index)) return true;
-    return matchesConditionValue(row?.[condition.column], typeOf(condition), condition, {});
-  }));
+
+  /**
+   * Rows a relative condition is resolved against.
+   *
+   * AND: rows that pass every other non-relative condition - "Top 10 of the rows
+   * that pass the other filters", which is Excel's behaviour.
+   * OR:  each branch stands alone, so the candidate set is the whole dataset.
+   * Using the AND set inside an OR spec would compute a threshold from rows that
+   * the OR would otherwise include, silently excluding them.
+   */
+  const candidatesFor = (index) => {
+    if (logic === 'or') return rows;
+    return rows.filter((row) => conditions.every((condition, otherIndex) => {
+      if (otherIndex === index) return true;
+      if (relativeIndexes.has(otherIndex)) return true;
+      return matchesConditionValue(row?.[condition.column], typeOf(condition), condition, {});
+    }));
+  };
 
   const resolved = conditions.map((condition, index) => {
     if (!relativeIndexes.has(index)) return { ...condition };
     if (ADVANCED_NUMERIC_OPERATORS.includes(condition.operator)) {
+      const candidateRows = candidatesFor(index);
       const threshold = resolveNumericThreshold(
         condition.operator,
         candidateRows.map((row) => row?.[condition.column]),
@@ -488,7 +508,7 @@ export function resolveAdvancedConditions({ spec, columnTypes, rows = [], today 
     return { ...condition, _dateRange: resolveDatePresetRange(condition.operator, today) };
   });
 
-  return { logic: spec.logic === 'or' ? 'or' : 'and', conditions: resolved };
+  return { logic, conditions: resolved };
 }
 
 export function createFilterPredicate({ columnTypes, spec, dayFirst = false }) {
@@ -557,6 +577,9 @@ function comparableValue(value, type, options = null) {
 
 const KIND_ORDER = { number: 0, date: 1, boolean: 2, string: 3, missing: 4 };
 
+/** Shared collator: identical semantics to `localeCompare(x, 'en', { sensitivity: 'base' })`. */
+const TEXT_COLLATOR = new Intl.Collator('en', { sensitivity: 'base' });
+
 function compareComparable(left, right) {
   if (left.missing && right.missing) return 0;
   if (left.missing) return 1;
@@ -570,7 +593,7 @@ function compareComparable(left, right) {
     if (left.value === right.value) return 0;
     return left.value ? 1 : -1;
   }
-  const compared = left.value.localeCompare(right.value, 'en', { sensitivity: 'base' });
+  const compared = TEXT_COLLATOR.compare(left.value, right.value);
   if (compared !== 0) return compared;
   if (left.value === right.value) return 0;
   return left.value < right.value ? -1 : 1;
@@ -593,7 +616,7 @@ export function createRowComparator({ columnTypes, sort = [], dayFirst = false }
       if (compared !== 0) return entry.direction === 'desc' ? -compared : compared;
     }
     if (left.rowIndex !== right.rowIndex) return left.rowIndex - right.rowIndex;
-    return String(left.id || '').localeCompare(String(right.id || ''));
+    return TEXT_COLLATOR.compare(String(left.id || ''), String(right.id || ''));
   };
 }
 
@@ -614,7 +637,7 @@ export function createRefComparator({ columnTypes, sort = [], dayFirst = false }
       if (compared !== 0) return entry.direction === 'desc' ? -compared : compared;
     }
     if (left.rowIndex !== right.rowIndex) return left.rowIndex - right.rowIndex;
-    return String(left.id || '').localeCompare(String(right.id || ''));
+    return TEXT_COLLATOR.compare(String(left.id || ''), String(right.id || ''));
   };
 }
 
@@ -701,6 +724,9 @@ export function parseFilterSpec(raw) {
       values: Array.isArray(condition.values)
         ? condition.values.slice(0, MAX_FILTER_VALUES).map(normalizeValue)
         : [],
+      // Coerced to a strict boolean: a missing, null or truthy non-boolean value
+      // must never silently enable or disable case folding.
+      caseSensitive: condition.caseSensitive === true,
     };
     return normalized;
   });

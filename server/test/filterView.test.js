@@ -297,3 +297,80 @@ test('caps the number of conditions and sort levels stored in a view', async () 
     restore();
   }
 });
+
+test('a saved Top N view carries no stale threshold and is recalculated on apply', async () => {
+  const { restore } = setup();
+  try {
+    const { view } = await createFilterView({
+      ownerId: owner, datasetId, sheetId,
+      name: 'Top premium',
+      filters: {
+        logic: 'and',
+        conditions: [{ column: 'premium', operator: 'topN', value: '10', _threshold: 17250, _inclusive: true, _direction: 'above' }],
+      },
+    });
+    // Nothing about the resolved boundary may be persisted.
+    assert.equal(view.filters.conditions[0]._threshold, undefined);
+    assert.equal(view.filters.conditions[0]._inclusive, undefined);
+    assert.equal(view.filters.conditions[0]._direction, undefined);
+    assert.equal(view.filters.conditions[0].operator, 'topN', 'the user intent is kept');
+
+    // Applying the view returns only the intent; the query pipeline re-resolves
+    // the boundary against the CURRENT data.
+    const applied = await getFilterView({ ownerId: owner, datasetId, sheetId, viewId: view.id });
+    assert.equal(applied.view.filters.conditions[0].operator, 'topN');
+    assert.equal(applied.view.filters.conditions[0]._threshold, undefined);
+  } finally {
+    restore();
+  }
+});
+
+test('case-sensitive text filters survive a save/apply round trip', async () => {
+  const { restore } = setup();
+  try {
+    const { view } = await createFilterView({
+      ownerId: owner, datasetId, sheetId,
+      name: 'Exact case',
+      filters: {
+        logic: 'and',
+        conditions: [{ column: 'city', operator: 'equals', value: 'Chennai', caseSensitive: true }],
+      },
+    });
+    assert.equal(view.filters.conditions[0].caseSensitive, true);
+    const applied = await getFilterView({ ownerId: owner, datasetId, sheetId, viewId: view.id });
+    assert.equal(applied.view.filters.conditions[0].caseSensitive, true);
+  } finally {
+    restore();
+  }
+});
+
+test('a view cannot be applied after its worksheet is deleted', async () => {
+  const { views, restore } = setup();
+  try {
+    const { view } = await createFilterView({ ownerId: owner, datasetId, sheetId, name: 'Doomed' });
+    assert.equal(views.length, 1);
+
+    // Deleting the worksheet makes every call fail the ownership gate, so no
+    // stale view can be served through a dangling id.
+    DatasetSheet.findOne = () => ({ select() { return this; }, async lean() { return null; } });
+
+    await assert.rejects(
+      () => getFilterView({ ownerId: owner, datasetId, sheetId, viewId: view.id }),
+      /Sheet not found/,
+    );
+    await assert.rejects(
+      () => listFilterViews({ ownerId: owner, datasetId, sheetId }),
+      /Sheet not found/,
+    );
+    await assert.rejects(
+      () => updateFilterView({ ownerId: owner, datasetId, sheetId, viewId: view.id, name: 'Nope' }),
+      /Sheet not found/,
+    );
+    await assert.rejects(
+      () => deleteFilterView({ ownerId: owner, datasetId, sheetId, viewId: view.id }),
+      /Sheet not found/,
+    );
+  } finally {
+    restore();
+  }
+});

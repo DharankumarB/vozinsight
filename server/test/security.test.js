@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import Dataset from '../src/models/Dataset.js';
 import DatasetRow from '../src/models/DatasetRow.js';
 import DatasetSheet from '../src/models/DatasetSheet.js';
+import FilterView from '../src/models/FilterView.js';
 import {
   deleteSheet,
   getSheet,
@@ -35,7 +36,11 @@ function seed() {
     { _id: rowA, datasetId: datasetA, rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 } },
     { _id: rowB, datasetId: datasetB, rowIndex: 0, rowData: { Name: 'Private B', Premium: 999999 } },
   ];
-  return { datasets, sheets, rows };
+  const views = [
+    { _id: 'viewA', datasetId: datasetA, sheetId: sheetA, ownerId: ownerA, name: 'A view', filters: { logic: 'and', conditions: [] }, sort: [] },
+    { _id: 'viewB', datasetId: datasetB, sheetId: sheetB, ownerId: ownerB, name: 'B view', filters: { logic: 'and', conditions: [] }, sort: [] },
+  ];
+  return { datasets, sheets, rows, views };
 }
 
 function same(left, right) {
@@ -78,6 +83,7 @@ function installFakes() {
     rowFindOne: DatasetRow.findOne,
     rowDeleteMany: DatasetRow.deleteMany,
     rowBulkWrite: DatasetRow.bulkWrite,
+    viewDeleteMany: FilterView.deleteMany,
   };
 
   Dataset.findOne = (filter = {}) => {
@@ -124,6 +130,17 @@ function installFakes() {
       if (matchesSheet(state.sheets[index], filter)) state.sheets.splice(index, 1);
     }
     return { deletedCount: before - state.sheets.length };
+  };
+
+  FilterView.deleteMany = async (filter) => {
+    const before = state.views.length;
+    for (let index = state.views.length - 1; index >= 0; index -= 1) {
+      const view = state.views[index];
+      if (filter.datasetId && !same(view.datasetId, filter.datasetId)) continue;
+      if (filter.ownerId && !same(view.ownerId, filter.ownerId)) continue;
+      state.views.splice(index, 1);
+    }
+    return { deletedCount: before - state.views.length };
   };
 
   DatasetRow.findOne = (filter = {}) => {
@@ -177,6 +194,7 @@ function installFakes() {
       DatasetRow.findOne = originals.rowFindOne;
       DatasetRow.deleteMany = originals.rowDeleteMany;
       DatasetRow.bulkWrite = originals.rowBulkWrite;
+      FilterView.deleteMany = originals.viewDeleteMany;
     },
   };
 }
@@ -272,6 +290,10 @@ test('deleting a dataset removes its worksheets and rows', async () => {
     // The other user is untouched.
     assert.equal(fake.state.sheets.filter((sheet) => same(sheet.datasetId, datasetB)).length, 1);
     assert.equal(fake.state.rows.filter((row) => same(row.datasetId, datasetB)).length, 1);
+    // Saved views belong to the workbook and must not survive its deletion.
+    assert.equal(fake.state.views.filter((view) => same(view.datasetId, datasetA)).length, 0);
+    assert.equal(fake.state.views.filter((view) => same(view.datasetId, datasetB)).length, 1,
+      'the other user\'s views must be untouched');
   } finally {
     fake.restore();
   }
