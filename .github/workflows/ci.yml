@@ -146,29 +146,6 @@ jobs:
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
           MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
 
-      - name: Publish formatting suite counts to the check run
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $GITHUB_SHA; skipping publish."
-            exit 0
-          fi
-          {
-            echo "Phase 3.2 formatting suites (real MongoDB):"
-            grep -E "^# (tests|suites|pass|fail|skipped)" /tmp/formatting.log | sed 's/^/    /'
-            echo
-            echo "Formatting suite failures:"
-            grep -E -A12 "^( )*not ok" /tmp/formatting.log | head -160 | sed 's/^/    /' || true
-          } > /tmp/formatting-summary.txt
-          jq -Rs '{output:{title:"Formatting suite counts", summary:.}}' /tmp/formatting-summary.txt > /tmp/formatting-payload.json
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/formatting-payload.json > /dev/null
-          echo "published formatting counts to check run $RUN_ID"
-
       - name: Fail the job if a formatting suite failed
         if: steps.formatting.outcome == 'failure'
         run: exit 1
@@ -209,6 +186,12 @@ jobs:
             echo
             echo "Previously blocked suites (auth, dataset, rate limit, user):"
             grep -E "^# (tests|pass|fail|skipped)" /tmp/blocked.log | sed 's/^/    /' || true
+            echo
+            echo "Phase 3.2 formatting suites (real MongoDB):"
+            grep -E "^# (tests|suites|pass|fail|skipped)" /tmp/formatting.log | sed 's/^/    /' || true
+            echo
+            echo "Formatting suite output (tail):"
+            tail -c 12000 /tmp/formatting.log | sed 's/^/    /'
             echo
             echo "Failing tests (aggregate run, with location and reason):"
             grep -E -A9 "^( )*not ok" /tmp/server-tests.log | head -200 | sed 's/^/    /' || true
