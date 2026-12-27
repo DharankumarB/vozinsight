@@ -90,7 +90,11 @@ describe('Spreadsheet page', () => {
     expect(await screen.findByRole('heading', { name: 'Members' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Sheet1/ })).toBeTruthy();
     const grid = await screen.findByRole('grid');
-    expect(within(grid).getByText('Asha')).toBeTruthy();
+    // The grid element exists before its rows arrive, so the first assertion
+    // has to wait for the rows rather than read them synchronously. Reading
+    // them straight away made this test fail at random on a loaded CI runner
+    // while passing every time locally.
+    expect(await within(grid).findByText('Asha')).toBeTruthy();
     expect(within(grid).getByText('Ravi')).toBeTruthy();
     expect(within(grid).getByText('120000')).toBeTruthy();
   });
