@@ -300,10 +300,6 @@ jobs:
           npm run dev --workspace client > /tmp/web.log 2>&1 &
           npx wait-on tcp:127.0.0.1:5173 --timeout 120000
 
-      - name: DIAG reproduce
-        if: always()
-        run: node client/e2e/diag.mjs
-
       - name: Run Playwright
         id: playwright
         continue-on-error: true
@@ -316,29 +312,6 @@ jobs:
           EXPECTED_E2E_TESTS: '3'
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
-      - name: DIAG failures
-        if: always()
-        run: |
-          node -e "
-          const fs=require('fs');
-          let r={};
-          try { r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8')); } catch (e) { console.log('::error title=DIAG::no json '+e.message); process.exit(0); }
-          const out=[];
-          const walk=(node)=>{
-            for (const spec of node.specs||[]) {
-              let msg='';
-              for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
-              out.push(spec.title+' :: '+msg.split('\n').slice(0,5).join(' | '));
-            }
-            for (const c of node.suites||[]) walk(c);
-          };
-          for (const su of r.suites||[]) walk(su);
-          console.log('::error title=DIAG::'+JSON.stringify(r.stats)+' /// '+out.join(' /// ').slice(0,1700));
-          "
-
-      # Two ways a browser run can look green while proving nothing: Playwright
-      # exits 0 when it finds no tests, and `cmd | tee` returns tee's status
-      # rather than the test runner's. This step refuses both.
       - name: Assert that browser tests actually ran
         if: always()
         run: |

@@ -219,7 +219,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     // --- 2. Home shows its command groups ----------------------------------
     const panel = page.getByRole('tabpanel');
     for (const group of ['Clipboard', 'Font', 'Alignment', 'Number', 'Styles', 'Editing']) {
-      await expect(panel.getByRole('group', { name: group })).toBeVisible();
+      await expect(panel.getByRole('group', { name: group, exact: true })).toBeVisible();
     }
 
     // --- 3. Unbuilt commands are disabled, working ones are not ------------
@@ -244,7 +244,7 @@ test.describe('VozGrid worksheet — real browser', () => {
       await ribbonTabs.getByRole('tab', { name: tabName, exact: true }).click();
       await expect(ribbonTabs.getByRole('tab', { name: tabName, exact: true })).toHaveAttribute('aria-selected', 'true');
       for (const group of groups) {
-        await expect(panel.getByRole('group', { name: group })).toBeVisible();
+        await expect(panel.getByRole('group', { name: group, exact: true })).toBeVisible();
       }
       // The worksheet must survive every switch: same grid, same loaded rows.
       await expect(page.getByRole('grid')).toBeVisible();

@@ -66,9 +66,12 @@ async function main() {
   const start = Date.UTC(2024, 0, 1);
   const rows = [];
   for (let index = 0; index < ROW_COUNT; index += 1) {
+    // Default-sheet rows carry no sheetId, which is how a real upload stores
+    // them; the query layer matches the default worksheet with
+    // { sheetId: { $exists: false } }. Writing sheetId here would make the
+    // worksheet look empty while the sheet still reported 250 rows.
     rows.push({
       datasetId: dataset._id,
-      sheetId: sheet._id,
       rowIndex: index,
       rowData: {
         City: CITIES[index % CITIES.length],
