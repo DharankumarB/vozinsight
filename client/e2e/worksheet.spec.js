@@ -23,10 +23,21 @@ const SHOT_DIR = process.env.RIBBON_SHOT_DIR || path.join(process.cwd(), 'test-r
 const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
 const PASSWORD = process.env.E2E_PASSWORD || 'E2eTestPassword!234';
 
-/** Collects console errors, page errors and failed network requests. */
+/**
+ * Collects console errors, page errors and failed network requests.
+ *
+ * HTTP status is judged from the response, not from the browser's console text:
+ * a 401 from /auth/me is the app probing for a session before login and is the
+ * expected answer, while the console only reports "Failed to load resource"
+ * without saying which URL failed.
+ */
 function observe(page, problems) {
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
+    if (message.type() !== 'error') return;
+    // Network-level failures are covered by the response handler below, which
+    // knows the URL and status; the console text does not.
+    if (message.text().includes('Failed to load resource')) return;
+    problems.push(`console.error: ${message.text()}`);
   });
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
   page.on('requestfailed', (request) => {
@@ -35,7 +46,9 @@ function observe(page, problems) {
     problems.push(`requestfailed: ${request.method()} ${request.url()}`);
   });
   page.on('response', (response) => {
-    if (response.status() >= 500) problems.push(`HTTP ${response.status()}: ${response.url()}`);
+    const url = response.url();
+    if (url.includes('/auth/me') && response.status() === 401) return;
+    if (response.status() >= 400) problems.push(`HTTP ${response.status()}: ${url}`);
   });
 }
 
@@ -157,7 +170,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     await openWorksheet(page);
 
     // --- 1. The real formula editing control -------------------------------
-    const formulaBar = page.getByLabel('Formula bar');
+    const formulaBar = page.getByLabel('Formula bar', { exact: true });
     await expect(formulaBar, 'the formula bar must exist on the worksheet').toBeVisible();
 
     const cellAt = (index) => page.getByRole('gridcell').nth(index).locator('.sheet-cell-value');
@@ -272,7 +285,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     // --- 7. The worksheet is still fully usable ------------------------------
     await expect(page.getByRole('grid')).toBeVisible();
     await expect(page.locator('.sheet-cell-value').first()).toBeVisible();
-    await expect(page.getByLabel('Formula bar')).toBeVisible();
+    await expect(page.getByLabel('Formula bar', { exact: true })).toBeVisible();
 
     // --- 8. No console errors or failed requests ----------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);

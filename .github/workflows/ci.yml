@@ -300,6 +300,10 @@ jobs:
           npm run dev --workspace client > /tmp/web.log 2>&1 &
           npx wait-on tcp:127.0.0.1:5173 --timeout 120000
 
+      - name: DIAG reproduce
+        if: always()
+        run: node client/e2e/diag.mjs
+
       - name: Run Playwright
         id: playwright
         continue-on-error: true
