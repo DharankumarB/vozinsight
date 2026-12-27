@@ -49,11 +49,14 @@ async function login(page) {
 
 async function openWorksheet(page) {
   await page.goto('/');
-  const datasetLink = page.getByRole('link', { name: /E2E Policies/ }).first();
-  await datasetLink.waitFor({ timeout: 30_000 });
-  await datasetLink.click();
-  // The dataset profile offers a VozGrid entry point.
-  const gridLink = page.getByRole('link', { name: /VozGrid|Spreadsheet|Open grid/i }).first();
+  // The dashboard renders each dataset as a card; the card's only link is
+  // "View profile", and the dataset name is a heading inside the card.
+  const card = page.locator('.dataset-item').filter({ hasText: 'E2E Policies' });
+  await card.waitFor({ timeout: 30_000 });
+  await expect(card.getByRole('heading', { name: 'E2E Policies' })).toBeVisible();
+  await card.getByRole('link', { name: 'View profile' }).click();
+  // The dataset profile offers the VozGrid entry point.
+  const gridLink = page.getByRole('link', { name: 'VozGrid' }).first();
   await gridLink.waitFor({ timeout: 30_000 });
   await gridLink.click();
   await page.getByRole('grid').waitFor({ timeout: 30_000 });
