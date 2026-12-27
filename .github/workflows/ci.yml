@@ -128,6 +128,51 @@ jobs:
         if: steps.blocked.outcome == 'failure'
         run: exit 1
 
+      # The aggregate run above is intentionally non-fatal (some suites predate
+      # this phase and are order-dependent), so it cannot prove anything about
+      # the formatting work on its own. This step runs only the suites this phase
+      # added, and fails the job if any of them fails.
+      - name: Run the Phase 3.2 formatting suites
+        id: formatting
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 \
+            test/cellFormat.test.js \
+            test/sheetFormatting.test.js \
+            test/exportFormatting.test.js \
+            test/mongoFormatting.test.js 2>&1 | tee /tmp/formatting.log
+        env:
+          JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+          MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
+
+      - name: Publish formatting suite counts to the check run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run found for $GITHUB_SHA; skipping publish."
+            exit 0
+          fi
+          {
+            echo "Phase 3.2 formatting suites (real MongoDB):"
+            grep -E "^# (tests|suites|pass|fail|skipped)" /tmp/formatting.log | sed 's/^/    /'
+            echo
+            echo "Formatting suite failures:"
+            grep -E -A12 "^( )*not ok" /tmp/formatting.log | head -160 | sed 's/^/    /' || true
+          } > /tmp/formatting-summary.txt
+          jq -Rs '{output:{title:"Formatting suite counts", summary:.}}' /tmp/formatting-summary.txt > /tmp/formatting-payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/formatting-payload.json > /dev/null
+          echo "published formatting counts to check run $RUN_ID"
+
+      - name: Fail the job if a formatting suite failed
+        if: steps.formatting.outcome == 'failure'
+        run: exit 1
+
       - name: Summarize server results
         if: always()
         run: |

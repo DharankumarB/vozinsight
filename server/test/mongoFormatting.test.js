@@ -54,7 +54,17 @@ async function seed() {
     { _id: SHEET_B, datasetId: DATASET_B, ownerId: OWNER_B, name: 'Sheet1', position: 0, columns: ['City', 'Premium'], rowCount: 2, isDefault: true },
   ]);
   await DatasetRow.insertMany([
-    { datasetId: DATASET_A, sheetId: null, rowIndex: 0, rowData: { City: 'Chennai', Premium: 1000 }, formulas: {}, formatting: {} },
+    {
+      datasetId: DATASET_A,
+      sheetId: null,
+      rowIndex: 0,
+      rowData: { City: 'Chennai', Premium: 1000 },
+      // A real formula sits beside the style: the point is that formatting a
+      // cell cannot disturb it. (Mongoose drops empty Mixed objects on write, so
+      // an empty object here would simply not be stored.)
+      formulas: { Premium: '=500*2' },
+      formatting: {},
+    },
     { datasetId: DATASET_A, sheetId: null, rowIndex: 1, rowData: { City: 'Delhi', Premium: 2000 }, formulas: {}, formatting: {} },
     { datasetId: DATASET_A, sheetId: null, rowIndex: 2, rowData: { City: 'Mumbai', Premium: 3000 }, formulas: {}, formatting: {} },
     { datasetId: DATASET_A, sheetId: null, rowIndex: 3, rowData: { City: 'Kolkata', Premium: 4000 }, formulas: {}, formatting: {} },
@@ -65,8 +75,9 @@ async function seed() {
   ]);
 }
 
-async function rowIdFor(city) {
-  const row = await DatasetRow.findOne({ datasetId: DATASET_A, 'rowData.City': city }).lean();
+async function rowIdFor(city, datasetId = DATASET_A) {
+  const row = await DatasetRow.findOne({ datasetId, 'rowData.City': city }).lean();
+  assert.ok(row, `expected a seeded row for ${city}`);
   return String(row._id);
 }
 
@@ -99,9 +110,9 @@ describe('cell formatting against real MongoDB', () => {
 
     const stored = await DatasetRow.findById(id).lean();
     assert.deepEqual(stored.formatting.Premium, { bold: true, fillColor: '#123456' });
-    // The value is untouched: formatting never overwrites data.
+    // The value and the formula are untouched: formatting never overwrites data.
     assert.equal(stored.rowData.Premium, 1000);
-    assert.deepEqual(stored.formulas, {});
+    assert.deepEqual(stored.formulas, { Premium: '=500*2' });
   });
 
   it('keeps a style on the right row after a sort', { skip: !URI }, async () => {
@@ -126,9 +137,9 @@ describe('cell formatting against real MongoDB', () => {
     assert.equal(first.id, id);
     assert.deepEqual(first.formatting.City, { italic: true });
 
-    // A row that was never formatted must not inherit the style.
-    const chennai = sorted.rows.find((row) => row.rowData.City === 'Chennai');
-    assert.deepEqual(chennai.formatting, {});
+    // A row that was never given a City style must not inherit one.
+    const other = sorted.rows.find((row) => row.rowData.City !== 'Jaipur');
+    assert.equal(other.formatting?.City, undefined);
   });
 
   it('keeps a style on the right row through filtering', { skip: !URI }, async () => {
@@ -188,7 +199,7 @@ describe('cell formatting against real MongoDB', () => {
       },
     );
     const stored = await DatasetRow.findById(id).lean();
-    assert.deepEqual(stored.formatting, {});
+    assert.deepEqual(stored.formatting || {}, {});
   });
 
   it('refuses a row that belongs to another dataset', { skip: !URI }, async () => {
@@ -205,7 +216,7 @@ describe('cell formatting against real MongoDB', () => {
   });
 
   it('rejects invalid style values without writing anything', { skip: !URI }, async () => {
-    const id = await rowIdFor('Indore');
+    const id = await rowIdFor('Indore', DATASET_B);
     await assert.rejects(
       () => updateSheetFormatting({
         ownerId: OWNER_B,
@@ -216,11 +227,11 @@ describe('cell formatting against real MongoDB', () => {
       /Font size must be/,
     );
     const stored = await DatasetRow.findById(id).lean();
-    assert.deepEqual(stored.formatting, {});
+    assert.deepEqual(stored.formatting || {}, {});
   });
 
   it('does not lose a concurrent write to a different cell of the same row', { skip: !URI }, async () => {
-    const id = await rowIdFor('Bhopal');
+    const id = await rowIdFor('Bhopal', DATASET_B);
     await Promise.all([
       updateSheetFormatting({
         ownerId: OWNER_B,
