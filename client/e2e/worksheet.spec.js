@@ -43,7 +43,15 @@ function observe(page, problems) {
   page.on('requestfailed', (request) => {
     // A favicon 404 is noise, not a defect.
     if (request.url().includes('favicon')) return;
-    problems.push(`requestfailed: ${request.method()} ${request.url()}`);
+    const failure = request.failure();
+    const errorText = failure?.errorText || '';
+    // Navigating away aborts in-flight requests: the dashboard's `/health` and
+    // `/datasets` calls are cancelled when the test moves on to the worksheet.
+    // An aborted request is not a failed resource, and counting it made this
+    // suite fail at random — the same commit passed in one run and failed in
+    // another. Everything else is still reported, with the reason.
+    if (/ERR_ABORTED|ERRCanceled|net::ERR_ABORTED/i.test(errorText)) return;
+    problems.push(`requestfailed: ${request.method()} ${request.url()} (${errorText || 'unknown reason'})`);
   });
   page.on('response', (response) => {
     const url = response.url();
