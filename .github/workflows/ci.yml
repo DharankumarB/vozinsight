@@ -1,0 +1,193 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Server unit + integration suites.
+  #
+  # The MongoDB-backed suites (auth, dataset, user, rate limit) construct their
+  # own server through `mongodb-memory-server`, which downloads the official
+  # mongod binary from fastdl.mongodb.org. That host is reachable on GitHub
+  # runners but NOT in the development sandbox, which is why those suites could
+  # not run locally. Running them here is the point of this job.
+  # ---------------------------------------------------------------------------
+  server:
+    name: Server tests (real MongoDB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Report MongoDB binary availability
+        run: |
+          echo "mongodb-memory-server: $(node -e "console.log(require('./node_modules/mongodb-memory-server/package.json').version)")"
+          ls -la ~/.cache/mongodb-binaries 2>/dev/null || echo "(cache populated at first run)"
+
+      - name: Run server test suite
+        run: npm run test --workspace @vozinsight/server
+        env:
+          JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+          MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
+
+  # ---------------------------------------------------------------------------
+  # Integration against a pinned, official MongoDB image.
+  #
+  # This job exists specifically for behaviour that only a real server can show:
+  # index creation, unique-constraint enforcement under concurrent writes, and
+  # deletion semantics. It fails if MONGODB_TEST_URI is missing, so a
+  # misconfigured pipeline cannot report a false green.
+  # ---------------------------------------------------------------------------
+  mongo-integration:
+    name: MongoDB integration (index + concurrency + deletion)
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CI: 'true'
+      MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_ci
+      JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Report MongoDB server version
+        run: |
+          node -e "
+          const m = require('mongoose');
+          m.connect(process.env.MONGODB_TEST_URI).then(async () => {
+            const info = await m.connection.db.admin().serverInfo();
+            console.log('MongoDB server version:', info.version);
+            await m.disconnect();
+          }).catch((e) => { console.error(e.message); process.exit(1); });
+          "
+
+      - name: Run MongoDB integration suite
+        run: node --test --test-concurrency=1 test/mongoIntegration.test.js
+        working-directory: server
+
+  # ---------------------------------------------------------------------------
+  # Client unit tests and production build.
+  # ---------------------------------------------------------------------------
+  client:
+    name: Client tests + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run client tests
+        run: npm run test --workspace client
+
+      - name: Production build
+        run: npm run build --workspace client
+
+  # ---------------------------------------------------------------------------
+  # Real browser end-to-end tests (Playwright + Chromium).
+  #
+  # Boots the API against the pinned MongoDB service, serves the client, seeds an
+  # isolated test account and dataset, then drives the real UI.
+  # ---------------------------------------------------------------------------
+  e2e:
+    name: Browser E2E (Playwright)
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_e2e
+      JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+      CLIENT_ORIGIN: http://localhost:5173
+      PORT: '5000'
+      VITE_API_URL: http://localhost:5000
+      E2E_EMAIL: e2e@example.test
+      E2E_PASSWORD: E2eTestPassword!234
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Seed isolated test account and dataset
+        run: node server/scripts/seed-e2e.mjs
+
+      - name: Start API
+        run: |
+          npm run start --workspace @vozinsight/server > /tmp/api.log 2>&1 &
+          npx wait-on tcp:127.0.0.1:5000 --timeout 90000
+
+      - name: Start client
+        run: |
+          npm run dev --workspace client > /tmp/web.log 2>&1 &
+          npx wait-on tcp:127.0.0.1:5173 --timeout 120000
+
+      - name: Run Playwright
+        run: npx playwright test --reporter=line
+        working-directory: client
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            client/playwright-report
+            client/test-results
+          retention-days: 7
+
+      - name: Surface server logs on failure
+        if: failure()
+        run: |
+          echo "=== API log ==="; tail -60 /tmp/api.log || true
+          echo "=== Web log ==="; tail -60 /tmp/web.log || true

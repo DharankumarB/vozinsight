@@ -61,6 +61,23 @@ function normalizeName(name) {
   return trimmed;
 }
 
+/** MongoDB duplicate-key error (E11000). */
+export function isDuplicateKeyError(error) {
+  return error?.code === 11000 || error?.name === 'MongoServerError' && error?.code === 11000;
+}
+
+/**
+ * Turns a duplicate-key violation into the same controlled 409 the pre-check
+ * produces. Without this, two concurrent creates that both pass the pre-check
+ * would surface one of them as an unhandled 500.
+ */
+function conflictFromDuplicate(name) {
+  return Object.assign(
+    new Error(`A view named "${name}" already exists for this worksheet.`),
+    { statusCode: 409 },
+  );
+}
+
 async function assertUniqueName({ ownerId, datasetId, sheetId, name, excludeId = null }) {
   const filter = { ...viewQuery({ ownerId, datasetId, sheetId }), name };
   if (excludeId) filter._id = { $ne: excludeId };
@@ -88,15 +105,21 @@ export async function createFilterView({ ownerId, datasetId, sheetId, name, filt
     throw Object.assign(new Error(`This worksheet already has ${MAX_VIEWS_PER_SHEET} saved views.`), { statusCode: 409 });
   }
 
-  const view = await FilterView.create({
-    ownerId,
-    datasetId,
-    sheetId,
-    name: viewName,
-    filters: sanitizeFilters(filters),
-    sort: sanitizeSort(sort),
-    columns: Array.isArray(columns) ? columns.map(String).slice(0, 200) : [],
-  });
+  let view;
+  try {
+    view = await FilterView.create({
+      ownerId,
+      datasetId,
+      sheetId,
+      name: viewName,
+      filters: sanitizeFilters(filters),
+      sort: sanitizeSort(sort),
+      columns: Array.isArray(columns) ? columns.map(String).slice(0, 200) : [],
+    });
+  } catch (error) {
+    if (isDuplicateKeyError(error)) throw conflictFromDuplicate(viewName);
+    throw error;
+  }
   return { view: publicView(view) };
 }
 
@@ -107,7 +130,12 @@ export async function renameFilterView({ ownerId, datasetId, sheetId, viewId, na
   if (!existing) throw Object.assign(new Error('View not found.'), { statusCode: 404 });
   await assertUniqueName({ ownerId, datasetId, sheetId, name: viewName, excludeId: existing._id });
   existing.name = viewName;
-  await existing.save();
+  try {
+    await existing.save();
+  } catch (error) {
+    if (isDuplicateKeyError(error)) throw conflictFromDuplicate(viewName);
+    throw error;
+  }
   return { view: publicView(existing) };
 }
 
@@ -126,7 +154,12 @@ export async function updateFilterView({ ownerId, datasetId, sheetId, viewId, na
   if (filters !== undefined) existing.filters = sanitizeFilters(filters);
   if (sort !== undefined) existing.sort = sanitizeSort(sort);
   if (columns !== undefined) existing.columns = Array.isArray(columns) ? columns.map(String).slice(0, 200) : [];
-  await existing.save();
+  try {
+    await existing.save();
+  } catch (error) {
+    if (isDuplicateKeyError(error)) throw conflictFromDuplicate(existing.name);
+    throw error;
+  }
   return { view: publicView(existing) };
 }
 
