@@ -300,6 +300,24 @@ jobs:
           npm run dev --workspace client > /tmp/web.log 2>&1 &
           npx wait-on tcp:127.0.0.1:5173 --timeout 120000
 
+      - name: DIAG login page
+        if: always()
+        run: |
+          node --input-type=module -e "
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch();
+          const page = await browser.newPage();
+          const logs = [];
+          page.on('console', m => logs.push(m.type()+': '+m.text()));
+          page.on('pageerror', e => logs.push('pageerror: '+e.message));
+          let status = 'none';
+          try { const r = await page.goto('http://localhost:5173/login', { waitUntil: 'networkidle', timeout: 30000 }); status = r && r.status(); } catch (e) { logs.push('goto: '+e.message); }
+          const html = await page.content();
+          const email = await page.getByPlaceholder('you@company.com').count();
+          console.log('::error title=DIAG3::status='+status+' bodyLen='+html.length+' emailInputs='+email+' logs='+JSON.stringify(logs).slice(0,1500));
+          await browser.close();
+          "
+
       - name: Run Playwright
         id: playwright
         continue-on-error: true
