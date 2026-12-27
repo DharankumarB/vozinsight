@@ -360,19 +360,29 @@ test.describe('VozGrid worksheet — real browser', () => {
     await expect(ribbonTabs.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
 
     const addressOf = async () => (await page.locator('.sheet-formula-address').innerText()).trim();
-    const cellAtAddress = (address, columnIndex = 0) => {
-      const rowNumber = address.replace(/^[A-Z]+/, '');
-      return page
-        .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
-        .locator('td.sheet-cell')
-        .nth(columnIndex);
-    };
+    // A cell is located by the row number its own header renders, never by the
+    // formula bar. The formula bar reports the row's stored `rowIndex`, while
+    // the header reports the same number — but reading it off the row that was
+    // actually clicked removes any dependence on how the two are derived, so a
+    // mismatch can never make this test assert against the wrong cell.
+    const rowNumberOf = (rowLocator) => rowLocator
+      .locator('.sheet-row-header span')
+      .first()
+      .innerText()
+      .then((text) => text.trim());
+    const cellAtRow = (rowNumber, columnIndex = 0) => page
+      .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+      .locator('td.sheet-cell')
+      .nth(columnIndex);
 
     // --- 1. Select the first cell ------------------------------------------
-    await page.locator('tr.sheet-row').first().locator('td.sheet-cell').first().click();
+    const firstRow = page.locator('tr.sheet-row').first();
+    await firstRow.locator('td.sheet-cell').first().click();
     const address = await addressOf();
     expect(address, 'a cell must be selected').toMatch(/^[A-Z]+\d+$/);
-    const cell = () => cellAtAddress(address);
+    const rowNumber = await rowNumberOf(firstRow);
+    expect(rowNumber, 'the clicked row must render a row number').toMatch(/^\d+$/);
+    const cell = () => cellAtRow(rowNumber);
     // Formatting is presentation: the stored value must be untouched by every
     // step below, so it is captured before any of them run.
     const valueBefore = await cell().locator('.sheet-cell-value').innerText();
@@ -464,18 +474,30 @@ test.describe('VozGrid worksheet — real browser', () => {
     await openWorksheet(page);
 
     const panel = page.getByRole('tabpanel');
+    const rowNumberOf = (rowLocator) => rowLocator
+      .locator('.sheet-row-header span')
+      .first()
+      .innerText()
+      .then((text) => text.trim());
     const cellAt = (rowNumber, columnIndex) => page
       .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
       .locator('td.sheet-cell')
       .nth(columnIndex);
 
     // --- 1. Select a 2x2 block ------------------------------------------
-    const firstCell = page.locator('tr.sheet-row').first().locator('td.sheet-cell').first();
-    await firstCell.click();
+    // The row numbers are read from the rows themselves, so the block is
+    // wherever the worksheet happens to start, not a hard-coded address.
+    const firstRow = page.locator('tr.sheet-row').first();
+    const secondRow = page.locator('tr.sheet-row').nth(1);
+    await firstRow.locator('td.sheet-cell').first().click();
     // Shift-click the opposite corner: the grid must report a range, so the
     // border commands below run against four cells, not one.
-    await page.locator('tr.sheet-row').nth(1).locator('td.sheet-cell').nth(2).click({ modifiers: ['Shift'] });
-    const block = [[1, 0], [1, 2], [2, 0], [2, 2]];
+    await secondRow.locator('td.sheet-cell').nth(2).click({ modifiers: ['Shift'] });
+    const rowNumbers = await Promise.all([firstRow, secondRow].map((row) => rowNumberOf(row)));
+    const block = [
+      [rowNumbers[0], 0], [rowNumbers[0], 2],
+      [rowNumbers[1], 0], [rowNumbers[1], 2],
+    ];
 
     // --- 2. All Borders draws every edge of every cell -------------------
     await panel.getByRole('button', { name: 'Borders', exact: true }).click();
@@ -546,25 +568,25 @@ test.describe('VozGrid worksheet — real browser', () => {
     // --- 7. Re-apply, then reload: borders are stored beside the value ----
     await panel.getByRole('button', { name: 'Borders', exact: true }).click();
     await page.getByRole('option', { name: 'Outside Borders' }).click();
-    await expect(cellAt(1, 0), 'an outside border must be drawn on the range edge').toHaveCSS(
+    await expect(cellAt(rowNumbers[0], 0), 'an outside border must be drawn on the range edge').toHaveCSS(
       'border-top-style',
       'solid',
       { timeout: 20_000 },
     );
-    await expect(cellAt(2, 2)).toHaveCSS('border-bottom-style', 'solid');
+    await expect(cellAt(rowNumbers[1], 2)).toHaveCSS('border-bottom-style', 'solid');
 
     await page.reload();
     await page.getByRole('grid').waitFor({ timeout: 30_000 });
-    await expect(cellAt(1, 0), 'the border must survive a reload').toHaveCSS('border-top-style', 'solid', {
+    await expect(cellAt(rowNumbers[0], 0), 'the border must survive a reload').toHaveCSS('border-top-style', 'solid', {
       timeout: 20_000,
     });
-    await expect(cellAt(2, 2), 'the border must survive a reload').toHaveCSS('border-bottom-style', 'solid', {
+    await expect(cellAt(rowNumbers[1], 2), 'the border must survive a reload').toHaveCSS('border-bottom-style', 'solid', {
       timeout: 20_000,
     });
 
     // --- 8. Reset Borders in the Appearance group -------------------------
     await panel.getByRole('button', { name: 'Reset Borders', exact: true }).click();
-    await expect(cellAt(1, 0), 'reset borders must remove the edge').toHaveCSS('border-top-style', 'none', {
+    await expect(cellAt(rowNumbers[0], 0), 'reset borders must remove the edge').toHaveCSS('border-top-style', 'none', {
       timeout: 20_000,
     });
 
