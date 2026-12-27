@@ -132,7 +132,40 @@ async function captureFormattingPatch(page, fixture, action) {
   );
   await action();
   const [request, response] = await Promise.all([requestPromise, responsePromise]);
-  return { request, response };
+  // Read the payload off the response's own request. Reading it off the
+  // `waitForRequest` result would assert bytes that a second, unrelated PATCH
+  // could have replaced.
+  return { request, response, payload: response.request().postDataJSON() };
+}
+
+/**
+ * Prints the rendered state of every cell of the block to the test log.
+ *
+ * A border that survives a clear is invisible in an assertion message: the
+ * locator and the expected value are identical to the ones for a border that
+ * did clear. This dumps the inline style attribute and all four computed edges,
+ * so the CI log says which layer kept the border — the document, the client
+ * state, or the DOM.
+ */
+async function dumpBlock(page, rowNumbers, label) {
+  const lines = [];
+  for (let rowOffset = 0; rowOffset < 3; rowOffset += 1) {
+    for (let columnIndex = 0; columnIndex < 3; columnIndex += 1) {
+      const cell = cellAtRow(page, rowNumbers[rowOffset], columnIndex);
+      const inline = await cell.getAttribute('style');
+      const computed = await cell.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return ['top', 'bottom', 'left', 'right']
+          .map((side) => {
+            const name = `border${side[0].toUpperCase()}${side.slice(1)}`;
+            return `${side}:${style[`${name}Width`]}/${style[`${name}Style`]}/${style[`${name}Color`]}`;
+          })
+          .join(' ');
+      });
+      lines.push(`DIAG ${label} r${rowOffset}c${columnIndex} inline=${inline || '(none)'} computed=${computed}`);
+    }
+  }
+  console.log(lines.join('\n'));
 }
 
 /** Asserts every edge of every update in a formatting payload. */
@@ -200,7 +233,7 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
     expect(outsideBody.cells, 'eight cells of a 3x3 block carry an outer edge').toBe(8);
     expect(outsideBody.updated, 'three row documents are written').toBe(3);
 
-    const outsideUpdates = outside.request.postDataJSON().updates;
+    const outsideUpdates = outside.payload.updates;
     expect(outsideUpdates).toHaveLength(8);
     const sideSets = new Map();
     for (const update of outsideUpdates) {
@@ -222,7 +255,7 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
     });
     expect(styled.response.status()).toBe(200);
     expect((await styled.response.json()).success).toBe(true);
-    expectEdges(styled.request.postDataJSON(), { style: 'dashed', width: 1, color: DEFAULT_BORDER_COLOUR });
+    expectEdges(styled.payload, { style: 'dashed', width: 1, color: DEFAULT_BORDER_COLOUR });
     for (const [rowOffset, columnIndex, sides] of EDGE_SIDES) {
       for (const side of sides) {
         await expect(
@@ -239,7 +272,7 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
     });
     expect(weighted.response.status()).toBe(200);
     expect((await weighted.response.json()).success).toBe(true);
-    expectEdges(weighted.request.postDataJSON(), { style: 'dashed', width: 3, color: DEFAULT_BORDER_COLOUR });
+    expectEdges(weighted.payload, { style: 'dashed', width: 3, color: DEFAULT_BORDER_COLOUR });
     for (const [rowOffset, columnIndex, sides] of EDGE_SIDES) {
       for (const side of sides) {
         await expect(cellAt(rowOffset, columnIndex)).toHaveCSS(`border-${side}-width`, '3px', { timeout: 20_000 });
@@ -255,7 +288,7 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
     });
     expect(coloured.response.status()).toBe(200);
     expect((await coloured.response.json()).success).toBe(true);
-    expectEdges(coloured.request.postDataJSON(), EXPECTED_EDGE);
+    expectEdges(coloured.payload, EXPECTED_EDGE);
     for (const [rowOffset, columnIndex, sides] of EDGE_SIDES) {
       for (const side of sides) {
         await expect(
@@ -269,6 +302,8 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
       cellAt(1, 1),
       'an outside border must not draw inside the range',
     ).toHaveCSS('border-top-width', '0px');
+
+    await dumpBlock(page, rowNumbers, 'after-colour');
 
     // --- 6. Reload: the border must come back from MongoDB -----------------
     await page.reload();
@@ -325,7 +360,7 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
     });
     expect(cleared.response.status()).toBe(200);
     expect((await cleared.response.json()).success).toBe(true);
-    const clearedUpdates = cleared.request.postDataJSON().updates;
+    const clearedUpdates = cleared.payload.updates;
     expect(clearedUpdates, 'every cell of the block is cleared').toHaveLength(9);
     for (const update of clearedUpdates) {
       expect(update.style.borders, 'clearing removes all four edges of a cell').toEqual({
@@ -335,6 +370,21 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
         right: null,
       });
     }
+    // The document is the source of truth. If it is clean here and the DOM is
+    // not, the fault is in the client, and the dump below says which cell.
+    const clearedReadBackEarly = await page.request.get(rowsPath(fixture));
+    expect(clearedReadBackEarly.status()).toBe(200);
+    const earlyRows = new Map((await clearedReadBackEarly.json()).rows.map((row) => [row.rowIndex, row]));
+    for (let rowOffset = 0; rowOffset < 3; rowOffset += 1) {
+      for (let columnIndex = 0; columnIndex < 3; columnIndex += 1) {
+        expect(
+          earlyRows.get(fixture.rows[rowOffset].rowIndex)?.formatting?.[COLUMNS[columnIndex]] || {},
+          `the document must be clean after clearing ${COLUMNS[columnIndex]}@${fixture.rows[rowOffset].rowIndex}`,
+        ).toEqual({});
+      }
+    }
+    await dumpBlock(page, rowNumbers, 'after-clear');
+
     for (const [rowOffset, columnIndex, sides] of EDGE_SIDES) {
       for (const side of sides) {
         await expect(cellAt(rowOffset, columnIndex), 'clearing must remove the edge').toHaveCSS(

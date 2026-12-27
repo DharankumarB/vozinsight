@@ -155,22 +155,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # On a pull_request event GITHUB_SHA is the *merge* commit, and check
+          # runs are attached to the head commit — so querying by GITHUB_SHA
+          # finds nothing and the details are silently never published. Use the
+          # head sha the event carries, and fall back to GITHUB_SHA on a push.
+          COMMIT_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
           JOB_ID="${{ github.job }}"
           NAME="Server tests (real MongoDB)"
           # A commit can carry one check run per triggering event — a push and a
           # pull_request both run this workflow — so the name alone is ambiguous.
           # The check run for this job is the one whose id is this job's id, and
           # publishing to any other would put the details on a run nobody reads.
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
             --jq --arg name "$NAME" --arg job "$JOB_ID" \
             '[.check_runs[] | select(.name==$name) | select((.id|tostring)==$job) | .id] | .[0]')
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             echo "No check run matched job $JOB_ID; falling back to the newest \"$NAME\" run."
-            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
               --jq --arg name "$NAME" '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
           fi
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $GITHUB_SHA; skipping publish."
+            echo "No check run found for $COMMIT_SHA; skipping publish."
             exit 0
           fi
           {
@@ -407,12 +412,16 @@ jobs:
             for (const spec of node.specs||[]) {
               let msg='';
               for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
-              out.push(spec.title+' :: '+msg.split('\n').slice(0,6).join(' | '));
+              // Twenty lines: an assertion failure names the locator, the
+              // expected value and the received value, and the received value
+              // is the only line that says what actually happened. Six lines
+              // cut it off, which is what made the earlier failures unreadable.
+              out.push(spec.title+' :: '+msg.split('\n').slice(0,20).join(' | '));
             }
             for (const c of node.suites||[]) walk(c);
           };
           for (const su of r.suites||[]) walk(su);
-          console.log('::error title=Browser test failure::'+out.join(' /// ').slice(0,1700));
+          console.log('::error title=Browser test failure::'+out.join(' /// ').slice(0,9000));
           "
 
       # Two ways a browser run can look green while proving nothing: Playwright
@@ -493,22 +502,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # See the server job: on a pull_request event GITHUB_SHA is the merge
+          # commit, which carries no check runs, so the query below would find
+          # nothing and the details would never be published.
+          COMMIT_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
           JOB_ID="${{ github.job }}"
           NAME="Browser E2E (Playwright)"
           # A commit can carry one check run per triggering event — a push and a
           # pull_request both run this workflow — so the name alone is ambiguous.
           # The check run for this job is the one whose id is this job's id, and
           # publishing to any other would put the details on a run nobody reads.
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
             --jq --arg name "$NAME" --arg job "$JOB_ID" \
             '[.check_runs[] | select(.name==$name) | select((.id|tostring)==$job) | .id] | .[0]')
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             echo "No check run matched job $JOB_ID; falling back to the newest \"$NAME\" run."
-            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
               --jq --arg name "$NAME" '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
           fi
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $GITHUB_SHA; skipping publish."
+            echo "No check run found for $COMMIT_SHA; skipping publish."
             exit 0
           fi
           {
