@@ -9,23 +9,6 @@ const out = [];
 const browser = await chromium.launch();
 const page = await browser.newPage();
 
-// Capture the most recent worksheet read so the server's answer is visible.
-let rowsResponse = null;
-page.on('response', async (response) => {
-  if (!response.url().includes('/rows')) return;
-  try {
-    const json = await response.json();
-    const first = json.rows?.[0];
-    rowsResponse = JSON.stringify({
-      status: response.status(),
-      row0: first ? { rowIndex: first.rowIndex, city: first.rowData?.City, formulas: first.formulas } : null,
-      formulaValues: json.formulaValues,
-    });
-  } catch {
-    /* ignore */
-  }
-});
-
 try {
   await page.goto(`${WEB}/login`);
   await page.getByPlaceholder('you@company.com').fill(EMAIL);
@@ -42,36 +25,37 @@ try {
   await page.getByRole('grid').waitFor({ timeout: 30_000 });
   await page.waitForTimeout(4000);
 
-  // Dump the DOM row order as the grid actually renders it.
-  const domRows = await page.locator('tr.sheet-row').evaluateAll((rows) =>
-    rows.slice(0, 4).map((row) => ({
-      gutter: row.querySelector('.sheet-row-header span')?.textContent,
-      first: row.querySelector('.sheet-cell-value')?.textContent,
-    })),
-  );
-  out.push(`domRows=${JSON.stringify(domRows)}`);
+  const rows = page.locator('tr.sheet-row');
+  const count = await rows.count();
+  out.push(`rowCount=${count}`);
 
-  const firstRow = page.locator('tr.sheet-row').first();
-  await firstRow.locator('td.sheet-cell').first().click();
-  out.push(`addressSpan=${JSON.stringify(await page.locator('.sheet-formula-address').innerText())}`);
+  // Click each of the first three rendered rows and see which address the
+  // selection reports. If the address does not follow the row, the click is
+  // not reaching the cell.
+  for (let i = 0; i < Math.min(3, count); i += 1) {
+    const row = rows.nth(i);
+    const gutter = (await row.locator('.sheet-row-header span').first().innerText()).trim();
+    const first = (await row.locator('td.sheet-cell').first().locator('.sheet-cell-value').innerText()).trim();
+    await row.locator('td.sheet-cell').first().click();
+    await page.waitForTimeout(250);
+    const address = await page.locator('.sheet-formula-address').innerText();
+    const bar = await page.getByLabel('Formula bar', { exact: true }).inputValue();
+    out.push(`row${i}: gutter=${gutter} first=${JSON.stringify(first)} -> address=${JSON.stringify(address)} bar=${JSON.stringify(bar)}`);
+  }
 
+  // Now write a formula into whichever cell is selected and watch it.
+  const address = await page.locator('.sheet-formula-address').innerText();
   const bar = page.getByLabel('Formula bar', { exact: true });
-  out.push(`barBefore=${JSON.stringify(await bar.inputValue())}`);
-
-  const cell = firstRow.locator('td.sheet-cell').first().locator('.sheet-cell-value');
   await bar.fill('=2+3');
   await bar.press('Enter');
-  await page.waitForTimeout(5000);
-
-  out.push(`cellAfter=${JSON.stringify(await cell.innerText())}`);
-  out.push(`hasFormulaBadge=${await page.locator('.sheet-formula-badge').count()}`);
-  out.push(`domRowsAfter=${JSON.stringify(await page.locator('tr.sheet-row').evaluateAll((rows) => rows.slice(0, 4).map((row) => ({
-    gutter: row.querySelector('.sheet-row-header span')?.textContent,
-    first: row.querySelector('.sheet-cell-value')?.textContent,
+  await page.waitForTimeout(4000);
+  out.push(`afterWrite address=${JSON.stringify(address)} addressSpan=${JSON.stringify(await page.locator('.sheet-formula-address').innerText())}`);
+  out.push(`formulaBadges=${await page.locator('.sheet-formula-badge').count()}`);
+  out.push(`values=${JSON.stringify(await page.locator('tr.sheet-row').evaluateAll((rs) => rs.slice(0, 4).map((r) => ({
+    gutter: r.querySelector('.sheet-row-header span')?.textContent,
+    v: r.querySelector('.sheet-cell-value')?.textContent,
   }))))}`);
-
-  // What the server actually returned on the last /rows read.
-  if (rowsResponse) out.push(`serverAfter=${rowsResponse}`);
+  out.push(`notice=${JSON.stringify(await page.locator('.spreadsheet-notice').allInnerTexts())}`);
 } catch (e) {
   out.push(`FATAL ${String(e.message).split('\n').slice(0, 5).join(' | ')}`);
 }
