@@ -54,6 +54,7 @@ jobs:
         working-directory: server
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+          MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
 
       - name: Summarize server results
         if: always()
