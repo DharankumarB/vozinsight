@@ -300,9 +300,12 @@ jobs:
   e2e:
     name: Browser E2E (Playwright)
     runs-on: ubuntu-latest
-    # Needed only to publish the captured screenshots back onto the branch.
+    # `contents: write` publishes the captured screenshots back onto the branch;
+    # `checks: write` lets the failure details be written onto the check run,
+    # because job logs and artifacts are not downloadable from every environment.
     permissions:
       contents: write
+      checks: write
     services:
       mongo:
         image: mongo:7.0
