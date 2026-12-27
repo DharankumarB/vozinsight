@@ -33,11 +33,24 @@ const layoutSchema = z.object({
   frozenColumns: z.number().int().min(0).max(200).optional(),
 }).strict();
 
-const cellsSchema = z.object({
+/**
+ * A cell write.
+ *
+ * `formula` and the three positional hints are part of the real payload: the
+ * client always sends `formula` (empty when the cell holds a plain value), and
+ * a paste sends the source position so relative references can be shifted. They
+ * were missing here while the schema was `.strict()`, so every edit was rejected
+ * with "Unrecognized key" and no cell could be saved from the browser.
+ */
+export const cellsSchema = z.object({
   updates: z.array(z.object({
     rowId: z.string().trim().min(1).max(50),
     column: z.string().trim().min(1).max(200),
     value: z.union([z.string().max(10000), z.number().finite(), z.boolean(), z.null()]),
+    formula: z.string().max(8192).optional(),
+    columnIndex: z.number().int().min(0).max(2000).optional(),
+    sourceRowIndex: z.number().int().min(0).optional(),
+    sourceColumnIndex: z.number().int().min(0).max(2000).optional(),
   }).strict()).min(1).max(2000),
 }).strict();
 

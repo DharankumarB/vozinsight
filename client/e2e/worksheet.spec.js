@@ -97,12 +97,13 @@ test.describe('VozGrid worksheet — real browser', () => {
     await page.locator('.sheet-filter-chip').first().click();
     await expect(page.locator('.sheet-filter-chip')).toHaveCount(1);
 
-    // Restore the second filter by applying it again.
-    await page.getByRole('button', { name: 'Filter Premium' }).click();
-    const premiumMenu2 = page.getByRole('dialog', { name: 'Filter Premium' });
-    await premiumMenu2.locator('select').first().selectOption('greaterThan');
-    await premiumMenu2.getByRole('spinbutton').fill('3000');
-    await premiumMenu2.getByRole('button', { name: 'Apply' }).click();
+    // The chip that was removed was the City condition (conditions keep their
+    // order), so restoring the count means re-applying City, not Premium.
+    await page.getByRole('button', { name: 'Filter City' }).click();
+    const cityMenu2 = page.getByRole('dialog', { name: 'Filter City' });
+    await cityMenu2.locator('select').first().selectOption('equals');
+    await cityMenu2.getByRole('textbox').fill('Chennai');
+    await cityMenu2.getByRole('button', { name: 'Apply' }).click();
     await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
 
     // --- 4. Sort descending from the filter menu --------------------------

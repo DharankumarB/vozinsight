@@ -795,6 +795,7 @@ export default function Spreadsheet() {
         onSelectionChange={setGridSelection}
         focusCell={focusCell}
         formulaValues={formulaValues}
+        sort={sort}
         filterColumn={filterColumn}
         filteredColumns={filterSpec.conditions.map((condition) => condition.column)}
         onColumnFilter={(column) => setFilterColumn((current) => (current === column ? '' : column))}

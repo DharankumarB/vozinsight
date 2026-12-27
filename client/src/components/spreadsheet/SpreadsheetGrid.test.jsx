@@ -153,6 +153,25 @@ describe('formula bar and formula cells', () => {
     ]);
   });
 
+  it('shows the sort direction on the column header it applies to', () => {
+    const { container } = render(
+      <SpreadsheetGrid
+        columns={columns}
+        rows={rows}
+        totalRows={2}
+        sheet={sheet}
+        sort={[{ column: 'Premium', direction: 'desc' }]}
+      />,
+    );
+    const indicator = container.querySelector('.sheet-col-sort');
+    expect(indicator).toBeTruthy();
+    expect(indicator.getAttribute('aria-label')).toBe('Sorted descending');
+    expect(indicator.textContent).toBe('↓');
+    // The unsorted column must not claim a direction.
+    const headers = container.querySelectorAll('.sheet-col-header');
+    expect(headers[0].querySelector('.sheet-col-sort')).toBeNull();
+  });
+
   it('marks a formula cell distinctly so it is not mistaken for raw data', () => {
     const { container } = render(
       <SpreadsheetGrid
