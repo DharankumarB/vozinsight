@@ -502,19 +502,19 @@ test.describe('VozGrid worksheet — real browser', () => {
     // --- 2. All Borders draws every edge of every cell -------------------
     await panel.getByRole('button', { name: 'Borders', exact: true }).click();
     await page.getByRole('option', { name: 'All Borders' }).click();
+    // Whether an edge exists is answered by its WIDTH: the stylesheet reset
+    // gives every cell `border-style: solid` with a width of 0, so a style
+    // assertion cannot tell "no border" from "a border".
     for (const [rowNumber, columnIndex] of block) {
       const cell = cellAt(rowNumber, columnIndex);
-      await expect(cell, `cell ${rowNumber}/${columnIndex} must get a top border`).toHaveCSS('border-top-style', 'solid', {
-        timeout: 20_000,
-      });
-      await expect(cell).toHaveCSS('border-bottom-style', 'solid');
-      await expect(cell).toHaveCSS('border-left-style', 'solid');
-      await expect(cell).toHaveCSS('border-right-style', 'solid');
-      // Weight and colour are asserted on the computed style, which is what is
-      // actually drawn. (The inline declaration is serialised by the CSSOM as
-      // the shorthands `border-width`/`border-style`/`border-color`, so it is
-      // not a stable thing to match on.)
-      await expect(cell).toHaveCSS('border-top-width', '1px');
+      await expect(cell, `cell ${rowNumber}/${columnIndex} must get a top border`).toHaveCSS(
+        'border-top-width',
+        '1px',
+        { timeout: 20_000 },
+      );
+      await expect(cell).toHaveCSS('border-bottom-width', '1px');
+      await expect(cell).toHaveCSS('border-left-width', '1px');
+      await expect(cell).toHaveCSS('border-right-width', '1px');
       await expect(cell).toHaveCSS('border-top-color', 'rgb(74, 68, 85)');
     }
 
@@ -559,35 +559,41 @@ test.describe('VozGrid worksheet — real browser', () => {
     await panel.getByRole('button', { name: 'Clear Borders', exact: true }).click();
     for (const [rowNumber, columnIndex] of block) {
       await expect(cellAt(rowNumber, columnIndex), 'clearing borders must remove the top edge').toHaveCSS(
-        'border-top-style',
-        'none',
+        'border-top-width',
+        '0px',
         { timeout: 20_000 },
       );
-      await expect(cellAt(rowNumber, columnIndex)).toHaveCSS('border-left-style', 'none');
+      await expect(cellAt(rowNumber, columnIndex)).toHaveCSS('border-left-width', '0px');
     }
 
     // --- 7. Re-apply, then reload: borders are stored beside the value ----
     await panel.getByRole('button', { name: 'Borders', exact: true }).click();
     await page.getByRole('option', { name: 'Outside Borders' }).click();
     await expect(cellAt(rowNumbers[0], 0), 'an outside border must be drawn on the range edge').toHaveCSS(
-      'border-top-style',
-      'solid',
+      'border-top-width',
+      '1px',
       { timeout: 20_000 },
     );
-    await expect(cellAt(rowNumbers[1], 2)).toHaveCSS('border-bottom-style', 'solid');
+    await expect(cellAt(rowNumbers[1], 2)).toHaveCSS('border-bottom-width', '1px');
+    // The interior of the range is left alone by an outside border.
+    await expect(cellAt(rowNumbers[1], 1), 'an outside border must not draw inside the range').toHaveCSS(
+      'border-top-width',
+      '0px',
+      { timeout: 20_000 },
+    );
 
     await page.reload();
     await page.getByRole('grid').waitFor({ timeout: 30_000 });
-    await expect(cellAt(rowNumbers[0], 0), 'the border must survive a reload').toHaveCSS('border-top-style', 'solid', {
+    await expect(cellAt(rowNumbers[0], 0), 'the border must survive a reload').toHaveCSS('border-top-width', '1px', {
       timeout: 20_000,
     });
-    await expect(cellAt(rowNumbers[1], 2), 'the border must survive a reload').toHaveCSS('border-bottom-style', 'solid', {
+    await expect(cellAt(rowNumbers[1], 2), 'the border must survive a reload').toHaveCSS('border-bottom-width', '1px', {
       timeout: 20_000,
     });
 
     // --- 8. Reset Borders in the Appearance group -------------------------
     await panel.getByRole('button', { name: 'Reset Borders', exact: true }).click();
-    await expect(cellAt(rowNumbers[0], 0), 'reset borders must remove the edge').toHaveCSS('border-top-style', 'none', {
+    await expect(cellAt(rowNumbers[0], 0), 'reset borders must remove the edge').toHaveCSS('border-top-width', '0px', {
       timeout: 20_000,
     });
 
