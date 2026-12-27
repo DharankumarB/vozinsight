@@ -253,6 +253,164 @@ describe('Spreadsheet page', () => {
     });
   });
 
+  describe('VozGrid ribbon integration', () => {
+    /** The ribbon's tab strip, scoped so worksheet tabs cannot interfere. */
+    function ribbonTablist() {
+      return screen.getByRole('tablist', { name: 'VozGrid ribbon' });
+    }
+
+    /** The ribbon's command area for the active tab. */
+    function ribbonPanel() {
+      return screen.getByRole('tabpanel');
+    }
+
+    function openRibbonTab(name) {
+      fireEvent.click(within(ribbonTablist()).getByRole('tab', { name }));
+    }
+
+    function ribbonButton(name) {
+      return within(ribbonPanel()).getByRole('button', { name });
+    }
+
+    it('renders the seven ribbon tabs above the worksheet', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      const tabs = within(ribbonTablist()).getAllByRole('tab');
+      expect(tabs.map((tab) => tab.textContent)).toEqual([
+        'Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View',
+      ]);
+      expect(within(ribbonTablist()).getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('switches ribbon tabs without reloading the worksheet', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      await screen.findByRole('grid');
+      const callsBefore = fetchSheetRows.mock.calls.length;
+
+      for (const tab of ['Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View', 'Home']) {
+        openRibbonTab(tab);
+      }
+
+      expect(fetchSheetRows.mock.calls.length).toBe(callsBefore);
+      // The rows and the grid survived every tab switch.
+      const grid = screen.getByRole('grid');
+      expect(within(grid).getByText('Asha')).toBeTruthy();
+      expect(within(grid).getByText('Ravi')).toBeTruthy();
+    });
+
+    it('opens Find from the ribbon and leaves the worksheet intact', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      await screen.findByRole('grid');
+
+      fireEvent.click(ribbonButton('Find'));
+      expect(await screen.findByRole('dialog', { name: 'Find and replace' })).toBeTruthy();
+      expect(within(screen.getByRole('grid')).getByText('Asha')).toBeTruthy();
+    });
+
+    it('clears filters from the ribbon Data tab', async () => {
+      fetchSheetRows.mockImplementation(async (_datasetId, _sheetId, options = {}) => {
+        const filtered = Array.isArray(options.filters?.conditions) && options.filters.conditions.length > 0;
+        return filtered
+          ? { rows: [rows[0]], pagination: { page: 1, limit: 200, total: 1, pages: 1, filtered: true, datasetTotal: 2 } }
+          : { rows, pagination: { page: 1, limit: 200, total: 2, pages: 1, filtered: false, datasetTotal: 2 } };
+      });
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+
+      // Apply a filter through the existing column menu first.
+      fireEvent.click(screen.getByRole('button', { name: 'Filter Name' }));
+      const menu = await screen.findByRole('dialog', { name: /Filter Name/ });
+      fireEvent.change(within(menu).getByRole('textbox'), { target: { value: 'Asha' } });
+      fireEvent.click(within(menu).getByRole('button', { name: 'Apply' }));
+      expect(await screen.findByText('Showing 1 of 2 records')).toBeTruthy();
+
+      openRibbonTab('Data');
+      fireEvent.click(ribbonButton('Clear Filters'));
+      await waitFor(() => {
+        const call = fetchSheetRows.mock.calls.at(-1);
+        expect(call[2].filters.conditions).toHaveLength(0);
+      });
+    });
+
+    it('sorts by the selected column from the ribbon Data tab', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      await screen.findByRole('grid');
+
+      openRibbonTab('Data');
+      fireEvent.click(ribbonButton('Sort Ascending'));
+      await waitFor(() => {
+        const call = fetchSheetRows.mock.calls.at(-1);
+        expect(call[2].sort).toEqual([{ column: 'Name', direction: 'asc' }]);
+      });
+    });
+
+    it('toggles gridlines from the ribbon View tab', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      await screen.findByRole('grid');
+
+      const shell = document.querySelector('.sheet-grid-shell');
+      expect(shell.className).not.toContain('no-gridlines');
+
+      openRibbonTab('View');
+      fireEvent.click(ribbonButton('Gridlines'));
+      expect(document.querySelector('.sheet-grid-shell').className).toContain('no-gridlines');
+
+      fireEvent.click(ribbonButton('Gridlines'));
+      expect(document.querySelector('.sheet-grid-shell').className).not.toContain('no-gridlines');
+    });
+
+    it('hides and restores the formula bar from the ribbon View tab', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      expect(await screen.findByLabelText('Formula bar')).toBeTruthy();
+
+      openRibbonTab('View');
+      fireEvent.click(ribbonButton('Formula Bar'));
+      expect(screen.queryByLabelText('Formula bar')).toBeNull();
+
+      fireEvent.click(ribbonButton('Formula Bar'));
+      expect(await screen.findByLabelText('Formula bar')).toBeTruthy();
+    });
+
+    it('inserts a function into the formula bar from the Formulas tab', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      const formulaBar = await screen.findByLabelText('Formula bar');
+
+      openRibbonTab('Formulas');
+      fireEvent.click(ribbonButton('Insert Function'));
+      const listbox = await screen.findByRole('listbox', { name: 'Insert Function' });
+      fireEvent.click(within(listbox).getByRole('option', { name: /^SUM/ }));
+
+      // The cell holds plain text, so the function starts a fresh formula.
+      expect(formulaBar.value).toBe('=SUM(');
+    });
+
+    it('keeps cell editing working after ribbon interaction', async () => {
+      renderPage();
+      await screen.findByRole('heading', { name: 'Members' });
+      const grid = await screen.findByRole('grid');
+
+      openRibbonTab('Data');
+      openRibbonTab('Home');
+
+      fireEvent.doubleClick(within(grid).getByText('Asha'));
+      const input = screen.getByLabelText('Edit A1');
+      fireEvent.change(input, { target: { value: 'Asha Rao' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      await waitFor(() => {
+        expect(updateSheetCells).toHaveBeenCalled();
+      });
+      const payload = updateSheetCells.mock.calls.at(-1)[2];
+      expect(payload[0]).toMatchObject({ rowId: 'row-1', column: 'Name', value: 'Asha Rao' });
+    });
+  });
+
   it('retries loading rows when the failure panel is acknowledged', async () => {
     fetchSheetRows.mockRejectedValueOnce({
       response: { data: { message: 'Server temporarily unavailable.' } },

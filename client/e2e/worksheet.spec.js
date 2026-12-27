@@ -177,4 +177,90 @@ test.describe('VozGrid worksheet — real browser', () => {
     // --- 6. No console errors or failed requests ---------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
   });
+
+  /**
+   * Ribbon architecture: tab navigation, group layout, honest disabled states,
+   * and proof that switching tabs leaves the worksheet untouched.
+   *
+   * Screenshots of every tab are written to test-results/ribbon/ so the
+   * acceptance report can show the real rendered interface.
+   */
+  test('switches ribbon tabs without disturbing the worksheet', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    const ribbonTabs = page.getByRole('tablist', { name: 'VozGrid ribbon' });
+    await expect(ribbonTabs).toBeVisible();
+
+    // --- 1. All seven tabs are present, Home active ------------------------
+    const expectedTabs = ['Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View'];
+    await expect(ribbonTabs.getByRole('tab')).toHaveCount(7);
+    for (const name of expectedTabs) {
+      await expect(ribbonTabs.getByRole('tab', { name, exact: true })).toBeVisible();
+    }
+    await expect(ribbonTabs.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    // --- 2. Home shows its command groups ----------------------------------
+    const panel = page.getByRole('tabpanel');
+    for (const group of ['Clipboard', 'Font', 'Alignment', 'Number', 'Styles', 'Editing']) {
+      await expect(panel.getByRole('group', { name: group })).toBeVisible();
+    }
+
+    // --- 3. Unbuilt commands are disabled, working ones are not ------------
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Format Painter', exact: true })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Find', exact: true })).toBeEnabled();
+
+    // --- 4. Every tab renders its own groups and leaves the grid intact -----
+    const groupsByTab = {
+      Insert: ['Tables', 'Charts', 'PivotTables', 'Illustrations', 'Links'],
+      'Page Layout': ['Page Setup', 'Sheet Options', 'Print'],
+      Formulas: ['Function Library', 'Calculation', 'Formula Auditing'],
+      Data: ['Sort & Filter', 'Queries', 'Data Tools'],
+      Review: ['Notes', 'Protect', 'Changes'],
+      View: ['Workbook Views', 'Show', 'Freeze', 'Zoom'],
+    };
+
+    await page.screenshot({ path: 'test-results/ribbon/home.png', fullPage: false });
+
+    for (const [tabName, groups] of Object.entries(groupsByTab)) {
+      await ribbonTabs.getByRole('tab', { name: tabName, exact: true }).click();
+      await expect(ribbonTabs.getByRole('tab', { name: tabName, exact: true })).toHaveAttribute('aria-selected', 'true');
+      for (const group of groups) {
+        await expect(panel.getByRole('group', { name: group })).toBeVisible();
+      }
+      // The worksheet must survive every switch: same grid, same loaded rows.
+      await expect(page.getByRole('grid')).toBeVisible();
+      await expect(page.locator('.sheet-cell-value').first()).toBeVisible();
+      const slug = tabName.toLowerCase().replace(/\s+/g, '-');
+      await page.screenshot({ path: `test-results/ribbon/${slug}.png`, fullPage: false });
+    }
+
+    // --- 5. A working command drives real worksheet behaviour ---------------
+    await ribbonTabs.getByRole('tab', { name: 'Data', exact: true }).click();
+    await panel.getByRole('button', { name: 'Sort Ascending', exact: true }).click();
+    await expect(page.locator('.sheet-col-sort')).toBeVisible({ timeout: 20_000 });
+
+    await panel.getByRole('button', { name: 'Clear Filters', exact: true }).click();
+    await expect(page.locator('.sheet-col-sort')).toHaveCount(0, { timeout: 20_000 });
+
+    // --- 6. Keyboard navigation across tabs ---------------------------------
+    await ribbonTabs.getByRole('tab', { name: 'Home', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(ribbonTabs.getByRole('tab', { name: 'Insert', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('End');
+    await expect(ribbonTabs.getByRole('tab', { name: 'View', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    // --- 7. The worksheet is still fully usable ------------------------------
+    await expect(page.getByRole('grid')).toBeVisible();
+    await expect(page.locator('.sheet-cell-value').first()).toBeVisible();
+    await expect(page.getByLabel('Formula bar')).toBeVisible();
+
+    // --- 8. No console errors or failed requests ----------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
 });

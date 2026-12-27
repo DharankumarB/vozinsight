@@ -307,7 +307,7 @@ jobs:
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
-          EXPECTED_E2E_TESTS: '2'
+          EXPECTED_E2E_TESTS: '3'
 
       # Playwright exits 0 when it finds no tests, which would let an empty run
       # masquerade as a pass. This step refuses that.
@@ -324,13 +324,25 @@ jobs:
           // A zero count means the suite silently did not run. An unexpected
           // count means a test was added or dropped without this guard being
           // updated, which is exactly the drift this is meant to catch.
-          const expected = Number(process.env.EXPECTED_E2E_TESTS || 2);
+          const expected = Number(process.env.EXPECTED_E2E_TESTS || 3);
           if (count !== expected) {
             console.error(`Expected ${expected} browser tests, executed ${count}.`);
             process.exit(1);
           }
           "
           echo "Browser tests executed: see above" >> "$GITHUB_STEP_SUMMARY"
+
+      # Screenshots of the real rendered ribbon, one per tab, taken by the
+      # Playwright test. Uploaded so the interface can be reviewed without
+      # running the stack locally.
+      - name: Upload ribbon screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vozgrid-ribbon-screenshots
+          path: client/test-results/ribbon/*.png
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Summarize E2E results
         if: always()

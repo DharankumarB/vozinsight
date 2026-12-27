@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Filter } from 'lucide-react';
 import {
   applyPaste,
@@ -31,13 +31,16 @@ function useDocumentMouseUp(onUp) {
   }, [onUp]);
 }
 
-export default function SpreadsheetGrid({
+const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
   columns = [],
   rows = [],
   totalRows = 0,
   sheet,
   loading = false,
   readOnly = false,
+  /** View-tab presentation options; purely visual, never data. */
+  showFormulaBar = true,
+  showGridlines = true,
   onCellCommit,
   onLayoutChange,
   onRequestMore,
@@ -53,7 +56,7 @@ export default function SpreadsheetGrid({
   filteredColumns = [],
   sort = [],
   onColumnFilter,
-}) {
+}, ref) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -65,6 +68,7 @@ export default function SpreadsheetGrid({
   const draggingRef = useRef(false);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+  const formulaInputRef = useRef(null);
   const resizeRef = useRef(null);
 
   const hiddenRows = sheet?.hiddenRows || [];
@@ -252,6 +256,13 @@ export default function SpreadsheetGrid({
     window.setTimeout(() => setClipboardNote(''), 1800);
   }
 
+  /** Cut = copy the selection to the clipboard, then clear the cells. */
+  async function cutSelection() {
+    if (readOnly) return;
+    await copySelection();
+    clearSelection();
+  }
+
   function clearSelection() {
     if (readOnly) return;
     const updates = [];
@@ -277,6 +288,7 @@ export default function SpreadsheetGrid({
     const key = event.key;
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && key.toLocaleLowerCase('en-US') === 'c') { event.preventDefault(); copySelection(); return; }
+    if (modifier && key.toLocaleLowerCase('en-US') === 'x') { event.preventDefault(); cutSelection(); return; }
     if (modifier && key.toLocaleLowerCase('en-US') === 'v') { event.preventDefault(); pasteSelection(); return; }
     if (modifier && key.toLocaleLowerCase('en-US') === 'z') {
       event.preventDefault();
@@ -318,6 +330,39 @@ export default function SpreadsheetGrid({
       setSelection(next);
     }
   }
+
+  /**
+   * Imperative surface for the ribbon.
+   *
+   * The ribbon must not re-implement clipboard or selection logic, so it drives
+   * the same functions the grid's own keyboard shortcuts use. The handle is
+   * rebuilt on every render (no dependency array) because the handlers close
+   * over the current selection, editing state and rows.
+   */
+  useImperativeHandle(ref, () => ({
+    copy: () => copySelection(),
+    cut: () => cutSelection(),
+    paste: () => pasteSelection(),
+    clear: () => clearSelection(),
+    /**
+     * Inserts a function name into the formula bar for the active cell.
+     *
+     * A cell holding a plain value starts a fresh formula, so inserting SUM into
+     * a text cell yields "=SUM(" rather than gluing the function onto the text.
+     * An existing formula is appended to, which is how nested calls are built.
+     */
+    insertFormula: (text) => {
+      if (readOnly || typeof text !== 'string') return;
+      const apply = (current) => (String(current).trim().startsWith('=') ? `${current}${text}` : text);
+      if (editing && editing.row === selection.endRow && editing.column === selection.endColumn) {
+        setEditing((current) => ({ ...current, value: apply(current.value) }));
+      } else {
+        setFormulaDraft(apply);
+      }
+      formulaInputRef.current?.focus();
+    },
+    focus: () => scrollRef.current?.focus(),
+  }));
 
   function startResize(kind, index, event) {
     event.preventDefault();
@@ -385,12 +430,14 @@ export default function SpreadsheetGrid({
   }, [frozenColumns, visibleColumns, columnWidth]);
 
   return (
-    <div className="sheet-grid-shell">
+    <div className={`sheet-grid-shell${showGridlines ? '' : ' no-gridlines'}`}>
+      {showFormulaBar && (
       <div className="sheet-formula-bar">
         <span className="sheet-formula-address">
           {activeColumn ? `${columnLabel(selection.endColumn)}${activeRow ? activeRow.rowIndex + 1 : ''}` : ''}
         </span>
         <input
+          ref={formulaInputRef}
           className="sheet-formula-input"
           aria-label="Formula bar"
           value={editing?.row === selection.endRow && editing?.column === selection.endColumn ? editing.value : formulaDraft}
@@ -410,6 +457,7 @@ export default function SpreadsheetGrid({
         />
         {activeStoredFormula && <span className="sheet-formula-badge" title="This cell contains a formula">fx</span>}
       </div>
+      )}
       <div className="sheet-grid-statusbar">
         <span className="sheet-address">{rangeAddress(selection, visibleColumns)}</span>
         <span>{selection.endRow - selection.startRow + 1} row(s) × {selection.endColumn - selection.startColumn + 1} column(s) selected</span>
@@ -565,4 +613,6 @@ export default function SpreadsheetGrid({
       </div>
     </div>
   );
-}
+});
+
+export default SpreadsheetGrid;

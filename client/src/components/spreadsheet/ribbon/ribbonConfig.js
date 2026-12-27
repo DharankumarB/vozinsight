@@ -1,0 +1,544 @@
+import { MOST_USED_FUNCTIONS, FUNCTION_CATEGORIES } from './formulaFunctions.js';
+
+/**
+ * VozGrid ribbon configuration.
+ *
+ * This module is pure data plus two small resolvers. It contains no React, no
+ * JSX and no side effects, so every tab, group and command can be asserted in a
+ * unit test without rendering anything.
+ *
+ * Command shape
+ * -------------
+ *   id              stable identifier; the page dispatches on it
+ *   label           visible text and accessible name
+ *   icon            name registered in `ribbonIcons.js`
+ *   kind            'button' (default) | 'radio' | 'dropdown'
+ *   shortcut        optional hint shown in the tooltip
+ *   disabled        static disabled flag
+ *   disabledWhen    (ctx) => boolean, for state-dependent commands
+ *   disabledReason  why it is unavailable (string, or (ctx) => string)
+ *   options         dropdown entries: { value, label, description?, disabled?, disabledReason? }
+ *
+ * Commands that are not implemented yet are marked `disabled` with an explicit
+ * reason. They render as visibly disabled and can never be activated: the
+ * ribbon never pretends a feature exists.
+ */
+
+/** Shared wording for features that belong to a later VozGrid phase. */
+export const LATER_PHASE = 'Planned for a later VozGrid phase';
+
+/**
+ * @typedef {object} RibbonContext
+ * @property {boolean} hasWorksheet        a worksheet is loaded
+ * @property {boolean} hasActiveColumn     the selection maps to a real column
+ * @property {string}  activeColumn        column name under the selection
+ * @property {boolean} filtersActive       at least one filter condition is applied
+ * @property {boolean} sortActive          a sort is applied
+ * @property {boolean} gridlines           on-screen gridlines are shown
+ * @property {boolean} formulaBarVisible   the formula bar is shown
+ * @property {string}  viewMode            'normal' | 'page-layout' | 'page-break'
+ * @property {string[]} recentlyUsedFunctions
+ */
+
+/** Context every resolver can rely on, so `ctx.foo` never throws. */
+export const EMPTY_RIBBON_CONTEXT = Object.freeze({
+  hasWorksheet: false,
+  hasActiveColumn: false,
+  activeColumn: '',
+  filtersActive: false,
+  sortActive: false,
+  gridlines: true,
+  formulaBarVisible: true,
+  viewMode: 'normal',
+  recentlyUsedFunctions: [],
+});
+
+function command(id, label, icon, extra = {}) {
+  return { id, label, icon, kind: 'button', ...extra };
+}
+
+/** A command that exists in the design but is not implemented in this phase. */
+function planned(id, label, icon, reason = LATER_PHASE, extra = {}) {
+  return command(id, label, icon, { disabled: true, disabledReason: reason, ...extra });
+}
+
+function dropdown(id, label, icon, options, extra = {}) {
+  return command(id, label, icon, { kind: 'dropdown', options, ...extra });
+}
+
+function plannedDropdown(id, label, icon, options, reason = LATER_PHASE) {
+  return dropdown(id, label, icon, options, { disabled: true, disabledReason: reason });
+}
+
+/** Resolves whether a command is currently disabled. */
+export function resolveDisabled(command, context) {
+  const ctx = context || EMPTY_RIBBON_CONTEXT;
+  if (typeof command.disabled === 'function') return command.disabled(ctx);
+  if (typeof command.disabledWhen === 'function') return command.disabledWhen(ctx);
+  return Boolean(command.disabled);
+}
+
+/** Resolves the human-readable reason a command is unavailable. */
+export function resolveDisabledReason(command, context) {
+  const ctx = context || EMPTY_RIBBON_CONTEXT;
+  if (typeof command.disabledReason === 'function') return command.disabledReason(ctx);
+  if (command.disabledReason) return command.disabledReason;
+  return 'Not available right now';
+}
+
+/** Resolves whether a radio/toggle command is currently selected. */
+export function resolveSelected(command, context) {
+  const ctx = context || EMPTY_RIBBON_CONTEXT;
+  if (typeof command.selectedWhen === 'function') return command.selectedWhen(ctx);
+  return Boolean(command.selected);
+}
+
+const FONT_FAMILIES = [
+  { value: 'inter', label: 'Inter' },
+  { value: 'calibri', label: 'Calibri' },
+  { value: 'arial', label: 'Arial' },
+  { value: 'consolas', label: 'Consolas' },
+];
+
+const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 24].map((size) => ({
+  value: String(size),
+  label: `${size} pt`,
+}));
+
+const HORIZONTAL_ALIGNMENTS = [
+  { value: 'left', label: 'Align left' },
+  { value: 'center', label: 'Align centre' },
+  { value: 'right', label: 'Align right' },
+  { value: 'justify', label: 'Justify' },
+];
+
+const VERTICAL_ALIGNMENTS = [
+  { value: 'top', label: 'Align top' },
+  { value: 'middle', label: 'Align middle' },
+  { value: 'bottom', label: 'Align bottom' },
+];
+
+const NUMBER_FORMATS = [
+  { value: 'general', label: 'General' },
+  { value: 'number', label: 'Number' },
+  { value: 'currency', label: 'Currency' },
+  { value: 'percentage', label: 'Percentage' },
+  { value: 'date', label: 'Date' },
+  { value: 'text', label: 'Text' },
+];
+
+const MARGINS = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'narrow', label: 'Narrow' },
+  { value: 'wide', label: 'Wide' },
+];
+
+const ORIENTATIONS = [
+  { value: 'portrait', label: 'Portrait' },
+  { value: 'landscape', label: 'Landscape' },
+];
+
+const PAPER_SIZES = [
+  { value: 'a4', label: 'A4' },
+  { value: 'letter', label: 'Letter' },
+  { value: 'legal', label: 'Legal' },
+];
+
+const FUNCTION_LIBRARY_OPTIONS = FUNCTION_CATEGORIES.map((category) => ({
+  value: `category:${category.id}`,
+  label: category.label,
+  description: category.functions.slice(0, 4).join(', '),
+  children: category.functions.map((name) => ({ value: name, label: name })),
+}));
+
+const FREEZE_OPTIONS = [
+  { value: 'freeze-column', label: 'Freeze first column', description: 'Keep column A visible while scrolling' },
+  {
+    value: 'freeze-row',
+    label: 'Freeze top row',
+    description: 'Row freezing is stored but not yet rendered',
+    disabled: true,
+    disabledReason: 'The grid renders frozen columns only; row freezing arrives later',
+  },
+  { value: 'unfreeze', label: 'Unfreeze panes', description: 'Release every frozen row and column' },
+];
+
+export const RIBBON_GROUPS = Object.freeze({
+  home: [
+    {
+      id: 'home.clipboard',
+      label: 'Clipboard',
+      commands: [
+        command('home.clipboard.paste', 'Paste', 'clipboard-paste', {
+          shortcut: 'Ctrl+V',
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+        command('home.clipboard.cut', 'Cut', 'scissors', {
+          shortcut: 'Ctrl+X',
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+        command('home.clipboard.copy', 'Copy', 'copy', {
+          shortcut: 'Ctrl+C',
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+        planned(
+          'home.clipboard.format-painter',
+          'Format Painter',
+          'paintbrush',
+          'Format Painter needs cell formatting, which is planned for a later phase',
+        ),
+      ],
+    },
+    {
+      id: 'home.font',
+      label: 'Font',
+      commands: [
+        plannedDropdown(
+          'home.font.family',
+          'Font',
+          'type',
+          FONT_FAMILIES,
+          'Cell font formatting is planned for a later phase',
+        ),
+        plannedDropdown(
+          'home.font.size',
+          'Font Size',
+          'type',
+          FONT_SIZES,
+          'Cell font formatting is planned for a later phase',
+        ),
+        planned('home.font.bold', 'Bold', 'bold', 'Cell font formatting is planned for a later phase'),
+        planned('home.font.italic', 'Italic', 'italic', 'Cell font formatting is planned for a later phase'),
+        planned('home.font.underline', 'Underline', 'underline', 'Cell font formatting is planned for a later phase'),
+        planned('home.font.colour', 'Font Colour', 'palette', 'Cell font formatting is planned for a later phase'),
+        planned('home.font.fill', 'Fill Colour', 'paint-bucket', 'Cell font formatting is planned for a later phase'),
+      ],
+    },
+    {
+      id: 'home.alignment',
+      label: 'Alignment',
+      commands: [
+        plannedDropdown(
+          'home.alignment.horizontal',
+          'Horizontal',
+          'align-left',
+          HORIZONTAL_ALIGNMENTS,
+          'Cell alignment is planned for a later phase',
+        ),
+        plannedDropdown(
+          'home.alignment.vertical',
+          'Vertical',
+          'align-start-vertical',
+          VERTICAL_ALIGNMENTS,
+          'Cell alignment is planned for a later phase',
+        ),
+        planned('home.alignment.wrap', 'Wrap Text', 'wrap-text', 'Cell alignment is planned for a later phase'),
+        planned('home.alignment.merge', 'Merge Cells', 'merge', 'Cell alignment is planned for a later phase'),
+      ],
+    },
+    {
+      id: 'home.number',
+      label: 'Number',
+      commands: [
+        plannedDropdown(
+          'home.number.format',
+          'Number Format',
+          'hash',
+          NUMBER_FORMATS,
+          'Cell number formatting is planned for a later phase',
+        ),
+        planned('home.number.currency', 'Currency', 'dollar-sign', 'Cell number formatting is planned for a later phase'),
+        planned('home.number.percentage', 'Percentage', 'percent', 'Cell number formatting is planned for a later phase'),
+        planned('home.number.increase-decimals', 'Increase Decimals', 'hash', 'Cell number formatting is planned for a later phase'),
+        planned('home.number.decrease-decimals', 'Decrease Decimals', 'hash', 'Cell number formatting is planned for a later phase'),
+      ],
+    },
+    {
+      id: 'home.styles',
+      label: 'Styles',
+      commands: [
+        planned('home.styles.conditional', 'Conditional Formatting', 'scan-line', 'Conditional formatting is planned for a later phase'),
+        planned('home.styles.cell-styles', 'Cell Styles', 'layout-template', 'Cell styles are planned for a later phase'),
+      ],
+    },
+    {
+      id: 'home.editing',
+      label: 'Editing',
+      commands: [
+        command('home.editing.find', 'Find', 'search', {
+          shortcut: 'Ctrl+F',
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+        command('home.editing.replace', 'Replace', 'replace', {
+          shortcut: 'Ctrl+H',
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+        command('home.editing.clear', 'Clear', 'eraser', {
+          shortcut: 'Delete',
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+      ],
+    },
+  ],
+
+  insert: [
+    {
+      id: 'insert.tables',
+      label: 'Tables',
+      commands: [
+        planned('insert.tables.table', 'Table', 'table', 'Worksheet tables are planned for a later phase'),
+      ],
+    },
+    {
+      id: 'insert.charts',
+      label: 'Charts',
+      commands: [
+        planned('insert.charts.chart', 'Chart', 'bar-chart', 'Embedding charts in a worksheet is planned for a later phase'),
+      ],
+    },
+    {
+      id: 'insert.pivots',
+      label: 'PivotTables',
+      commands: [
+        planned('insert.pivots.pivot', 'PivotTable', 'table-2', 'PivotTables are planned for a later phase'),
+      ],
+    },
+    {
+      id: 'insert.illustrations',
+      label: 'Illustrations',
+      commands: [
+        planned('insert.illustrations.image', 'Image', 'image', 'Inserting images is planned for a later phase'),
+      ],
+    },
+    {
+      id: 'insert.links',
+      label: 'Links',
+      commands: [
+        planned('insert.links.link', 'Link', 'link-2', 'Hyperlinks are planned for a later phase'),
+      ],
+    },
+  ],
+
+  'page-layout': [
+    {
+      id: 'page-layout.page-setup',
+      label: 'Page Setup',
+      commands: [
+        plannedDropdown('page-layout.margins', 'Margins', 'ruler', MARGINS, 'Print setup is not available in VozGrid yet'),
+        plannedDropdown('page-layout.orientation', 'Orientation', 'move-horizontal', ORIENTATIONS, 'Print setup is not available in VozGrid yet'),
+        plannedDropdown('page-layout.paper-size', 'Paper Size', 'file-text', PAPER_SIZES, 'Print setup is not available in VozGrid yet'),
+        planned('page-layout.print-area', 'Print Area', 'scan-line', 'Print setup is not available in VozGrid yet'),
+        planned('page-layout.page-breaks', 'Page Breaks', 'split-square-horizontal', 'Print setup is not available in VozGrid yet'),
+      ],
+    },
+    {
+      id: 'page-layout.sheet-options',
+      label: 'Sheet Options',
+      commands: [
+        planned('page-layout.print-gridlines', 'Print Gridlines', 'grid-3x3', 'Print setup is not available in VozGrid yet'),
+      ],
+    },
+    {
+      id: 'page-layout.print',
+      label: 'Print',
+      commands: [
+        planned('page-layout.print-preview', 'Print Preview', 'printer', 'Printing is not available in VozGrid yet'),
+      ],
+    },
+  ],
+
+  formulas: [
+    {
+      id: 'formulas.library',
+      label: 'Function Library',
+      commands: [
+        dropdown(
+          'formulas.insert-function',
+          'Insert Function',
+          'sigma',
+          MOST_USED_FUNCTIONS.map((name) => ({ value: name, label: name, description: `Inserts =${name}( into the formula bar` })),
+          { disabledWhen: (ctx) => !ctx.hasWorksheet },
+        ),
+        dropdown(
+          'formulas.function-library',
+          'Function Library',
+          'list-tree',
+          FUNCTION_LIBRARY_OPTIONS,
+          { disabledWhen: (ctx) => !ctx.hasWorksheet },
+        ),
+        dropdown(
+          'formulas.recently-used',
+          'Recently Used',
+          'history',
+          [],
+          {
+            disabledWhen: (ctx) => ctx.recentlyUsedFunctions.length === 0,
+            disabledReason: 'Insert a function to build your recent list',
+            optionsFromContext: (ctx) => ctx.recentlyUsedFunctions.map((name) => ({
+              value: name,
+              label: name,
+              description: 'Recently inserted',
+            })),
+          },
+        ),
+      ],
+    },
+    {
+      id: 'formulas.calculation',
+      label: 'Calculation',
+      commands: [
+        command('formulas.calculate-now', 'Calculate Now', 'refresh-cw', {
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+        planned(
+          'formulas.calculation-options',
+          'Calculation Options',
+          'settings-2',
+          'VozGrid recalculates formulas on the server after every edit, so manual calculation modes do not apply',
+        ),
+      ],
+    },
+    {
+      id: 'formulas.auditing',
+      label: 'Formula Auditing',
+      commands: [
+        planned('formulas.trace-precedents', 'Trace Precedents', 'scan-line', 'Formula tracing is planned for a later phase'),
+        planned('formulas.trace-dependents', 'Trace Dependents', 'scan-line', 'Formula tracing is planned for a later phase'),
+        planned('formulas.show-formulas', 'Show Formulas', 'braces', 'Toggling formula display is planned for a later phase'),
+      ],
+    },
+  ],
+
+  data: [
+    {
+      id: 'data.sort-filter',
+      label: 'Sort & Filter',
+      commands: [
+        command('data.sort-asc', 'Sort Ascending', 'arrow-up-az', {
+          disabledWhen: (ctx) => !ctx.hasActiveColumn,
+        }),
+        command('data.sort-desc', 'Sort Descending', 'arrow-down-az', {
+          disabledWhen: (ctx) => !ctx.hasActiveColumn,
+        }),
+        command('data.filter', 'Filter', 'filter', {
+          disabledWhen: (ctx) => !ctx.hasActiveColumn,
+        }),
+        command('data.clear-filters', 'Clear Filters', 'filter-x', {
+          disabledWhen: (ctx) => !ctx.filtersActive && !ctx.sortActive,
+        }),
+      ],
+    },
+    {
+      id: 'data.queries',
+      label: 'Queries',
+      commands: [
+        command('data.refresh', 'Refresh', 'refresh-cw', {
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+      ],
+    },
+    {
+      id: 'data.tools',
+      label: 'Data Tools',
+      commands: [
+        planned('data.remove-duplicates', 'Remove Duplicates', 'rows-3', 'Duplicate removal is planned for a later phase'),
+        planned('data.validation', 'Data Validation', 'list-checks', 'Data validation is planned for a later phase'),
+      ],
+    },
+  ],
+
+  review: [
+    {
+      id: 'review.notes',
+      label: 'Notes',
+      commands: [
+        planned('review.notes.note', 'New Note', 'sticky-note', 'Notes are planned for a later phase'),
+        planned('review.comments.comment', 'New Comment', 'message-square', 'Comments are planned for a later phase'),
+      ],
+    },
+    {
+      id: 'review.protect',
+      label: 'Protect',
+      commands: [
+        planned('review.protect-sheet', 'Protect Sheet', 'lock', 'Sheet protection is planned for a later phase'),
+        planned('review.protect-workbook', 'Protect Workbook', 'lock-keyhole', 'Workbook protection is planned for a later phase'),
+      ],
+    },
+    {
+      id: 'review.changes',
+      label: 'Changes',
+      commands: [
+        planned('review.show-changes', 'Show Changes', 'history', 'Change history is planned for a later phase'),
+      ],
+    },
+  ],
+
+  view: [
+    {
+      id: 'view.workbook-views',
+      label: 'Workbook Views',
+      commands: [
+        command('view.normal-view', 'Normal', 'monitor-play', {
+          kind: 'radio',
+          selectedWhen: (ctx) => ctx.viewMode === 'normal',
+        }),
+        command('view.page-layout-view', 'Page Layout', 'layout-template', {
+          kind: 'radio',
+          disabled: true,
+          disabledReason: 'Only Normal view is available in VozGrid today',
+        }),
+        command('view.page-break-view', 'Page Break Preview', 'split-square-horizontal', {
+          kind: 'radio',
+          disabled: true,
+          disabledReason: 'Only Normal view is available in VozGrid today',
+        }),
+      ],
+    },
+    {
+      id: 'view.show',
+      label: 'Show',
+      commands: [
+        command('view.gridlines', 'Gridlines', 'grid-3x3', {
+          kind: 'toggle',
+          selectedWhen: (ctx) => ctx.gridlines,
+        }),
+        command('view.formula-bar', 'Formula Bar', 'eye', {
+          kind: 'toggle',
+          selectedWhen: (ctx) => ctx.formulaBarVisible,
+        }),
+      ],
+    },
+    {
+      id: 'view.freeze',
+      label: 'Freeze',
+      commands: [
+        dropdown('view.freeze-panes', 'Freeze Panes', 'pin', FREEZE_OPTIONS, {
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
+      ],
+    },
+    {
+      id: 'view.zoom',
+      label: 'Zoom',
+      commands: [
+        planned('view.zoom-in', 'Zoom In', 'zoom-in', 'Zoom needs grid render changes that are planned for a later phase'),
+        planned('view.zoom-out', 'Zoom Out', 'zoom-out', 'Zoom needs grid render changes that are planned for a later phase'),
+        planned('view.zoom-to-selection', 'Zoom to Selection', 'maximize-2', 'Zoom needs grid render changes that are planned for a later phase'),
+      ],
+    },
+  ],
+});
+
+/** Returns the configured groups for a tab id (empty array when unknown). */
+export function groupsForTab(tabId) {
+  return RIBBON_GROUPS[tabId] || [];
+}
+
+/** Every command in the ribbon, flattened, for tests and audits. */
+export function allCommands() {
+  return Object.entries(RIBBON_GROUPS).flatMap(([tabId, groups]) =>
+    groups.flatMap((group) => group.commands.map((entry) => ({ tabId, groupId: group.id, command: entry }))),
+  );
+}
+
+export default RIBBON_GROUPS;

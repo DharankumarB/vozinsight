@@ -30,6 +30,9 @@ import {
 } from '../services/spreadsheetApi.js';
 import { buildFindMatches, buildReplaceUpdates, inferColumnType } from '../components/spreadsheet/spreadsheetEngine.js';
 import SpreadsheetGrid from '../components/spreadsheet/SpreadsheetGrid.jsx';
+import SpreadsheetRibbon from '../components/spreadsheet/ribbon/SpreadsheetRibbon.jsx';
+import useRibbonCommands from '../components/spreadsheet/ribbon/useRibbonCommands.js';
+import { formulaInsertText, pushRecentFunction } from '../components/spreadsheet/ribbon/formulaFunctions.js';
 import ColumnFilterMenu from '../components/ColumnFilterMenu.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 import {
@@ -192,6 +195,14 @@ export default function Spreadsheet() {
   const [activeViewId, setActiveViewId] = useState('');
   const [viewDialog, setViewDialog] = useState(null);
   const [viewBusy, setViewBusy] = useState(false);
+  // Ribbon presentation state. These are display-only: toggling them changes
+  // what the user sees, never what is stored, so they cannot alter worksheet
+  // data. The worksheet itself stays mounted across tab switches.
+  const [showGridlines, setShowGridlines] = useState(true);
+  const [showFormulaBar, setShowFormulaBar] = useState(true);
+  const [viewMode, setViewMode] = useState('normal');
+  const [recentFunctions, setRecentFunctions] = useState([]);
+  const gridRef = useRef(null);
 
   // Browser tab title carries the VozGrid product identity.
   useEffect(() => {
@@ -576,6 +587,65 @@ export default function Spreadsheet() {
 
   useEffect(() => { refreshViews(); }, [refreshViews]);
 
+  // The column under the selection drives the Data tab's sort and filter
+  // commands, so they act on the same column the grid is highlighting.
+  const activeColumn = visibleColumns[gridSelection.endColumn] || '';
+
+  const ribbonContext = useMemo(() => ({
+    hasWorksheet: Boolean(activeSheet),
+    hasActiveColumn: Boolean(activeColumn),
+    activeColumn,
+    filtersActive,
+    sortActive: sort.length > 0,
+    gridlines: showGridlines,
+    formulaBarVisible: showFormulaBar,
+    viewMode,
+    recentlyUsedFunctions: recentFunctions,
+  }), [activeSheet, activeColumn, filtersActive, sort.length, showGridlines, showFormulaBar, viewMode, recentFunctions]);
+
+  const insertFunction = useCallback((name) => {
+    if (!name) return;
+    gridRef.current?.insertFormula(formulaInsertText(name));
+    setRecentFunctions((current) => pushRecentFunction(current, name));
+  }, []);
+
+  const sortByActiveColumn = useCallback((direction) => {
+    if (!activeColumn) return;
+    applySort(activeColumn, direction);
+  }, [activeColumn, applySort]);
+
+  // Every ribbon command maps onto an existing capability of the page. Nothing
+  // here re-implements filtering, sorting, clipboard or formula logic.
+  const ribbonHandlers = {
+    'home.clipboard.copy': () => gridRef.current?.copy(),
+    'home.clipboard.cut': () => gridRef.current?.cut(),
+    'home.clipboard.paste': () => gridRef.current?.paste(),
+    'home.editing.find': () => setFindOpen(true),
+    'home.editing.replace': () => setFindOpen(true),
+    'home.editing.clear': () => gridRef.current?.clear(),
+    'formulas.insert-function': (name) => insertFunction(name),
+    'formulas.function-library': (value) => {
+      // Category headers are labels, not functions; only a concrete name inserts.
+      if (typeof value === 'string' && !value.startsWith('category:')) insertFunction(value);
+    },
+    'formulas.recently-used': (name) => insertFunction(name),
+    'formulas.calculate-now': () => refreshFormulaResults(),
+    'data.sort-asc': () => sortByActiveColumn('asc'),
+    'data.sort-desc': () => sortByActiveColumn('desc'),
+    'data.filter': () => { if (activeColumn) setFilterColumn(activeColumn); },
+    'data.clear-filters': () => clearAllFilters(),
+    'data.refresh': () => setRowsVersion((value) => value + 1),
+    'view.gridlines': () => setShowGridlines((value) => !value),
+    'view.formula-bar': () => setShowFormulaBar((value) => !value),
+    'view.normal-view': () => setViewMode('normal'),
+    'view.freeze-panes': (option) => {
+      if (option === 'freeze-column') handleLayoutChange({ frozenColumns: 1, frozenRows: 0 });
+      else if (option === 'unfreeze') handleLayoutChange({ frozenColumns: 0, frozenRows: 0 });
+    },
+  };
+
+  const runRibbonCommand = useRibbonCommands(ribbonHandlers);
+
   if (loadingSheets && sheets.length === 0) {
     return <div className="spreadsheet-feedback" role="status">Loading VozGrid worksheets…</div>;
   }
@@ -618,6 +688,8 @@ export default function Spreadsheet() {
       {error && <div className="spreadsheet-error" role="alert"><span>{error}</span><button type="button" className="text-button" onClick={() => setError('')}>Dismiss</button></div>}
       {notice && <p className="spreadsheet-notice" role="status">{notice}</p>}
       {formulaNote && <p className="spreadsheet-notice" role="status">{formulaNote}</p>}
+
+      <SpreadsheetRibbon onCommand={runRibbonCommand} context={ribbonContext} />
 
       <div className="sheet-tabs" role="tablist" aria-label="Worksheets">
         {sheets.map((sheet) => (
@@ -705,11 +777,14 @@ export default function Spreadsheet() {
       </div>
 
       <SpreadsheetGrid
+        ref={gridRef}
         columns={columns}
         rows={rows}
         totalRows={activeSheet?.rowCount || 0}
         sheet={activeSheet}
         loading={loadingRows}
+        showFormulaBar={showFormulaBar}
+        showGridlines={showGridlines}
         onCellCommit={commitUpdates}
         onLayoutChange={handleLayoutChange}
         onRequestMore={loadMore}
