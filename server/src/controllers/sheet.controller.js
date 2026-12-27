@@ -14,6 +14,7 @@ import {
   listSheets,
   renameSheet,
   updateSheetCells,
+  updateSheetFormatting,
   updateSheetLayout,
 } from '../services/sheet.service.js';
 
@@ -51,6 +52,21 @@ export const cellsSchema = z.object({
     columnIndex: z.number().int().min(0).max(2000).optional(),
     sourceRowIndex: z.number().int().min(0).optional(),
     sourceColumnIndex: z.number().int().min(0).max(2000).optional(),
+  }).strict()).min(1).max(2000),
+}).strict();
+
+/**
+ * A cell formatting write.
+ *
+ * The style is validated again, more strictly, in `parseCellStyle` — the schema
+ * here only guarantees the envelope is well formed, so the service owns the
+ * meaning of every property and the two can never disagree.
+ */
+export const formattingSchema = z.object({
+  updates: z.array(z.object({
+    rowId: z.string().trim().min(1).max(50),
+    column: z.string().trim().min(1).max(200),
+    style: z.record(z.string(), z.union([z.string().max(64), z.number().finite(), z.boolean(), z.null()])),
   }).strict()).min(1).max(2000),
 }).strict();
 
@@ -233,6 +249,18 @@ export async function updateDatasetSheetCells(request, response) {
   const parsed = cellsSchema.safeParse(request.body || {});
   if (!parsed.success) throw validationError(parsed.error);
   const result = await updateSheetCells({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    updates: parsed.data.updates,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetFormatting(request, response) {
+  const parsed = formattingSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetFormatting({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
     sheetId: request.params.sheetId,

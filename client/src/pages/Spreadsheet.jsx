@@ -26,6 +26,7 @@ import {
   fetchSheetRows,
   renameSheet,
   updateSheetCells,
+  updateSheetFormatting,
   updateSheetLayout,
 } from '../services/spreadsheetApi.js';
 import { buildFindMatches, buildReplaceUpdates, inferColumnType } from '../components/spreadsheet/spreadsheetEngine.js';
@@ -33,6 +34,13 @@ import SpreadsheetGrid from '../components/spreadsheet/SpreadsheetGrid.jsx';
 import SpreadsheetRibbon from '../components/spreadsheet/ribbon/SpreadsheetRibbon.jsx';
 import useRibbonCommands from '../components/spreadsheet/ribbon/useRibbonCommands.js';
 import { formulaInsertText, pushRecentFunction } from '../components/spreadsheet/ribbon/formulaFunctions.js';
+import {
+  RESET_STYLE_PATCH,
+  allCellsHave,
+  buildFormattingUpdates,
+  replaceStylePatch,
+  selectionStyle as selectionStyleOf,
+} from '../components/spreadsheet/cellStyle.js';
 import ColumnFilterMenu from '../components/ColumnFilterMenu.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 import {
@@ -333,6 +341,28 @@ export default function Spreadsheet() {
   }, [datasetId, activeSheetId]);
 
   /**
+   * Writes cell formatting.
+   *
+   * Formatting is presentation: it is stored beside the values and never
+   * changes them, so a style write does not invalidate the formula cache or the
+   * profile and does not trigger a recalculation.
+   */
+  const applyFormattingUpdates = useCallback(async (updates) => {
+    if (!activeSheetId || updates.length === 0) return null;
+    const result = await updateSheetFormatting(datasetId, activeSheetId, updates.map((update) => ({
+      rowId: update.rowId,
+      column: update.column,
+      style: update.style,
+    })));
+    const updatedRows = new Map(result.rows.map((row) => [row.id, row]));
+    setRows((current) => current.map((row) => {
+      const updated = updatedRows.get(row.id);
+      return updated ? { ...row, formatting: updated.formatting || {} } : row;
+    }));
+    return result;
+  }, [datasetId, activeSheetId]);
+
+  /**
    * Recalculates in place: the visible page is re-read from the server, so the
    * browser never invents a value, but the grid keeps its scroll position and
    * selection instead of reloading.
@@ -388,19 +418,60 @@ export default function Spreadsheet() {
     }
   }, [applyUpdates]);
 
+  /**
+   * Records a formatting change in the same undo/redo stack as cell edits.
+   *
+   * The inverse is a *replace* patch rather than a copy of the old style, so
+   * undoing restores exactly what was there — including removing a property the
+   * change had added — and re-applying the change is symmetric.
+   */
+  const commitFormatting = useCallback(async (updates, { recordHistory = true } = {}) => {
+    if (updates.length === 0) return;
+    const inverse = updates.map((update) => {
+      const row = rowsRef.current.find((entry) => entry.id === update.rowId);
+      const existing = row?.formatting?.[update.column] || {};
+      return { ...update, style: replaceStylePatch(existing) };
+    });
+    try {
+      await applyFormattingUpdates(updates);
+      if (recordHistory) {
+        setHistory((current) => ({
+          past: [...current.past, { kind: 'formatting', updates, inverse }].slice(-50),
+          future: [],
+        }));
+      }
+      setNotice(`${updates.length} cell${updates.length === 1 ? '' : 's'} formatted.`);
+      window.setTimeout(() => setNotice(''), 1800);
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Could not save the formatting.');
+    }
+  }, [applyFormattingUpdates]);
+
+  /**
+   * Applies one side of a history entry.
+   *
+   * Entries written before formatting existed have no `kind`; those are cell
+   * edits, which is the default.
+   */
+  const applyHistoryEntry = useCallback(async (entry, direction) => {
+    const updates = direction === 'undo' ? entry.inverse : entry.updates;
+    if (entry.kind === 'formatting') await applyFormattingUpdates(updates);
+    else await applyUpdates(updates);
+  }, [applyUpdates, applyFormattingUpdates]);
+
   const handleUndo = useCallback(async () => {
     const entry = history.past[history.past.length - 1];
     if (!entry) return;
     setHistory((current) => ({ past: current.past.slice(0, -1), future: [...current.future, entry] }));
-    await applyUpdates(entry.inverse).catch((requestError) => setError(requestError.response?.data?.message || 'Could not undo.'));
-  }, [history, applyUpdates]);
+    await applyHistoryEntry(entry, 'undo').catch((requestError) => setError(requestError.response?.data?.message || 'Could not undo.'));
+  }, [history, applyHistoryEntry]);
 
   const handleRedo = useCallback(async () => {
     const entry = history.future[history.future.length - 1];
     if (!entry) return;
     setHistory((current) => ({ past: [...current.past, entry], future: current.future.slice(0, -1) }));
-    await applyUpdates(entry.updates).catch((requestError) => setError(requestError.response?.data?.message || 'Could not redo.'));
-  }, [history, applyUpdates]);
+    await applyHistoryEntry(entry, 'redo').catch((requestError) => setError(requestError.response?.data?.message || 'Could not redo.'));
+  }, [history, applyHistoryEntry]);
 
   const handleLayoutChange = useCallback(async (patch) => {
     if (!activeSheetId) return;
@@ -591,17 +662,26 @@ export default function Spreadsheet() {
   // commands, so they act on the same column the grid is highlighting.
   const activeColumn = visibleColumns[gridSelection.endColumn] || '';
 
+  // The formatting of the active cell drives the Font group's toggle states, so
+  // the ribbon reflects what is selected rather than what was last clicked.
+  const selectionStyle = useMemo(
+    () => selectionStyleOf(gridSelection, visibleRows, visibleColumns),
+    [gridSelection, visibleRows, visibleColumns],
+  );
+
   const ribbonContext = useMemo(() => ({
     hasWorksheet: Boolean(activeSheet),
     hasActiveColumn: Boolean(activeColumn),
     activeColumn,
+    hasSelection: visibleRows.length > 0 && visibleColumns.length > 0,
+    selectionStyle,
     filtersActive,
     sortActive: sort.length > 0,
     gridlines: showGridlines,
     formulaBarVisible: showFormulaBar,
     viewMode,
     recentlyUsedFunctions: recentFunctions,
-  }), [activeSheet, activeColumn, filtersActive, sort.length, showGridlines, showFormulaBar, viewMode, recentFunctions]);
+  }), [activeSheet, activeColumn, visibleRows.length, visibleColumns.length, selectionStyle, filtersActive, sort.length, showGridlines, showFormulaBar, viewMode, recentFunctions]);
 
   const insertFunction = useCallback((name) => {
     if (!name) return;
@@ -614,6 +694,23 @@ export default function Spreadsheet() {
     applySort(activeColumn, direction);
   }, [activeColumn, applySort]);
 
+  /** Applies a formatting patch to every cell in the current selection. */
+  const setSelectionFormat = useCallback((patch) => {
+    const updates = buildFormattingUpdates(gridSelection, visibleRows, visibleColumns, patch);
+    if (updates.length > 0) commitFormatting(updates);
+  }, [gridSelection, visibleRows, visibleColumns, commitFormatting]);
+
+  /**
+   * Toggles a boolean style property across the selection.
+   *
+   * The property turns off only when every selected cell already has it, which
+   * is how a spreadsheet toggle behaves for a range.
+   */
+  const toggleSelectionFormat = useCallback((key) => {
+    const already = allCellsHave(gridSelection, visibleRows, visibleColumns, key);
+    setSelectionFormat({ [key]: !already });
+  }, [gridSelection, visibleRows, visibleColumns, setSelectionFormat]);
+
   // Every ribbon command maps onto an existing capability of the page. Nothing
   // here re-implements filtering, sorting, clipboard or formula logic.
   const ribbonHandlers = {
@@ -623,6 +720,15 @@ export default function Spreadsheet() {
     'home.editing.find': () => setFindOpen(true),
     'home.editing.replace': () => setFindOpen(true),
     'home.editing.clear': () => gridRef.current?.clear(),
+    'home.font.bold': () => toggleSelectionFormat('bold'),
+    'home.font.italic': () => toggleSelectionFormat('italic'),
+    'home.font.underline': () => toggleSelectionFormat('underline'),
+    'home.font.strike': () => toggleSelectionFormat('strike'),
+    'home.font.family': (value) => setSelectionFormat({ fontFamily: value }),
+    'home.font.size': (value) => setSelectionFormat({ fontSize: Number(value) }),
+    'home.font.colour': (value) => setSelectionFormat({ fontColor: value }),
+    'home.font.fill': (value) => setSelectionFormat({ fillColor: value }),
+    'home.font.default': () => setSelectionFormat(RESET_STYLE_PATCH),
     'formulas.insert-function': (name) => insertFunction(name),
     'formulas.function-library': (value) => {
       // Category headers are labels, not functions; only a concrete name inserts.
@@ -799,6 +905,8 @@ export default function Spreadsheet() {
         filterColumn={filterColumn}
         filteredColumns={filterSpec.conditions.map((condition) => condition.column)}
         onColumnFilter={(column) => setFilterColumn((current) => (current === column ? '' : column))}
+        onFormatToggle={toggleSelectionFormat}
+        onFormatCommit={commitFormatting}
       />
       </>
       )}

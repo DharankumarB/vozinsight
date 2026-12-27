@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+import mongoose from 'mongoose';
+import Dataset from '../src/models/Dataset.js';
+import DatasetRow from '../src/models/DatasetRow.js';
+import { updateSheetFormatting } from '../src/services/sheet.service.js';
+import { installFakeModels } from './helpers/fakeModels.js';
+
+/**
+ * Formatting is presentation, so these tests are mostly about what it must NOT
+ * do: overwrite a value, overwrite a formula, escape the caller's own worksheet,
+ * or invalidate the formula cache.
+ */
+const ownerId = new mongoose.Types.ObjectId();
+const otherOwnerId = new mongoose.Types.ObjectId();
+const datasetId = new mongoose.Types.ObjectId();
+const sheetId = new mongoose.Types.ObjectId();
+
+const dataset = {
+  _id: datasetId,
+  ownerId,
+  name: 'Formatting test',
+  originalFileName: 'formatting.csv',
+  columns: ['City', 'Premium'],
+  rowCount: 3,
+  dataVersion: 7,
+  profileStale: false,
+};
+
+// Fresh rows per test: the fake model mutates the array it is given, so sharing
+// one array across tests would let an earlier test's formatting leak in.
+function makeRows() {
+  return [
+    { _id: new mongoose.Types.ObjectId(), datasetId, sheetId, rowIndex: 0, rowData: { City: 'Chennai', Premium: 1000 }, formulas: {}, formatting: {} },
+    { _id: new mongoose.Types.ObjectId(), datasetId, sheetId, rowIndex: 1, rowData: { City: 'Delhi', Premium: 2000 }, formulas: { Premium: '=1000*2' }, formatting: {} },
+    { _id: new mongoose.Types.ObjectId(), datasetId, sheetId, rowIndex: 2, rowData: { City: 'Mumbai', Premium: 3000 }, formulas: {}, formatting: {} },
+  ];
+}
+
+function makeSheets() {
+  return [
+    { _id: sheetId, datasetId, ownerId, name: 'Sheet1', columns: ['City', 'Premium'], rowCount: 3, isDefault: false },
+  ];
+}
+
+let rows;
+let sheets;
+
+beforeEach(() => {
+  rows = makeRows();
+  sheets = makeSheets();
+});
+
+function withFake() {
+  return installFakeModels(dataset, rows, sheets);
+}
+
+describe('updateSheetFormatting', () => {
+  it('applies a style to one cell and leaves the value and formula untouched', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[1];
+      const result = await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: target._id.toString(), column: 'Premium', style: { bold: true, fillColor: '#123456' } }],
+      });
+
+      assert.equal(result.updated, 1);
+      assert.equal(result.cells, 1);
+      assert.deepEqual(target.formatting.Premium, { bold: true, fillColor: '#123456' });
+      // The raw value and the formula are exactly as they were.
+      assert.equal(target.rowData.Premium, 2000);
+      assert.equal(target.formulas.Premium, '=1000*2');
+      // Other cells in the row keep their (absent) formatting.
+      assert.deepEqual(target.formatting.City, undefined);
+    } finally {
+      restore();
+    }
+  });
+
+  it('writes one document per row when a range spans several cells', async () => {
+    const restore = withFake();
+    try {
+      const operations = [];
+      const original = DatasetRow.bulkWrite;
+      DatasetRow.bulkWrite = async (list) => {
+        operations.push(...list);
+        return original(list);
+      };
+      let result;
+      try {
+        result = await updateSheetFormatting({
+          ownerId,
+          datasetId,
+          sheetId,
+          updates: [
+            { rowId: rows[0]._id.toString(), column: 'City', style: { bold: true } },
+            { rowId: rows[0]._id.toString(), column: 'Premium', style: { bold: true } },
+            { rowId: rows[1]._id.toString(), column: 'City', style: { bold: true } },
+          ],
+        });
+      } finally {
+        DatasetRow.bulkWrite = original;
+      }
+      // Two rows touched, two documents written — never one write per cell.
+      assert.equal(operations.length, 2);
+      // Three cells changed across those two documents.
+      assert.equal(result.updated, 2);
+      assert.equal(result.cells, 3);
+      assert.deepEqual(rows[0].formatting, { City: { bold: true }, Premium: { bold: true } });
+      assert.deepEqual(rows[1].formatting, { City: { bold: true } });
+    } finally {
+      restore();
+    }
+  });
+
+  it('merges a patch into an existing style instead of replacing it', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[0];
+      target.formatting.City = { bold: true, fontSize: 12 };
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: target._id.toString(), column: 'City', style: { fillColor: '#abcdef' } }],
+      });
+      assert.deepEqual(target.formatting.City, { bold: true, fontSize: 12, fillColor: '#abcdef' });
+    } finally {
+      restore();
+    }
+  });
+
+  it('removes a property when it is set back to its default', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[0];
+      target.formatting.City = { bold: true, italic: true };
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: target._id.toString(), column: 'City', style: { bold: false } }],
+      });
+      assert.deepEqual(target.formatting.City, { italic: true });
+    } finally {
+      restore();
+    }
+  });
+
+  it('deletes the style entirely when the last property is cleared', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[0];
+      target.formatting.City = { bold: true };
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: target._id.toString(), column: 'City', style: { bold: false } }],
+      });
+      // No empty object left behind: an untouched cell carries no formatting.
+      assert.equal(Object.prototype.hasOwnProperty.call(target.formatting, 'City'), false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('rejects a column that is not part of the worksheet', async () => {
+    const restore = withFake();
+    try {
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId,
+          datasetId,
+          sheetId,
+          updates: [{ rowId: rows[0]._id.toString(), column: 'Secret', style: { bold: true } }],
+        }),
+        /Column is not part of this sheet/,
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it('rejects a row that is not in this worksheet', async () => {
+    const restore = withFake();
+    try {
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId,
+          datasetId,
+          sheetId,
+          updates: [{ rowId: new mongoose.Types.ObjectId().toString(), column: 'City', style: { bold: true } }],
+        }),
+        /Row not found in this sheet/,
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it('rejects an invalid style value and reports which cell was refused', async () => {
+    const restore = withFake();
+    try {
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId,
+          datasetId,
+          sheetId,
+          updates: [
+            { rowId: rows[0]._id.toString(), column: 'City', style: { fontSize: 999 } },
+            { rowId: rows[0]._id.toString(), column: 'Premium', style: { fontColor: 'red' } },
+          ],
+        }),
+        (error) => {
+          assert.equal(error.statusCode, 400);
+          assert.equal(error.details.length, 2);
+          assert.match(error.details[0].reason, /Font size must be/);
+          assert.match(error.details[1].reason, /six-digit hex/);
+          return true;
+        },
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it('applies the valid cells and reports the invalid ones when both are sent', async () => {
+    const restore = withFake();
+    try {
+      const result = await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [
+          { rowId: rows[0]._id.toString(), column: 'City', style: { bold: true } },
+          { rowId: rows[0]._id.toString(), column: 'Premium', style: { borderWidth: 2 } },
+        ],
+      });
+      assert.equal(result.updated, 1);
+      assert.equal(result.rejected.length, 1);
+      assert.deepEqual(rows[0].formatting.City, { bold: true });
+      assert.equal(Object.prototype.hasOwnProperty.call(rows[0].formatting, 'Premium'), false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('refuses a worksheet owned by another user', async () => {
+    const restore = withFake();
+    try {
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: otherOwnerId,
+          datasetId,
+          sheetId,
+          updates: [{ rowId: rows[0]._id.toString(), column: 'City', style: { bold: true } }],
+        }),
+        (error) => {
+          assert.equal(error.statusCode, 404);
+          return true;
+        },
+      );
+      assert.deepEqual(rows[0].formatting, {});
+    } finally {
+      restore();
+    }
+  });
+
+  it('does not invalidate the formula cache or the profile', async () => {
+    const restore = withFake();
+    const originalUpdateOne = Dataset.updateOne;
+    const calls = [];
+    Dataset.updateOne = async (...args) => {
+      calls.push(args);
+      return { modifiedCount: 1 };
+    };
+    try {
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: rows[0]._id.toString(), column: 'City', style: { bold: true } }],
+      });
+      // Formatting is not data: no dataVersion bump, no profile staleness.
+      assert.deepEqual(calls, []);
+    } finally {
+      Dataset.updateOne = originalUpdateOne;
+      restore();
+    }
+  });
+
+  it('returns only the caller\'s own rows, with their persisted formatting', async () => {
+    const restore = withFake();
+    try {
+      const result = await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: rows[2]._id.toString(), column: 'City', style: { italic: true } }],
+      });
+      assert.equal(result.rows.length, 1);
+      assert.equal(result.rows[0].id, rows[2]._id.toString());
+      assert.deepEqual(result.rows[0].formatting, { City: { italic: true } });
+    } finally {
+      restore();
+    }
+  });
+
+  it('rejects an empty or oversized batch', async () => {
+    const restore = withFake();
+    try {
+      await assert.rejects(() => updateSheetFormatting({ ownerId, datasetId, sheetId, updates: [] }), /No formatting updates/);
+      const oversized = Array.from({ length: 2001 }, (_, index) => ({
+        rowId: rows[0]._id.toString(),
+        column: 'City',
+        style: { fontSize: index },
+      }));
+      await assert.rejects(
+        () => updateSheetFormatting({ ownerId, datasetId, sheetId, updates: oversized }),
+        /At most 2000 cells/,
+      );
+    } finally {
+      restore();
+    }
+  });
+});

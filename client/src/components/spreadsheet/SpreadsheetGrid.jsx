@@ -16,6 +16,7 @@ import {
   serializeClipboard,
   typedValue,
 } from './spreadsheetEngine.js';
+import { buildPasteFormattingUpdates, selectionStyleMatrix, styleToCss } from './cellStyle.js';
 
 const ROW_HEIGHT = 28;
 const ROW_HEADER_WIDTH = 52;
@@ -56,6 +57,13 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
   filteredColumns = [],
   sort = [],
   onColumnFilter,
+  /**
+   * Called for a formatting shortcut or ribbon toggle. The page computes the
+   * patch from the current selection and persists it; the grid never writes.
+   */
+  onFormatToggle,
+  /** Persists formatting produced by a paste. */
+  onFormatCommit,
 }, ref) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
@@ -64,6 +72,13 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
   const [widthOverrides, setWidthOverrides] = useState({});
   const [heightOverrides, setHeightOverrides] = useState({});
   const [clipboardNote, setClipboardNote] = useState('');
+  /**
+   * The system clipboard is text only, so formatting has to travel alongside it
+   * in memory. A paste uses this buffer only when its text still matches what is
+   * on the system clipboard; otherwise the paste is values only, which is the
+   * correct answer for content copied from outside the app.
+   */
+  const clipboardRef = useRef(null);
   const [formulaDraft, setFormulaDraft] = useState('');
   const draggingRef = useRef(false);
   const scrollRef = useRef(null);
@@ -217,6 +232,10 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
   async function copySelection() {
     const matrix = selectionMatrix(selection, displayRows, visibleColumns);
     const text = serializeClipboard(matrix);
+    clipboardRef.current = {
+      text,
+      styles: selectionStyleMatrix(selection, displayRows, visibleColumns),
+    };
     try {
       await navigator.clipboard.writeText(text);
       setClipboardNote(`Copied ${matrix.length} × ${matrix[0]?.length || 0} cells`);
@@ -252,6 +271,13 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
         value: update.formula ? update.formula : typedValue(update.value).value,
       }));
     if (updates.length > 0) onCellCommit?.(updates);
+    // Formatting only travels when the clipboard still holds what this app
+    // copied; text pasted from elsewhere carries no style, by definition.
+    const buffer = clipboardRef.current;
+    if (buffer && buffer.text === text) {
+      const formatting = buildPasteFormattingUpdates(selection, buffer.styles, displayRows, visibleColumns);
+      if (formatting.length > 0) onFormatCommit?.(formatting);
+    }
     setClipboardNote(`Pasted ${updates.length} cells`);
     window.setTimeout(() => setClipboardNote(''), 1800);
   }
@@ -296,6 +322,10 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
       return;
     }
     if (modifier && key.toLocaleLowerCase('en-US') === 'y') { event.preventDefault(); onRedo?.(); return; }
+    const lower = key.toLocaleLowerCase('en-US');
+    if (modifier && lower === 'b') { event.preventDefault(); onFormatToggle?.('bold'); return; }
+    if (modifier && lower === 'i') { event.preventDefault(); onFormatToggle?.('italic'); return; }
+    if (modifier && lower === 'u') { event.preventDefault(); onFormatToggle?.('underline'); return; }
     if (modifier && key.toLocaleLowerCase('en-US') === 'f') { event.preventDefault(); onFindRequest?.(); return; }
     if (modifier && key.toLocaleLowerCase('en-US') === 'h') { event.preventDefault(); onReplaceRequest?.(); return; }
     if (key === 'Delete' || key === 'Backspace') { event.preventDefault(); clearSelection(); return; }
@@ -552,6 +582,9 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                     const isActive = selection.endRow === rowIndex && selection.endColumn === columnIndex;
                     const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
                     const kind = typedValue(value).kind;
+                    // Formatting is presentation stored beside the value; it is
+                    // applied as an inline style and never changes what is stored.
+                    const cellStyle = styleToCss(row.formatting?.[column]);
                     return (
                       <td
                         key={column}
@@ -559,6 +592,7 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                         style={{
                           height,
                           ...(columnIndex < frozenColumns ? { left: frozenLefts[columnIndex] } : {}),
+                          ...(cellStyle || {}),
                         }}
                         role="gridcell"
                         aria-selected={selected}

@@ -135,6 +135,21 @@ export async function startMongo() {
   };
 }
 
+/**
+ * Stops a handle returned by `startMongo()`.
+ *
+ * Suites import this next to `startMongo`, so the teardown contract lives in one
+ * place: every handle exposes `stop()`, whether the server was ephemeral or
+ * shared. Tolerates an already-closed handle so a failing suite cannot mask its
+ * own error with a teardown error.
+ *
+ * @param {{stop: () => Promise<void>}} handle
+ */
+export async function stopMongo(handle) {
+  if (!handle || typeof handle.stop !== 'function') return;
+  await handle.stop().catch(() => {});
+}
+
 /** Convenience wrapper so suites can log the server they are running against. */
 export function describeMongo(handle) {
   return `${handle.ephemeral ? 'mongodb-memory-server' : 'shared MongoDB'} ${handle.info.version} (db ${handle.info.database})`;

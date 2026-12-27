@@ -185,3 +185,118 @@ describe('formula bar and formula cells', () => {
     expect(container.querySelector('.sheet-cell-formula')).toBeTruthy();
   });
 });
+
+describe('SpreadsheetGrid formatting', () => {
+  const formattedRows = [
+    {
+      id: 'row-1',
+      rowIndex: 0,
+      rowData: { Name: 'Asha', Premium: 120000 },
+      formatting: { Name: { bold: true, fillColor: '#123456', fontColor: '#1f6feb', fontSize: 14 } },
+    },
+    { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 }, formatting: {} },
+  ];
+
+  it('renders stored formatting as inline styles without touching the value', () => {
+    render(<SpreadsheetGrid columns={columns} rows={formattedRows} totalRows={2} sheet={sheet} />);
+    const value = screen.getByText('Asha');
+    const cell = value.parentElement;
+    expect(cell.style.fontWeight).toBe('700');
+    expect(cell.style.backgroundColor).toBe('rgb(18, 52, 86)');
+    expect(cell.style.color).toBe('rgb(31, 111, 235)');
+    expect(cell.style.fontSize).toBe('14px');
+    // The displayed value is unchanged by the styling.
+    expect(value.textContent).toBe('Asha');
+  });
+
+  it('leaves an unformatted cell without a style attribute', () => {
+    render(<SpreadsheetGrid columns={columns} rows={formattedRows} totalRows={2} sheet={sheet} />);
+    const cell = screen.getByText('Ravi').parentElement;
+    expect(cell.style.fontWeight).toBe('');
+    expect(cell.style.backgroundColor).toBe('');
+  });
+
+  it('reports bold, italic and underline shortcuts without breaking clipboard shortcuts', () => {
+    const onFormatToggle = vi.fn();
+    render(<SpreadsheetGrid columns={columns} rows={rows} totalRows={2} sheet={sheet} onFormatToggle={onFormatToggle} />);
+    const grid = screen.getByRole('grid');
+
+    fireEvent.keyDown(grid, { key: 'b', ctrlKey: true });
+    fireEvent.keyDown(grid, { key: 'i', ctrlKey: true });
+    fireEvent.keyDown(grid, { key: 'u', ctrlKey: true });
+    expect(onFormatToggle.mock.calls).toEqual([['bold'], ['italic'], ['underline']]);
+
+    // Cmd works too, and the existing clipboard shortcuts still fire.
+    fireEvent.keyDown(grid, { key: 'b', metaKey: true });
+    expect(onFormatToggle).toHaveBeenCalledTimes(4);
+    fireEvent.keyDown(grid, { key: 'c', ctrlKey: true });
+    expect(onFormatToggle).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not treat a plain "b" as a shortcut', () => {
+    const onFormatToggle = vi.fn();
+    render(<SpreadsheetGrid columns={columns} rows={rows} totalRows={2} sheet={sheet} onFormatToggle={onFormatToggle} />);
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'b' });
+    expect(onFormatToggle).not.toHaveBeenCalled();
+  });
+
+  it('carries formatting with a paste and replaces the destination style', async () => {
+    const onFormatCommit = vi.fn();
+    const formatted = [
+      { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 }, formatting: { Name: { bold: true } } },
+      {
+        id: 'row-2',
+        rowIndex: 1,
+        rowData: { Name: 'Ravi', Premium: 95000 },
+        formatting: { Name: { fillColor: '#123456', fontSize: 18 } },
+      },
+    ];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const readText = vi.fn().mockResolvedValue('Asha');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText, readText }, configurable: true });
+
+    render(
+      <SpreadsheetGrid
+        columns={columns}
+        rows={formatted}
+        totalRows={2}
+        sheet={sheet}
+        onFormatCommit={onFormatCommit}
+      />,
+    );
+    const grid = screen.getByRole('grid');
+
+    // Select the formatted cell, copy, select the other cell, paste.
+    fireEvent.mouseDown(screen.getByText('Asha').parentElement, { button: 0 });
+    await fireEvent.keyDown(grid, { key: 'c', ctrlKey: true });
+    fireEvent.mouseDown(screen.getByText('Ravi').parentElement, { button: 0 });
+    await fireEvent.keyDown(grid, { key: 'v', ctrlKey: true });
+
+    expect(onFormatCommit).toHaveBeenCalled();
+    const updates = onFormatCommit.mock.calls[0][0];
+    expect(updates).toHaveLength(1);
+    expect(updates[0].rowId).toBe('row-2');
+    expect(updates[0].column).toBe('Name');
+    expect(updates[0].style.bold).toBe(true);
+    // A paste replaces the destination style: the old fill and size are cleared.
+    expect(updates[0].style.fillColor).toBeNull();
+    expect(updates[0].style.fontSize).toBeNull();
+  });
+
+  it('pastes values without formatting when the clipboard came from outside the app', async () => {
+    const onFormatCommit = vi.fn();
+    const formatted = [
+      { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 }, formatting: { Name: { bold: true } } },
+      { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 }, formatting: {} },
+    ];
+    const readText = vi.fn().mockResolvedValue('Copied from somewhere else');
+    Object.defineProperty(navigator, 'clipboard', { value: { readText }, configurable: true });
+
+    render(
+      <SpreadsheetGrid columns={columns} rows={formatted} totalRows={2} sheet={sheet} onFormatCommit={onFormatCommit} />,
+    );
+    fireEvent.mouseDown(screen.getByText('Ravi').parentElement, { button: 0 });
+    await fireEvent.keyDown(screen.getByRole('grid'), { key: 'v', ctrlKey: true });
+    expect(onFormatCommit).not.toHaveBeenCalled();
+  });
+});

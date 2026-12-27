@@ -13,6 +13,8 @@ const READY = {
   hasWorksheet: true,
   hasActiveColumn: true,
   activeColumn: 'Premium',
+  hasSelection: true,
+  selectionStyle: {},
   filtersActive: true,
   sortActive: true,
 };
@@ -108,10 +110,52 @@ describe('SpreadsheetRibbon', () => {
 
   it('leaves unsupported commands visibly disabled with a reason', () => {
     renderRibbon();
-    const bold = ribbonCommand('Bold');
-    expect(isDisabled(bold)).toBe(true);
-    expect(bold.title).toContain('later phase');
-    expect(bold.getAttribute('aria-label')).toBe('Bold');
+    const merge = ribbonCommand('Merge Cells');
+    expect(isDisabled(merge)).toBe(true);
+    expect(merge.title).toContain('later phase');
+    expect(merge.getAttribute('aria-label')).toBe('Merge Cells');
+  });
+
+  it('offers the formatting commands and reports their ids', () => {
+    const { onCommand } = renderRibbon();
+    for (const name of ['Bold', 'Italic', 'Underline', 'Strikethrough', 'Font Colour', 'Fill Colour', 'Default']) {
+      expect(isDisabled(ribbonCommand(name)), `${name} should be enabled`).toBe(false);
+    }
+    fireEvent.click(ribbonCommand('Bold'));
+    expect(onCommand).toHaveBeenCalledWith('home.font.bold');
+  });
+
+  it('reflects the active cell formatting on the toggle commands', () => {
+    const { unmount } = renderRibbon({ selectionStyle: { bold: true, italic: false } });
+    expect(ribbonCommand('Bold').getAttribute('aria-pressed')).toBe('true');
+    expect(ribbonCommand('Italic').getAttribute('aria-pressed')).toBe('false');
+    unmount();
+    // With nothing selected the formatting controls are unavailable, so a
+    // command can never be applied to an empty selection.
+    renderRibbon({ hasSelection: false });
+    expect(isDisabled(ribbonCommand('Bold'))).toBe(true);
+  });
+
+  it('reports the chosen font family and size', () => {
+    const { onCommand } = renderRibbon();
+    fireEvent.click(ribbonCommand('Font'));
+    fireEvent.click(within(panel()).getByRole('option', { name: 'Consolas' }));
+    expect(onCommand).toHaveBeenCalledWith('home.font.family', 'consolas');
+
+    fireEvent.click(ribbonCommand('Font Size'));
+    fireEvent.click(within(panel()).getByRole('option', { name: '14 pt' }));
+    expect(onCommand).toHaveBeenCalledWith('home.font.size', '14');
+  });
+
+  it('reports the chosen colour, and null for Automatic', () => {
+    const { onCommand } = renderRibbon();
+    fireEvent.click(ribbonCommand('Font Colour'));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Violet' }));
+    expect(onCommand).toHaveBeenCalledWith('home.font.colour', '#7a4cff');
+
+    fireEvent.click(ribbonCommand('Fill Colour'));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Automatic' }));
+    expect(onCommand).toHaveBeenCalledWith('home.font.fill', null);
   });
 
   it('keeps working commands enabled', () => {
@@ -137,7 +181,7 @@ describe('SpreadsheetRibbon', () => {
 
   it('never fires a command for a disabled button', () => {
     const { onCommand } = renderRibbon();
-    fireEvent.click(ribbonCommand('Bold'));
+    fireEvent.click(ribbonCommand('Merge Cells'));
     expect(onCommand).not.toHaveBeenCalled();
   });
 
@@ -202,9 +246,9 @@ describe('SpreadsheetRibbon', () => {
 
   it('does not open a dropdown for a disabled command', () => {
     renderRibbon();
-    const font = ribbonCommand('Font');
-    expect(isDisabled(font)).toBe(true);
-    fireEvent.click(font);
+    const horizontal = ribbonCommand('Horizontal');
+    expect(isDisabled(horizontal)).toBe(true);
+    fireEvent.click(horizontal);
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 

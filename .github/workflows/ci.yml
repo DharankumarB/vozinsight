@@ -312,7 +312,7 @@ jobs:
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
-          EXPECTED_E2E_TESTS: '3'
+          EXPECTED_E2E_TESTS: '4'
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
       # CI job logs are not downloadable from every environment, so surface the
@@ -362,7 +362,7 @@ jobs:
           // A zero count means the suite silently did not run. A different
           // count means a test was added or dropped without this guard being
           // updated, which is exactly the drift this is meant to catch.
-          const expected = Number(process.env.EXPECTED_E2E_TESTS || 3);
+          const expected = Number(process.env.EXPECTED_E2E_TESTS || 4);
           if ((stats.expected || 0) !== expected) {
             console.error(`Expected ${expected} passing browser tests, got ${stats.expected || 0}.`);
             process.exit(1);

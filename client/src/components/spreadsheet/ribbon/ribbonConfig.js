@@ -1,4 +1,5 @@
 import { MOST_USED_FUNCTIONS, FUNCTION_CATEGORIES } from './formulaFunctions.js';
+import { FONT_FAMILIES, FONT_SIZES } from '../cellStyle.js';
 
 /**
  * VozGrid ribbon configuration.
@@ -32,6 +33,8 @@ export const LATER_PHASE = 'Planned for a later VozGrid phase';
  * @property {boolean} hasWorksheet        a worksheet is loaded
  * @property {boolean} hasActiveColumn     the selection maps to a real column
  * @property {string}  activeColumn        column name under the selection
+ * @property {boolean} hasSelection        at least one cell is selected
+ * @property {object}  selectionStyle      formatting of the active cell
  * @property {boolean} filtersActive       at least one filter condition is applied
  * @property {boolean} sortActive          a sort is applied
  * @property {boolean} gridlines           on-screen gridlines are shown
@@ -45,6 +48,8 @@ export const EMPTY_RIBBON_CONTEXT = Object.freeze({
   hasWorksheet: false,
   hasActiveColumn: false,
   activeColumn: '',
+  hasSelection: false,
+  selectionStyle: null,
   filtersActive: false,
   sortActive: false,
   gridlines: true,
@@ -92,18 +97,6 @@ export function resolveSelected(command, context) {
   if (typeof command.selectedWhen === 'function') return command.selectedWhen(ctx);
   return Boolean(command.selected);
 }
-
-const FONT_FAMILIES = [
-  { value: 'inter', label: 'Inter' },
-  { value: 'calibri', label: 'Calibri' },
-  { value: 'arial', label: 'Arial' },
-  { value: 'consolas', label: 'Consolas' },
-];
-
-const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 24].map((size) => ({
-  value: String(size),
-  label: `${size} pt`,
-}));
 
 const HORIZONTAL_ALIGNMENTS = [
   { value: 'left', label: 'Align left' },
@@ -193,25 +186,56 @@ export const RIBBON_GROUPS = Object.freeze({
       id: 'home.font',
       label: 'Font',
       commands: [
-        plannedDropdown(
+        dropdown(
           'home.font.family',
           'Font',
           'type',
-          FONT_FAMILIES,
-          'Cell font formatting is planned for a later phase',
+          FONT_FAMILIES.map(({ value, label }) => ({ value, label })),
+          { disabledWhen: (ctx) => !ctx.hasSelection },
         ),
-        plannedDropdown(
+        dropdown(
           'home.font.size',
           'Font Size',
           'type',
-          FONT_SIZES,
-          'Cell font formatting is planned for a later phase',
+          FONT_SIZES.map((size) => ({ value: String(size), label: `${size} pt` })),
+          { disabledWhen: (ctx) => !ctx.hasSelection },
         ),
-        planned('home.font.bold', 'Bold', 'bold', 'Cell font formatting is planned for a later phase'),
-        planned('home.font.italic', 'Italic', 'italic', 'Cell font formatting is planned for a later phase'),
-        planned('home.font.underline', 'Underline', 'underline', 'Cell font formatting is planned for a later phase'),
-        planned('home.font.colour', 'Font Colour', 'palette', 'Cell font formatting is planned for a later phase'),
-        planned('home.font.fill', 'Fill Colour', 'paint-bucket', 'Cell font formatting is planned for a later phase'),
+        command('home.font.bold', 'Bold', 'bold', {
+          kind: 'toggle',
+          shortcut: 'Ctrl+B',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          selectedWhen: (ctx) => Boolean(ctx.selectionStyle?.bold),
+        }),
+        command('home.font.italic', 'Italic', 'italic', {
+          kind: 'toggle',
+          shortcut: 'Ctrl+I',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          selectedWhen: (ctx) => Boolean(ctx.selectionStyle?.italic),
+        }),
+        command('home.font.underline', 'Underline', 'underline', {
+          kind: 'toggle',
+          shortcut: 'Ctrl+U',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          selectedWhen: (ctx) => Boolean(ctx.selectionStyle?.underline),
+        }),
+        command('home.font.strike', 'Strikethrough', 'strikethrough', {
+          kind: 'toggle',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          selectedWhen: (ctx) => Boolean(ctx.selectionStyle?.strike),
+        }),
+        command('home.font.colour', 'Font Colour', 'palette', {
+          kind: 'color',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          currentColor: (ctx) => ctx.selectionStyle?.fontColor || '',
+        }),
+        command('home.font.fill', 'Fill Colour', 'paint-bucket', {
+          kind: 'color',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          currentColor: (ctx) => ctx.selectionStyle?.fillColor || '',
+        }),
+        command('home.font.default', 'Default', 'rotate-ccw', {
+          disabledWhen: (ctx) => !ctx.hasSelection,
+        }),
       ],
     },
     {

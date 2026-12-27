@@ -261,7 +261,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     }
 
     // --- 3. Unbuilt commands are disabled, working ones are not ------------
-    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toBeEnabled();
     await expect(panel.getByRole('button', { name: 'Format Painter', exact: true })).toBeDisabled();
     await expect(panel.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled();
     await expect(panel.getByRole('button', { name: 'Find', exact: true })).toBeEnabled();
@@ -330,6 +330,113 @@ test.describe('VozGrid worksheet — real browser', () => {
     await expect(page.getByLabel('Formula bar', { exact: true })).toBeVisible();
 
     // --- 8. No console errors or failed requests ----------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+
+  /**
+   * Font formatting, cell fill, persistence and undo.
+   *
+   * Every assertion observes the rendered inline style or the bytes written by
+   * the API: nothing is stubbed, and the cell is located by the address the
+   * worksheet itself reports.
+   */
+  test('formats cells, survives a reload, and undoes the change', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    const panel = page.getByRole('tabpanel');
+    const ribbonTabs = page.getByRole('tablist', { name: 'VozGrid ribbon' });
+    await expect(ribbonTabs.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    const addressOf = async () => (await page.locator('.sheet-formula-address').innerText()).trim();
+    const cellAtAddress = (address, columnIndex = 0) => {
+      const rowNumber = address.replace(/^[A-Z]+/, '');
+      return page
+        .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+        .locator('td.sheet-cell')
+        .nth(columnIndex);
+    };
+
+    // --- 1. Select the first cell ------------------------------------------
+    await page.locator('tr.sheet-row').first().locator('td.sheet-cell').first().click();
+    const address = await addressOf();
+    expect(address, 'a cell must be selected').toMatch(/^[A-Z]+\d+$/);
+    const cell = () => cellAtAddress(address);
+    // Formatting is presentation: the stored value must be untouched by every
+    // step below, so it is captured before any of them run.
+    const valueBefore = await cell().locator('.sheet-cell-value').innerText();
+
+    // --- 2. Bold from the ribbon -------------------------------------------
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'Bold', exact: true }).click();
+    await expect(cell(), 'the cell must render bold').toHaveCSS('font-weight', '700', { timeout: 20_000 });
+
+    // The ribbon must reflect the state it just wrote.
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    // --- 3. Font colour from the picker ------------------------------------
+    await panel.getByRole('button', { name: 'Font Colour', exact: true }).click();
+    const fontPicker = page.getByRole('dialog', { name: 'Font Colour picker' });
+    await expect(fontPicker).toBeVisible();
+    await fontPicker.getByRole('button', { name: 'Gold' }).click();
+    await expect(cell(), 'the cell must render the chosen font colour').toHaveCSS('color', 'rgb(232, 182, 76)', {
+      timeout: 20_000,
+    });
+
+    // --- 4. Cell fill -------------------------------------------------------
+    await panel.getByRole('button', { name: 'Fill Colour', exact: true }).click();
+    const fillPicker = page.getByRole('dialog', { name: 'Fill Colour picker' });
+    await expect(fillPicker).toBeVisible();
+    await fillPicker.getByRole('button', { name: 'Deep violet' }).click();
+    await expect(cell(), 'the cell must render the chosen fill').toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+
+    // --- 5. Formatting must not change the stored value --------------------
+    expect(valueBefore, 'a cell must have a value to protect').toBeTruthy();
+    await expect(cell().locator('.sheet-cell-value'), 'formatting must not rewrite the stored value').toHaveText(
+      valueBefore,
+    );
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'formatting.png'), fullPage: false });
+
+    // --- 6. Undo restores the previous style -------------------------------
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect(cell(), 'undo must clear the fill again').not.toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+    // Bold and the font colour survive: undo only reverts the fill.
+    await expect(cell()).toHaveCSS('font-weight', '700');
+
+    // --- 7. Redo re-applies the fill ---------------------------------------
+    await page.getByRole('button', { name: /Redo/ }).click();
+    await expect(cell(), 'redo must restore the fill').toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+
+    // --- 8. Reload: formatting is stored beside the row, not in the value --
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+    await expect(cell(), 'formatting must survive a reload').toHaveCSS('font-weight', '700', { timeout: 20_000 });
+    await expect(cell(), 'the fill must survive a reload').toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+    await expect(cell(), 'the font colour must survive a reload').toHaveCSS('color', 'rgb(232, 182, 76)', {
+      timeout: 20_000,
+    });
+
+    // --- 9. Reset formatting clears it -------------------------------------
+    await cell().click();
+    await panel.getByRole('button', { name: 'Default', exact: true }).click();
+    await expect(cell(), 'reset must clear the fill').not.toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+    await expect(cell(), 'reset must clear bold').not.toHaveCSS('font-weight', '700', { timeout: 20_000 });
+
+    // --- 10. No console errors or failed requests --------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
   });
 });

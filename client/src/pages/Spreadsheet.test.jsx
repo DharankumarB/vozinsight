@@ -11,6 +11,7 @@ import {
   fetchSheetRows,
   renameSheet,
   updateSheetCells,
+  updateSheetFormatting,
   updateSheetLayout,
 } from '../services/spreadsheetApi.js';
 import Spreadsheet from './Spreadsheet.jsx';
@@ -29,6 +30,7 @@ vi.mock('../services/spreadsheetApi.js', () => ({
   listFilterViews: vi.fn(),
   updateSheetLayout: vi.fn(),
   updateSheetCells: vi.fn(),
+  updateSheetFormatting: vi.fn(),
 }));
 
 const defaultSheet = {
@@ -47,8 +49,8 @@ const defaultSheet = {
 };
 
 const rows = [
-  { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 } },
-  { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 } },
+  { id: 'row-1', rowIndex: 0, rowData: { Name: 'Asha', Premium: 120000 }, formatting: {} },
+  { id: 'row-2', rowIndex: 1, rowData: { Name: 'Ravi', Premium: 95000 }, formatting: {} },
 ];
 
 function renderPage() {
@@ -76,6 +78,7 @@ describe('Spreadsheet page', () => {
       pagination: { page: 1, limit: 200, total: 2, pages: 1 },
     });
     listFilterViews.mockResolvedValue({ views: [] });
+    updateSheetFormatting.mockResolvedValue({ updated: 1, rejected: [], rows: [] });
   });
 
   afterEach(() => {
@@ -424,5 +427,70 @@ describe('Spreadsheet page', () => {
     // The retry succeeded, so the grid renders again.
     expect(await screen.findByRole('grid')).toBeTruthy();
     expect(screen.queryByText('Worksheet records could not be loaded.')).toBeNull();
+  });
+
+  describe('formatting', () => {
+    function grid() {
+      return screen.getByRole('grid');
+    }
+
+    function ribbonPanel() {
+      return screen.getByRole('tabpanel');
+    }
+
+    function selectCell(name) {
+      fireEvent.mouseDown(within(grid()).getByText(name).parentElement, { button: 0 });
+    }
+
+    it('applies a bold toggle to the selected cell and records undo history', async () => {
+      renderPage();
+      await screen.findByRole('grid');
+      await within(grid()).findByText('Asha');
+      selectCell('Asha');
+
+      fireEvent.click(within(ribbonPanel()).getByRole('button', { name: 'Bold' }));
+
+      await waitFor(() => expect(updateSheetFormatting).toHaveBeenCalled());
+      const [, , updates] = updateSheetFormatting.mock.calls[0];
+      expect(updates).toHaveLength(1);
+      expect(updates[0].rowId).toBe('row-1');
+      expect(updates[0].column).toBe('Name');
+      expect(updates[0].style.bold).toBe(true);
+      expect(updateSheetCells).not.toHaveBeenCalled();
+      // Undo becomes available.
+      expect(screen.getByRole('button', { name: 'Undo' }).disabled).toBe(false);
+    });
+
+    it('sends a full style patch when a colour picker commits', async () => {
+      renderPage();
+      await screen.findByRole('grid');
+      await within(grid()).findByText('Ravi');
+      selectCell('Ravi');
+
+      fireEvent.click(within(ribbonPanel()).getByRole('button', { name: 'Fill Colour' }));
+      const picker = await screen.findByRole('dialog', { name: 'Fill Colour picker' });
+      fireEvent.click(within(picker).getByRole('button', { name: 'Violet' }));
+
+      await waitFor(() => expect(updateSheetFormatting).toHaveBeenCalled());
+      const [, , updates] = updateSheetFormatting.mock.calls[0];
+      expect(updates[0].rowId).toBe('row-2');
+      expect(updates[0].style.fillColor).toBe('#7a4cff');
+      // A colour change merges into the stored style: it must not clear bold or size.
+      expect(updates[0].style.bold).toBeUndefined();
+      expect(updates[0].style.fontSize).toBeUndefined();
+    });
+
+    it('reports a rejected formatting write instead of claiming success', async () => {
+      updateSheetFormatting.mockRejectedValueOnce(new Error('Sheet is not accessible'));
+      renderPage();
+      await screen.findByRole('grid');
+      await within(grid()).findByText('Asha');
+      selectCell('Asha');
+      fireEvent.click(within(ribbonPanel()).getByRole('button', { name: 'Italic' }));
+
+      // The optimistic formatting is rolled back and an error is shown.
+      await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+      expect(screen.getByRole('alert').textContent).toMatch(/Could not save the formatting/);
+    });
   });
 });

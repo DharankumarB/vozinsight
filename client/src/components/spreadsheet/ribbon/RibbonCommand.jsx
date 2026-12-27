@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { iconFor } from './ribbonIcons.js';
 import { resolveDisabled, resolveDisabledReason, resolveSelected } from './ribbonConfig.js';
+import RibbonColorPicker from './RibbonColorPicker.jsx';
 
 /**
  * A single ribbon command.
@@ -11,6 +12,12 @@ import { resolveDisabled, resolveDisabledReason, resolveSelected } from './ribbo
  * native `disabled` attribute blocks the click entirely.
  */
 const RibbonCommand = memo(function RibbonCommand({ command, context, onCommand }) {
+  // Colour commands need a swatch and a panel of their own; everything else is
+  // a plain button, radio or toggle.
+  if (command.kind === 'color') {
+    return <RibbonColorPicker command={command} context={context} onCommand={onCommand} />;
+  }
+
   const disabled = resolveDisabled(command, context);
   const selected = resolveSelected(command, context);
   const Icon = iconFor(command.icon);

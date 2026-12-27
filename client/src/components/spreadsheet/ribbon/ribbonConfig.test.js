@@ -21,6 +21,8 @@ const READY_CONTEXT = {
   hasWorksheet: true,
   hasActiveColumn: true,
   activeColumn: 'Premium',
+  hasSelection: true,
+  selectionStyle: {},
   filtersActive: true,
   sortActive: true,
 };
@@ -33,6 +35,15 @@ const FUNCTIONAL_COMMANDS = [
   'home.editing.find',
   'home.editing.replace',
   'home.editing.clear',
+  'home.font.family',
+  'home.font.size',
+  'home.font.bold',
+  'home.font.italic',
+  'home.font.underline',
+  'home.font.strike',
+  'home.font.colour',
+  'home.font.fill',
+  'home.font.default',
   'formulas.insert-function',
   'formulas.function-library',
   'formulas.calculate-now',
@@ -50,13 +61,6 @@ const FUNCTIONAL_COMMANDS = [
 /** Commands that exist in the design but are not built yet. */
 const PLANNED_COMMANDS = [
   'home.clipboard.format-painter',
-  'home.font.family',
-  'home.font.size',
-  'home.font.bold',
-  'home.font.italic',
-  'home.font.underline',
-  'home.font.colour',
-  'home.font.fill',
   'home.alignment.horizontal',
   'home.alignment.vertical',
   'home.alignment.wrap',
@@ -147,7 +151,7 @@ describe('ribbon configuration', () => {
       expect(command.label, `${command.id} label`).toBeTruthy();
       expect(command.icon, `${command.id} icon`).toBeTruthy();
       expect(hasIcon(command.icon), `${command.id} icon "${command.icon}"`).toBe(true);
-      expect(['button', 'toggle', 'radio', 'dropdown']).toContain(command.kind);
+      expect(['button', 'toggle', 'radio', 'dropdown', 'color']).toContain(command.kind);
     }
   });
 
