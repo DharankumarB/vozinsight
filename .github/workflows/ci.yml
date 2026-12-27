@@ -324,6 +324,9 @@ jobs:
       VITE_API_URL: http://localhost:5000/api
       E2E_EMAIL: e2e@example.test
       E2E_PASSWORD: E2eTestPassword!234
+      # How many browser tests this suite must run. At job level because the
+      # guard step reads it, not only the step that runs Playwright.
+      EXPECTED_E2E_TESTS: '5'
     steps:
       - uses: actions/checkout@v4
 
@@ -373,7 +376,6 @@ jobs:
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
-          EXPECTED_E2E_TESTS: '5'
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
       # CI job logs are not downloadable from every environment, so surface the
