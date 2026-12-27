@@ -8,11 +8,22 @@ const out = [];
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
-page.on('response', async (r) => {
-  if (!r.url().includes('/cells') && !r.url().includes('/rows')) return;
-  let body = '';
-  try { body = (await r.text()).slice(0, 260); } catch { body = '(unreadable)'; }
-  out.push(`RESP ${r.status()} ${r.url().replace(WEB, '').split('?')[0]} :: ${body.replace(/\s+/g, ' ')}`);
+
+// Capture the most recent worksheet read so the server's answer is visible.
+let rowsResponse = null;
+page.on('response', async (response) => {
+  if (!response.url().includes('/rows')) return;
+  try {
+    const json = await response.json();
+    const first = json.rows?.[0];
+    rowsResponse = JSON.stringify({
+      status: response.status(),
+      row0: first ? { rowIndex: first.rowIndex, city: first.rowData?.City, formulas: first.formulas } : null,
+      formulaValues: json.formulaValues,
+    });
+  } catch {
+    /* ignore */
+  }
 });
 
 try {
@@ -31,16 +42,36 @@ try {
   await page.getByRole('grid').waitFor({ timeout: 30_000 });
   await page.waitForTimeout(4000);
 
-  await page.getByRole('gridcell').first().click();
+  // Dump the DOM row order as the grid actually renders it.
+  const domRows = await page.locator('tr.sheet-row').evaluateAll((rows) =>
+    rows.slice(0, 4).map((row) => ({
+      gutter: row.querySelector('.sheet-row-header span')?.textContent,
+      first: row.querySelector('.sheet-cell-value')?.textContent,
+    })),
+  );
+  out.push(`domRows=${JSON.stringify(domRows)}`);
+
+  const firstRow = page.locator('tr.sheet-row').first();
+  await firstRow.locator('td.sheet-cell').first().click();
+  out.push(`addressSpan=${JSON.stringify(await page.locator('.sheet-formula-address').innerText())}`);
+
   const bar = page.getByLabel('Formula bar', { exact: true });
   out.push(`barBefore=${JSON.stringify(await bar.inputValue())}`);
+
+  const cell = firstRow.locator('td.sheet-cell').first().locator('.sheet-cell-value');
   await bar.fill('=2+3');
   await bar.press('Enter');
-  await page.waitForTimeout(6000);
-  out.push(`cellAfter=${JSON.stringify(await page.getByRole('gridcell').first().locator('.sheet-cell-value').innerText())}`);
-  out.push(`cellTitle=${JSON.stringify(await page.getByRole('gridcell').first().locator('.sheet-cell-value').getAttribute('title'))}`);
-  out.push(`errorBanner=${JSON.stringify(await page.locator('.spreadsheet-error').innerText().catch(() => '(none)'))}`);
-  out.push(`formulaNote=${JSON.stringify(await page.locator('.spreadsheet-notice').allInnerTexts())}`);
+  await page.waitForTimeout(5000);
+
+  out.push(`cellAfter=${JSON.stringify(await cell.innerText())}`);
+  out.push(`hasFormulaBadge=${await page.locator('.sheet-formula-badge').count()}`);
+  out.push(`domRowsAfter=${JSON.stringify(await page.locator('tr.sheet-row').evaluateAll((rows) => rows.slice(0, 4).map((row) => ({
+    gutter: row.querySelector('.sheet-row-header span')?.textContent,
+    first: row.querySelector('.sheet-cell-value')?.textContent,
+  }))))}`);
+
+  // What the server actually returned on the last /rows read.
+  if (rowsResponse) out.push(`serverAfter=${rowsResponse}`);
 } catch (e) {
   out.push(`FATAL ${String(e.message).split('\n').slice(0, 5).join(' | ')}`);
 }

@@ -304,6 +304,10 @@ jobs:
         if: always()
         run: node client/e2e/diag.mjs
 
+      - name: DIAG reproduce
+        if: always()
+        run: node client/e2e/diag.mjs
+
       - name: Run Playwright
         id: playwright
         continue-on-error: true
