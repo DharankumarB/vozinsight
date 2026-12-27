@@ -965,8 +965,12 @@ test('exports rows within a selected date range and rejects non-date filter colu
 
 test('validates export format and hides missing or malformed dataset ids', async () => {
   const validId = new mongoose.Types.ObjectId().toString();
+  // `xml` is not one of the supported formats (csv, xlsx, pdf), so this is the
+  // format-validation branch. `xlsx` is supported and correctly falls through
+  // to the ownership lookup, which answers 404 rather than revealing that the
+  // dataset does not exist — that is the second and third assertions.
   await request(app)
-    .get(`/api/datasets/${validId}/export?format=xlsx`)
+    .get(`/api/datasets/${validId}/export?format=xml`)
     .set('Cookie', authCookie(owner))
     .expect(400);
   await request(app)

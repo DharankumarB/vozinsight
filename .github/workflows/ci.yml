@@ -81,59 +81,23 @@ jobs:
           })();
           "
 
+      # The aggregate suite is a gate: a failure here fails the job. `pipefail`
+      # is what makes that true, because `tee` would otherwise swallow the exit
+      # status and report a red suite as green.
       - name: Run server test suite
         id: servertests
-        continue-on-error: true
-        run: npm run test --workspace @vozinsight/server 2>&1 | tee /tmp/server-tests.log
-        env:
-          JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
-          MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
-
-      # Unambiguous evidence: this step runs ONLY the four suites that could not
-      # execute in the development sandbox. A green step means all 51 ran and
-      # passed against a real mongod, independent of the aggregate job result.
-      - name: Run the 51 previously blocked MongoDB suites
-        id: blocked
-        continue-on-error: true
-        run: node --test --test-concurrency=1 test/auth.test.js test/dataset.test.js test/user.test.js test/dataset.rateLimit.test.js 2>&1 | tee /tmp/blocked.log
-        working-directory: server
-        env:
-          JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
-          MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
-          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
-
-      # Job logs are not downloadable from the development sandbox, so publish
-      # the detail where the API can reach it.
-      - name: Publish blocked-suite detail to the check run
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A push to a branch that also has an open PR produces two check runs
-          # with this name, so take exactly one id; a multi-line id makes the
-          # PATCH below fail and the detail silently never gets published.
-          tail -c 40000 /tmp/blocked.log > /tmp/blocked-tail.txt || true
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $GITHUB_SHA; skipping publish."
-            exit 0
-          fi
-          jq -Rs '{output:{title:"Blocked-suite detail", summary:.}}' /tmp/blocked-tail.txt > /tmp/payload.json
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/payload.json > /dev/null
-          echo "published to check run $RUN_ID"
+          set -o pipefail
+          npm run test --workspace @vozinsight/server 2>&1 | tee /tmp/server-tests.log
+        env:
+          JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+          MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
 
-      - name: Fail the job if the blocked suites failed
-        if: steps.blocked.outcome == 'failure'
-        run: exit 1
-
-      # The aggregate run above is intentionally non-fatal (some suites predate
-      # this phase and are order-dependent), so it cannot prove anything about
-      # the formatting work on its own. This step runs only the suites this phase
-      # added, and fails the job if any of them fails.
+      # Reported separately so a Phase 3.2 regression can never hide inside a
+      # larger aggregate number. Also a gate.
       - name: Run the Phase 3.2 formatting suites
         id: formatting
+        if: always()
         run: |
           set -o pipefail
           node --test --test-concurrency=1 \
@@ -145,30 +109,46 @@ jobs:
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
-          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
 
-      - name: Fail the job if a formatting suite failed
-        if: steps.formatting.outcome == 'failure'
-        run: exit 1
+      # Proves the migration on an empty database, on a database with rows, a
+      # second time in a row (idempotency), after a rollback, and re-applied —
+      # and proves rowData and formulas are byte-identical throughout.
+      - name: Verify the formatting migration against real MongoDB
+        id: migration
+        if: always()
+        run: |
+          set -o pipefail
+          node scripts/verify-migration.mjs 2>&1 | tee /tmp/migration.log
+        working-directory: server
+        env:
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
 
       - name: Summarize server results
         if: always()
         run: |
           {
-            echo "### Server test results"
+            echo "### Aggregate server suite"
             echo '```'
-            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log || echo "(no node --test summary found)"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log || echo "(no summary produced)"
             echo '```'
-            echo "### Failing tests (first 40)"
+            echo "### Formatting suites"
             echo '```'
-            grep -E "^not ok" /tmp/server-tests.log | head -40 || true
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/formatting.log || echo "(no summary produced)"
+            echo '```'
+            echo "### Migration verification"
+            echo '```'
+            grep -E "^MIGRATION-CHECK" /tmp/migration.log || echo "(no migration output produced)"
+            echo '```'
+            echo "### Failing tests (aggregate)"
+            echo '```'
+            grep -E -A9 "^( )*not ok" /tmp/server-tests.log | head -200 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # The step summary above is only visible in the browser. Publish the same
-      # counts to the check run so an agent or a script can read them from the
-      # API. This runs after the blocked-suite step and carries its tail too, so
-      # the final summary is complete rather than overwritten.
+      # Publish to the check run so the result is readable without opening the
+      # browser. The aggregate suite and the formatting suites are separate
+      # sections with their own counts and their own step outcomes; neither is
+      # folded into the other, and a failed suite is never reported as passing.
       - name: Publish server counts to the check run
         if: always()
         continue-on-error: true
@@ -182,31 +162,116 @@ jobs:
             exit 0
           fi
           {
-            echo "Server suite counts (node --test, real MongoDB):"
-            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log | sed 's/^/    /'
+            echo "AGGREGATE SERVER SUITE (real MongoDB 7.0)"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log | sed 's/^/    /' || true
+            echo "    step outcome: ${{ steps.servertests.outcome }}"
             echo
-            echo "Previously blocked suites (auth, dataset, rate limit, user):"
-            grep -E "^# (tests|pass|fail|skipped)" /tmp/blocked.log | sed 's/^/    /' || true
+            echo "PHASE 3.2 FORMATTING SUITES (real MongoDB 7.0)"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/formatting.log | sed 's/^/    /' || true
+            echo "    step outcome: ${{ steps.formatting.outcome }}"
             echo
-            echo "Phase 3.2 formatting suites (real MongoDB):"
-            grep -E "^# (tests|suites|pass|fail|skipped)" /tmp/formatting.log | sed 's/^/    /' || true
+            echo "MIGRATION VERIFICATION"
+            grep -E "^MIGRATION-CHECK" /tmp/migration.log | sed 's/^/    /' || true
+            echo "    step outcome: ${{ steps.migration.outcome }}"
             echo
-            echo "Formatting suite output (tail):"
-            tail -c 12000 /tmp/formatting.log | sed 's/^/    /'
-            echo
-            echo "Failing tests (aggregate run, with location and reason):"
+            echo "FAILING TESTS (aggregate run, with location and reason)"
             grep -E -A9 "^( )*not ok" /tmp/server-tests.log | head -200 | sed 's/^/    /' || true
-            echo
-            echo "Blocked-suite tail:"
-            tail -c 8000 /tmp/blocked.log | sed 's/^/    /'
           } > /tmp/server-summary.txt
           jq -Rs '{output:{title:"Server test counts", summary:.}}' /tmp/server-summary.txt > /tmp/server-payload.json
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/server-payload.json > /dev/null
           echo "published counts to check run $RUN_ID"
 
-      - name: Fail the job if any server test failed
-        if: steps.servertests.outcome == 'failure'
-        run: exit 1
+  # ---------------------------------------------------------------------------
+  # TEMPORARY baseline job: runs the identical aggregate command against
+  # `origin/main` so the four aggregate failures can be attributed to a commit
+  # rather than assumed. It is a measurement, not a gate, and it is removed once
+  # the comparison is recorded.
+  # ---------------------------------------------------------------------------
+  baseline-main:
+    name: "Baseline — aggregate server suite on main"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CI: 'true'
+      MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_baseline_main
+      MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
+      JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Record the baseline revision
+        run: git log -1 --format='main @ %H (%s)'
+
+      - name: Verify MongoDB readiness
+        run: |
+          node -e "
+          const mongoose = require('mongoose');
+          (async () => {
+            const conn = await mongoose.createConnection(process.env.MONGODB_TEST_URI, { serverSelectionTimeoutMS: 3000 }).asPromise();
+            const deadline = Date.now() + 60000;
+            let lastError;
+            while (Date.now() < deadline) {
+              try { await conn.db.admin().command({ ping: 1 }); const i = await conn.db.admin().serverInfo(); console.log('MongoDB ready:', i.version); await conn.close(); return; }
+              catch (error) { lastError = error; await new Promise(r => setTimeout(r, 1000)); }
+            }
+            console.error('MongoDB never became ready:', lastError && lastError.message);
+            process.exit(1);
+          })();
+          "
+
+      # Identical command, identical environment, identical test order to the
+      # branch's aggregate step.
+      - name: Run the identical aggregate command on main
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          npm run test --workspace @vozinsight/server 2>&1 | tee /tmp/main-baseline.log
+
+      - name: Publish the baseline counts to the check run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '[.check_runs[] | select(.name=="Baseline — aggregate server suite on main") | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No baseline check run found for $GITHUB_SHA; skipping publish."
+            exit 0
+          fi
+          {
+            echo "BASELINE — aggregate server suite on origin/main (real MongoDB 7.0)"
+            echo "    revision: $(git log -1 --format='%H %s')"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/main-baseline.log | sed 's/^/    /' || true
+            echo
+            echo "FAILING TESTS on main (with location and reason)"
+            grep -E -A9 "^( )*not ok" /tmp/main-baseline.log | head -200 | sed 's/^/    /' || true
+          } > /tmp/main-baseline-summary.txt
+          jq -Rs '{output:{title:"Baseline on main", summary:.}}' /tmp/main-baseline-summary.txt > /tmp/main-baseline-payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/main-baseline-payload.json > /dev/null
+          echo "published baseline counts to check run $RUN_ID"
 
   # ---------------------------------------------------------------------------
   # Integration against a pinned, official MongoDB image.
@@ -258,7 +323,11 @@ jobs:
       - name: Run MongoDB integration suite
         id: mongotests
         continue-on-error: true
-        run: node --test --test-concurrency=1 test/mongoIntegration.test.js 2>&1 | tee /tmp/mongo-tests.log
+        # pipefail: without it `tee` reports success and the "Fail the job"
+        # guard below never fires, which is how a red suite once reported green.
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 test/mongoIntegration.test.js 2>&1 | tee /tmp/mongo-tests.log
         working-directory: server
 
       - name: Summarize MongoDB integration results
@@ -299,7 +368,9 @@ jobs:
       - name: Run client tests
         id: clienttests
         continue-on-error: true
-        run: npm run test --workspace client 2>&1 | tee /tmp/client-tests.log
+        run: |
+          set -o pipefail
+          npm run test --workspace client 2>&1 | tee /tmp/client-tests.log
 
       - name: Summarize client results
         if: always()
