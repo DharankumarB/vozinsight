@@ -310,6 +310,8 @@ jobs:
           const logs = [];
           page.on('console', m => logs.push(m.type()+': '+m.text()));
           page.on('pageerror', e => logs.push('pageerror: '+e.message));
+          page.on('response', r => { if (r.status() >= 400) logs.push('HTTP '+r.status()+' '+r.url()); });
+          page.on('requestfailed', r => logs.push('REQFAIL '+r.url()+' '+(r.failure()&&r.failure().errorText)));
           let status = 'none';
           try { const r = await page.goto('http://localhost:5173/login', { waitUntil: 'networkidle', timeout: 30000 }); status = r && r.status(); } catch (e) { logs.push('goto: '+e.message); }
           const html = await page.content();
