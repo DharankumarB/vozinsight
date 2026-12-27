@@ -255,6 +255,9 @@ jobs:
   e2e:
     name: Browser E2E (Playwright)
     runs-on: ubuntu-latest
+    # Needed only to publish the captured screenshots back onto the branch.
+    permissions:
+      contents: write
     services:
       mongo:
         image: mongo:7.0
@@ -386,6 +389,25 @@ jobs:
           path: ribbon-shots/*.png
           if-no-files-found: error
           retention-days: 14
+
+      # The acceptance report shows these screenshots, and artifact downloads
+      # are not reachable from every environment, so publish them onto the
+      # branch. The step is idempotent: an identical render produces no new
+      # commit, and the message carries [skip ci] so it cannot loop.
+      - name: Publish ribbon screenshots to the branch
+        if: success() && github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p docs/phase3.1-screenshots
+          cp ribbon-shots/*.png docs/phase3.1-screenshots/
+          git add docs/phase3.1-screenshots
+          if git diff --cached --quiet; then
+            echo "Screenshots unchanged; nothing to publish."
+            exit 0
+          fi
+          git commit -m "docs: publish Phase 3.1 ribbon screenshots [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Summarize E2E results
         if: always()
