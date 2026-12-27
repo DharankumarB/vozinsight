@@ -291,6 +291,24 @@ test.describe('VozGrid worksheet — real browser', () => {
       await page.screenshot({ path: path.join(SHOT_DIR, `${slug}.png`), fullPage: false });
     }
 
+    // --- 4b. Responsive layouts, captured from the real rendered interface ---
+    // The ribbon must collapse to compact command widths and dropdowns on
+    // tablet and phone widths without the worksheet becoming unusable.
+    const desktopViewport = page.viewportSize();
+    await page.setViewportSize({ width: 820, height: 900 });
+    await ribbonTabs.getByRole('tab', { name: 'Home', exact: true }).click();
+    await expect(page.getByRole('grid')).toBeVisible();
+    await page.screenshot({ path: path.join(SHOT_DIR, 'tablet-home.png') });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ribbonTabs.getByRole('tab', { name: 'View', exact: true }).click();
+    await expect(page.getByRole('grid')).toBeVisible();
+    await expect(ribbonTabs.getByRole('tab')).toHaveCount(7);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mobile-view.png') });
+
+    await page.setViewportSize(desktopViewport);
+    await ribbonTabs.getByRole('tab', { name: 'Home', exact: true }).click();
+
     // --- 5. A working command drives real worksheet behaviour ---------------
     await ribbonTabs.getByRole('tab', { name: 'Data', exact: true }).click();
     await panel.getByRole('button', { name: 'Sort Ascending', exact: true }).click();
