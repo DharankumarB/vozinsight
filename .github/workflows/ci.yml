@@ -270,7 +270,7 @@ jobs:
       JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
       CLIENT_ORIGIN: http://localhost:5173
       PORT: '5000'
-      VITE_API_URL: http://localhost:5000
+      VITE_API_URL: http://localhost:5000/api
       E2E_EMAIL: e2e@example.test
       E2E_PASSWORD: E2eTestPassword!234
     steps:
@@ -300,38 +300,21 @@ jobs:
           npm run dev --workspace client > /tmp/web.log 2>&1 &
           npx wait-on tcp:127.0.0.1:5173 --timeout 120000
 
-      - name: DIAG login page
-        if: always()
-        run: |
-          node --input-type=module -e "
-          import { chromium } from 'playwright';
-          const browser = await chromium.launch();
-          const page = await browser.newPage();
-          const logs = [];
-          page.on('console', m => logs.push(m.type()+': '+m.text()));
-          page.on('pageerror', e => logs.push('pageerror: '+e.message));
-          page.on('response', r => { if (r.status() >= 400) logs.push('HTTP '+r.status()+' '+r.url()); });
-          page.on('requestfailed', r => logs.push('REQFAIL '+r.url()+' '+(r.failure()&&r.failure().errorText)));
-          let status = 'none';
-          try { const r = await page.goto('http://localhost:5173/login', { waitUntil: 'networkidle', timeout: 30000 }); status = r && r.status(); } catch (e) { logs.push('goto: '+e.message); }
-          const html = await page.content();
-          const email = await page.getByPlaceholder('you@company.com').count();
-          console.log('::error title=DIAG3::status='+status+' bodyLen='+html.length+' emailInputs='+email+' logs='+JSON.stringify(logs).slice(0,1500));
-          await browser.close();
-          "
-
       - name: Run Playwright
         id: playwright
         continue-on-error: true
-        run: npx playwright test --reporter=line,json 2>&1 | tee /tmp/e2e.log
+        run: |
+          set -o pipefail
+          npx playwright test --reporter=line,json 2>&1 | tee /tmp/e2e.log
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
           EXPECTED_E2E_TESTS: '3'
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
-      # Playwright exits 0 when it finds no tests, which would let an empty run
-      # masquerade as a pass. This step refuses that.
+      # Two ways a browser run can look green while proving nothing: Playwright
+      # exits 0 when it finds no tests, and `cmd | tee` returns tee's status
+      # rather than the test runner's. This step refuses both.
       - name: Assert that browser tests actually ran
         if: always()
         run: |
@@ -340,14 +323,21 @@ jobs:
           const path = '/tmp/e2e-results.json';
           if (!fs.existsSync(path)) { console.error('No Playwright JSON output was produced.'); process.exit(1); }
           const report = JSON.parse(fs.readFileSync(path, 'utf8'));
-          const count = report.stats ? report.stats.expected + report.stats.unexpected : 0;
-          console.log('Browser tests executed:', count);
-          // A zero count means the suite silently did not run. An unexpected
+          const stats = report.stats || {};
+          console.log('Playwright stats:', JSON.stringify(stats));
+          // Failing tests must fail the job. Counting expected + unexpected
+          // would treat a fully failing suite as a full run, which is exactly
+          // how a broken browser suite once reported green.
+          if ((stats.unexpected || 0) > 0) {
+            console.error(`Playwright reported ${stats.unexpected} failing test(s).`);
+            process.exit(1);
+          }
+          // A zero count means the suite silently did not run. A different
           // count means a test was added or dropped without this guard being
           // updated, which is exactly the drift this is meant to catch.
           const expected = Number(process.env.EXPECTED_E2E_TESTS || 3);
-          if (count !== expected) {
-            console.error(`Expected ${expected} browser tests, executed ${count}.`);
+          if ((stats.expected || 0) !== expected) {
+            console.error(`Expected ${expected} passing browser tests, got ${stats.expected || 0}.`);
             process.exit(1);
           }
           "
@@ -356,33 +346,6 @@ jobs:
       # Screenshots of the real rendered ribbon, one per tab, taken by the
       # Playwright test. The count check makes a silently missing screenshot a
       # job failure rather than an empty artifact.
-      - name: DIAG playwright stats
-        if: always()
-        run: |
-          node -e "
-          const fs=require('fs');
-          let r={};
-          try { r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8')); } catch (e) { console.log('::error title=DIAG2::no json: '+e.message); process.exit(0); }
-          const out=[];
-          const walk=(node)=>{
-            for (const spec of node.specs||[]) {
-              const statuses=(spec.tests||[]).map(t=>t.status).join(',');
-              let msg='';
-              for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
-              out.push(spec.title+' ['+statuses+'] '+msg.split('\n').slice(0,3).join(' | '));
-            }
-            for (const child of node.suites||[]) walk(child);
-          };
-          for (const suite of r.suites||[]) walk(suite);
-          console.log('::error title=DIAG2::'+JSON.stringify(r.stats)+' :: '+out.join(' /// ').slice(0,1800));
-          "
-
-      - name: DIAG screenshot locations
-        if: always()
-        run: |
-          paths=$(find "$GITHUB_WORKSPACE" -name '*.png' -newermt '-45 minutes' 2>/dev/null | head -20 | tr '\n' ' ')
-          echo "::error title=DIAG::cwd=$(pwd) env=${RIBBON_SHOT_DIR:-UNSET} count=$(find "$GITHUB_WORKSPACE" -name '*.png' -newermt '-45 minutes' 2>/dev/null | wc -l) paths=${paths}"
-
       - name: Verify ribbon screenshots were captured
         if: always()
         run: |
