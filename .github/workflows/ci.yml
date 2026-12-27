@@ -487,34 +487,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            --jq '[.check_runs[] | select(.name=="Browser E2E (Playwright)") | .id] | .[0]')
+            --jq '[.check_runs[] | select(.name=="Browser E2E (Playwright)") | .id] | .[-1]')
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             echo "No check run found for $GITHUB_SHA; skipping publish."
             exit 0
           fi
-          node -e "
-          const fs=require('fs');
-          const out=[];
-          try {
-            const r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8'));
-            out.push('Playwright stats: '+JSON.stringify(r.stats||{}));
-            const walk=(node)=>{
-              for (const spec of node.specs||[]) {
-                let msg='';
-                for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
-                out.push(spec.ok ? 'PASS ' : 'FAIL '+spec.title+' :: '+msg.split('\n').slice(0,14).join('\n'));
-              }
-              for (const c of node.suites||[]) walk(c);
-            };
-            for (const su of r.suites||[]) walk(su);
-          } catch (e) { out.push('could not read Playwright JSON: '+e.message); }
-          fs.writeFileSync('/tmp/e2e-summary.txt', out.join('\n'));
-          "
           {
-            cat /tmp/e2e-summary.txt
+            echo "DIAGNOSTICS (cell inline + computed style, dumped by the test)"
+            grep -E "DIAG" /tmp/e2e.log | head -80 || true
+            echo
+            echo "FAILURES"
+            grep -E -A14 "✘|Error:|expect\(" /tmp/e2e.log | head -200 || true
             echo
             echo "TAIL OF PLAYWRIGHT LOG"
-            tail -60 /tmp/e2e.log || true
+            tail -40 /tmp/e2e.log || true
           } > /tmp/e2e-published.txt
           jq -Rs '{output:{title:"Browser E2E details", summary:.}}' /tmp/e2e-published.txt > /tmp/e2e-payload.json
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/e2e-payload.json > /dev/null
