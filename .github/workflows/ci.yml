@@ -50,11 +50,30 @@ jobs:
       # execute in the development sandbox. A green step means all 51 ran and
       # passed against a real mongod, independent of the aggregate job result.
       - name: Run the 51 previously blocked MongoDB suites
-        run: node --test --test-concurrency=1 test/auth.test.js test/dataset.test.js test/user.test.js test/dataset.rateLimit.test.js
+        id: blocked
+        continue-on-error: true
+        run: node --test --test-concurrency=1 test/auth.test.js test/dataset.test.js test/user.test.js test/dataset.rateLimit.test.js 2>&1 | tee /tmp/blocked.log
         working-directory: server
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
+
+      # Job logs are not downloadable from the development sandbox, so publish
+      # the detail where the API can reach it.
+      - name: Publish blocked-suite detail to the check run
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tail -c 40000 /tmp/blocked.log > /tmp/blocked-tail.txt || true
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs"             --jq '.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id')
+          jq -Rs '{output:{title:"Blocked-suite detail", summary:.}}' /tmp/blocked-tail.txt > /tmp/payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/payload.json > /dev/null
+          echo "published to check run $RUN_ID"
+
+      - name: Fail the job if the blocked suites failed
+        if: steps.blocked.outcome == 'failure'
+        run: exit 1
 
       - name: Summarize server results
         if: always()
