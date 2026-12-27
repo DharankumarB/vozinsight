@@ -165,8 +165,8 @@ jobs:
             echo "Previously blocked suites (auth, dataset, rate limit, user):"
             grep -E "^# (tests|pass|fail|skipped)" /tmp/blocked.log | sed 's/^/    /' || true
             echo
-            echo "Failing tests (aggregate run, first 40):"
-            grep -E "^not ok" /tmp/server-tests.log | head -40 | sed 's/^/    /' || true
+            echo "Failing tests (aggregate run, with location and reason):"
+            grep -E -A9 "^( )*not ok" /tmp/server-tests.log | head -200 | sed 's/^/    /' || true
             echo
             echo "Blocked-suite tail:"
             tail -c 8000 /tmp/blocked.log | sed 's/^/    /'
