@@ -159,3 +159,146 @@ test('an unreadable stored style is dropped from the export rather than written'
     assert.notEqual(city.font?.size, 999);
   });
 });
+
+test('XLSX export writes borders onto the cells that carry them', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    async function* rows() {
+      yield {
+        id: 'row-0',
+        rowIndex: 0,
+        rowData: { City: 'Chennai', Premium: 1000 },
+        formulas: {},
+        formatting: {
+          City: {
+            borders: {
+              top: { style: 'solid', color: '#1f6feb', width: 1 },
+              bottom: { style: 'solid', color: '#e8b64c', width: 3 },
+              left: { style: 'dashed', color: '#3ddc97', width: 2 },
+              right: { style: 'dotted', color: '#ff7a7a', width: 1 },
+            },
+          },
+        },
+      };
+      yield {
+        id: 'row-1',
+        rowIndex: 1,
+        rowData: { City: 'Delhi', Premium: 2000 },
+        formulas: {},
+        formatting: {},
+      };
+    }
+    await writeXlsxExport({
+      filePath,
+      columns,
+      columnTypes: new Map([['City', 'string'], ['Premium', 'number']]),
+      rows: rows(),
+      meta: { generatedAt: new Date('2026-01-01T00:00:00Z') },
+    });
+
+    const sheet = await readWorkbook(filePath);
+    const city = sheet.getCell('A2');
+    assert.equal(city.border.top.style, 'thin');
+    assert.equal(city.border.top.color.argb, 'FF1F6FEB');
+    assert.equal(city.border.bottom.style, 'thick');
+    assert.equal(city.border.bottom.color.argb, 'FFE8B64C');
+    assert.equal(city.border.left.style, 'mediumDashed');
+    assert.equal(city.border.left.color.argb, 'FF3DDC97');
+    assert.equal(city.border.right.style, 'dotted');
+    assert.equal(city.border.right.color.argb, 'FFFF7A7A');
+
+    // An unformatted cell must not inherit the border of the row above it.
+    // ExcelJS reports a bare object for a cell with no border at all.
+    const plain = sheet.getCell('A3');
+    assert.deepEqual(plain.border, {});
+  });
+});
+
+test('XLSX export keeps a border and a fill on the same cell', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    async function* rows() {
+      yield {
+        id: 'row-0',
+        rowIndex: 0,
+        rowData: { City: 'Chennai', Premium: 1000 },
+        formulas: {},
+        formatting: {
+          Premium: {
+            fillColor: '#efe4ff',
+            fontColor: '#1f6feb',
+            bold: true,
+            borders: { top: { style: 'solid', color: '#7a4cff', width: 2 } },
+          },
+        },
+      };
+    }
+    await writeXlsxExport({
+      filePath,
+      columns,
+      columnTypes: new Map([['City', 'string'], ['Premium', 'number']]),
+      rows: rows(),
+      meta: { generatedAt: new Date('2026-01-01T00:00:00Z') },
+    });
+    const sheet = await readWorkbook(filePath);
+    const premium = sheet.getCell('B2');
+    assert.equal(premium.fill.fgColor.argb, 'FFEFE4FF');
+    assert.equal(premium.font.color.argb, 'FF1F6FEB');
+    assert.equal(premium.font.bold, true);
+    assert.equal(premium.border.top.style, 'medium');
+    assert.equal(premium.border.top.color.argb, 'FF7A4CFF');
+  });
+});
+
+test('XLSX export drops a border whose style is not supported', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    async function* rows() {
+      yield {
+        id: 'row-0',
+        rowIndex: 0,
+        rowData: { City: 'Chennai', Premium: 1000 },
+        formulas: {},
+        formatting: {
+          City: { borders: { top: { style: 'wavy', color: '#1f6feb' } } },
+        },
+      };
+    }
+    await writeXlsxExport({
+      filePath,
+      columns,
+      columnTypes: new Map([['City', 'string'], ['Premium', 'number']]),
+      rows: rows(),
+      meta: { generatedAt: new Date('2026-01-01T00:00:00Z') },
+    });
+    const sheet = await readWorkbook(filePath);
+    assert.deepEqual(sheet.getCell('A2').border, {});
+  });
+});
+
+test('CSV export stays values-only even when cells carry borders', async () => {
+  await withTempFile('csv', async (filePath) => {
+    async function* rows() {
+      yield {
+        id: 'row-0',
+        rowIndex: 0,
+        rowData: { City: 'Chennai', Premium: 1000 },
+        formulas: {},
+        formatting: {
+          City: {
+            borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } },
+            fillColor: '#123456',
+          },
+        },
+      };
+    }
+    await writeCsvExport({
+      filePath,
+      columns,
+      columnTypes: new Map([['City', 'string'], ['Premium', 'number']]),
+      rows: rows(),
+    });
+    const csv = await readFile(filePath, 'utf8');
+    assert.equal(csv.replace(/\r\n/g, '\n').trim(), 'City,Premium\nChennai,1000');
+    for (const token of ['borders', 'solid', '1f6feb', 'border']) {
+      assert.equal(csv.includes(token), false, `CSV must not contain "${token}"`);
+    }
+  });
+});

@@ -1,5 +1,12 @@
 import { MOST_USED_FUNCTIONS, FUNCTION_CATEGORIES } from './formulaFunctions.js';
-import { FONT_FAMILIES, FONT_SIZES } from '../cellStyle.js';
+import {
+  BORDER_COMMANDS,
+  BORDER_STYLES_UI,
+  BORDER_THICKNESS,
+  FILL_PRESETS,
+  FONT_FAMILIES,
+  FONT_SIZES,
+} from '../cellStyle.js';
 
 /**
  * VozGrid ribbon configuration.
@@ -156,6 +163,8 @@ const FREEZE_OPTIONS = [
   { value: 'unfreeze', label: 'Unfreeze panes', description: 'Release every frozen row and column' },
 ];
 
+export { BORDER_COMMANDS, BORDER_STYLES_UI, BORDER_THICKNESS, FILL_PRESETS };
+
 export const RIBBON_GROUPS = Object.freeze({
   home: [
     {
@@ -233,7 +242,52 @@ export const RIBBON_GROUPS = Object.freeze({
           disabledWhen: (ctx) => !ctx.hasSelection,
           currentColor: (ctx) => ctx.selectionStyle?.fillColor || '',
         }),
+        command('home.font.borders-colour', 'Border Colour', 'border-outside', {
+          kind: 'color',
+          palette: 'border',
+          disabledWhen: (ctx) => !ctx.hasSelection,
+          currentColor: (ctx) => ctx.borderPreview?.color || '',
+        }),
         command('home.font.default', 'Default', 'rotate-ccw', {
+          disabledWhen: (ctx) => !ctx.hasSelection,
+        }),
+      ],
+    },
+    {
+      id: 'home.borders',
+      label: 'Borders',
+      commands: [
+        dropdown(
+          'home.borders.preset',
+          'Borders',
+          'border-all',
+          BORDER_COMMANDS.map((entry) => ({
+            value: entry.id,
+            label: entry.label,
+          })),
+          { disabledWhen: (ctx) => !ctx.hasSelection },
+        ),
+        dropdown(
+          'home.borders.style',
+          'Border Style',
+          'border-inside',
+          BORDER_STYLES_UI.map(({ value, label }) => ({ value, label })),
+          {
+            disabledWhen: (ctx) => !ctx.hasSelection,
+            selectedWhen: (ctx) => ctx.borderPreview?.style || '',
+          },
+        ),
+        dropdown(
+          'home.borders.width',
+          'Border Weight',
+          'border-outside',
+          BORDER_THICKNESS.map(({ value, label }) => ({ value: String(value), label })),
+          {
+            disabledWhen: (ctx) => !ctx.hasSelection,
+            selectedWhen: (ctx) => String(ctx.borderPreview?.width || 1),
+          },
+        ),
+        command('home.borders.clear', 'Clear Borders', 'border-clear', {
           disabledWhen: (ctx) => !ctx.hasSelection,
         }),
       ],
@@ -278,9 +332,26 @@ export const RIBBON_GROUPS = Object.freeze({
       ],
     },
     {
-      id: 'home.styles',
-      label: 'Styles',
+      id: 'home.appearance',
+      label: 'Appearance',
       commands: [
+        dropdown(
+          'home.appearance.preset',
+          'Fill Presets',
+          'paint-bucket',
+          FILL_PRESETS.map(({ id, label, colour }) => ({
+            value: id,
+            label,
+            swatch: colour || 'transparent',
+          })),
+          { disabledWhen: (ctx) => !ctx.hasSelection },
+        ),
+        command('home.appearance.clear-formatting', 'Clear Formatting', 'eraser', {
+          disabledWhen: (ctx) => !ctx.hasSelection,
+        }),
+        command('home.appearance.clear-borders', 'Reset Borders', 'border-clear', {
+          disabledWhen: (ctx) => !ctx.hasSelection,
+        }),
         planned('home.styles.conditional', 'Conditional Formatting', 'scan-line', 'Conditional formatting is planned for a later phase'),
         planned('home.styles.cell-styles', 'Cell Styles', 'layout-template', 'Cell styles are planned for a later phase'),
       ],

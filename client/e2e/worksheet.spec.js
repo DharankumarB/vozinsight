@@ -447,4 +447,122 @@ test.describe('VozGrid worksheet — real browser', () => {
     // --- 10. No console errors or failed requests --------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
   });
+
+  /**
+   * Borders: drawing on a range, restyling, recolouring, clearing, undo and
+   * persistence across a reload.
+   *
+   * Every assertion observes the rendered inline style of a real cell, and the
+   * range is selected with the grid's own shift-click, so the test exercises the
+   * same path a user does. Nothing is stubbed.
+   */
+  test('draws, restyles and clears borders on a range, and they survive a reload', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    const panel = page.getByRole('tabpanel');
+    const cellAt = (rowNumber, columnIndex) => page
+      .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+      .locator('td.sheet-cell')
+      .nth(columnIndex);
+
+    // --- 1. Select a 2x2 block ------------------------------------------
+    const firstCell = page.locator('tr.sheet-row').first().locator('td.sheet-cell').first();
+    await firstCell.click();
+    // Shift-click the opposite corner: the grid must report a range, so the
+    // border commands below run against four cells, not one.
+    await page.locator('tr.sheet-row').nth(1).locator('td.sheet-cell').nth(2).click({ modifiers: ['Shift'] });
+    const block = [[1, 0], [1, 2], [2, 0], [2, 2]];
+
+    // --- 2. All Borders draws every edge of every cell -------------------
+    await panel.getByRole('button', { name: 'Borders', exact: true }).click();
+    await page.getByRole('option', { name: 'All Borders' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      const cell = cellAt(rowNumber, columnIndex);
+      await expect(cell, `cell ${rowNumber}/${columnIndex} must get a top border`).toHaveCSS('border-top-style', 'solid', {
+        timeout: 20_000,
+      });
+      await expect(cell).toHaveCSS('border-bottom-style', 'solid');
+      await expect(cell).toHaveCSS('border-left-style', 'solid');
+      await expect(cell).toHaveCSS('border-right-style', 'solid');
+      await expect(cell).toHaveCSS('border-top-width', '1px');
+    }
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'borders-all.png'), fullPage: false });
+
+    // --- 3. Border style -------------------------------------------------
+    await panel.getByRole('button', { name: 'Border Style', exact: true }).click();
+    await page.getByRole('option', { name: 'Dashed' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'the border style must change').toHaveCSS('border-top-style', 'dashed', {
+        timeout: 20_000,
+      });
+    }
+
+    // --- 4. Border weight ------------------------------------------------
+    await panel.getByRole('button', { name: 'Border Weight', exact: true }).click();
+    await page.getByRole('option', { name: 'Thick' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'the border weight must change').toHaveCSS('border-top-width', '3px', {
+        timeout: 20_000,
+      });
+    }
+
+    // --- 5. Border colour ------------------------------------------------
+    await panel.getByRole('button', { name: 'Border Colour', exact: true }).click();
+    const borderPicker = page.getByRole('dialog', { name: 'Border Colour picker' });
+    await expect(borderPicker).toBeVisible();
+    await borderPicker.getByRole('button', { name: 'Violet' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'the border colour must change').toHaveCSS(
+        'border-top-color',
+        'rgb(122, 76, 255)',
+        { timeout: 20_000 },
+      );
+    }
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'borders-styled.png'), fullPage: false });
+
+    // --- 6. Clear Borders removes every edge -----------------------------
+    await panel.getByRole('button', { name: 'Clear Borders', exact: true }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'clearing borders must remove the top edge').toHaveCSS(
+        'border-top-style',
+        'none',
+        { timeout: 20_000 },
+      );
+      await expect(cellAt(rowNumber, columnIndex)).toHaveCSS('border-left-style', 'none');
+    }
+
+    // --- 7. Re-apply, then reload: borders are stored beside the value ----
+    await panel.getByRole('button', { name: 'Borders', exact: true }).click();
+    await page.getByRole('option', { name: 'Outside Borders' }).click();
+    await expect(cellAt(1, 0), 'an outside border must be drawn on the range edge').toHaveCSS(
+      'border-top-style',
+      'solid',
+      { timeout: 20_000 },
+    );
+    await expect(cellAt(2, 2)).toHaveCSS('border-bottom-style', 'solid');
+
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+    await expect(cellAt(1, 0), 'the border must survive a reload').toHaveCSS('border-top-style', 'solid', {
+      timeout: 20_000,
+    });
+    await expect(cellAt(2, 2), 'the border must survive a reload').toHaveCSS('border-bottom-style', 'solid', {
+      timeout: 20_000,
+    });
+
+    // --- 8. Reset Borders in the Appearance group -------------------------
+    await panel.getByRole('button', { name: 'Reset Borders', exact: true }).click();
+    await expect(cellAt(1, 0), 'reset borders must remove the edge').toHaveCSS('border-top-style', 'none', {
+      timeout: 20_000,
+    });
+
+    // --- 9. No console errors or failed requests --------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
 });

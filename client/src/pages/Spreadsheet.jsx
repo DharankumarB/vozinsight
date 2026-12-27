@@ -33,12 +33,17 @@ import { buildFindMatches, buildReplaceUpdates, inferColumnType } from '../compo
 import SpreadsheetGrid from '../components/spreadsheet/SpreadsheetGrid.jsx';
 import SpreadsheetRibbon from '../components/spreadsheet/ribbon/SpreadsheetRibbon.jsx';
 import useRibbonCommands from '../components/spreadsheet/ribbon/useRibbonCommands.js';
+import { BORDER_COMMANDS, FILL_PRESETS } from '../components/spreadsheet/ribbon/ribbonConfig.js';
 import { formulaInsertText, pushRecentFunction } from '../components/spreadsheet/ribbon/formulaFunctions.js';
 import {
+  RESET_BORDERS_PATCH,
   RESET_STYLE_PATCH,
   allCellsHave,
+  buildBorderUpdates,
   buildFormattingUpdates,
+  previewBorder,
   replaceStylePatch,
+  selectionBorders as selectionBordersOf,
   selectionStyle as selectionStyleOf,
 } from '../components/spreadsheet/cellStyle.js';
 import ColumnFilterMenu from '../components/ColumnFilterMenu.jsx';
@@ -669,19 +674,29 @@ export default function Spreadsheet() {
     [gridSelection, visibleRows, visibleColumns],
   );
 
+  // The borders of the active cell drive the Borders group's state, so the
+  // ribbon shows which style, weight and colour the selection already carries.
+  const selectionBorders = useMemo(
+    () => selectionBordersOf(gridSelection, visibleRows, visibleColumns),
+    [gridSelection, visibleRows, visibleColumns],
+  );
+
+  const borderPreview = useMemo(() => previewBorder(selectionBorders), [selectionBorders]);
+
   const ribbonContext = useMemo(() => ({
     hasWorksheet: Boolean(activeSheet),
     hasActiveColumn: Boolean(activeColumn),
     activeColumn,
     hasSelection: visibleRows.length > 0 && visibleColumns.length > 0,
     selectionStyle,
+    borderPreview,
     filtersActive,
     sortActive: sort.length > 0,
     gridlines: showGridlines,
     formulaBarVisible: showFormulaBar,
     viewMode,
     recentlyUsedFunctions: recentFunctions,
-  }), [activeSheet, activeColumn, visibleRows.length, visibleColumns.length, selectionStyle, filtersActive, sort.length, showGridlines, showFormulaBar, viewMode, recentFunctions]);
+  }), [activeSheet, activeColumn, visibleRows.length, visibleColumns.length, selectionStyle, borderPreview, filtersActive, sort.length, showGridlines, showFormulaBar, viewMode, recentFunctions]);
 
   const insertFunction = useCallback((name) => {
     if (!name) return;
@@ -711,6 +726,56 @@ export default function Spreadsheet() {
     setSelectionFormat({ [key]: !already });
   }, [gridSelection, visibleRows, visibleColumns, setSelectionFormat]);
 
+  /**
+   * Applies a border command to the selection.
+   *
+   * `kind` is one of `all`, `outside`, `inside`, `top`, `bottom`, `left`,
+   * `right`, or null to clear every edge. The style, weight and colour come
+   * from the ribbon's current border definition, defaulting to a thin solid
+   * line in the sheet's ink colour.
+   */
+  const applyBorderCommand = useCallback((kind, definition) => {
+    const updates = buildBorderUpdates(
+      gridSelection,
+      visibleRows,
+      visibleColumns,
+      kind,
+      definition || { style: 'solid', width: 1, color: '#4a4455' },
+    );
+    if (updates.length > 0) commitFormatting(updates);
+  }, [gridSelection, visibleRows, visibleColumns, commitFormatting]);
+
+  /**
+   * Sets one property of every edge the selection already carries.
+   *
+   * A border property is applied to the edges present, not to all four: making
+   * a bottom border thicker must not add three new edges to the cell. The
+   * default definition fills in the properties an edge is missing.
+   */
+  const setBorderProperty = useCallback((property, value) => {
+    const style = property === 'style' ? value : borderPreview?.style || 'solid';
+    const width = property === 'width' ? Number(value) : borderPreview?.width || 1;
+    const color = property === 'color' ? value : borderPreview?.color || '#4a4455';
+    const updates = [];
+    for (let rowIndex = gridSelection.startRow; rowIndex <= gridSelection.endRow; rowIndex += 1) {
+      const row = visibleRows[rowIndex];
+      if (!row) continue;
+      for (let columnIndex = gridSelection.startColumn; columnIndex <= gridSelection.endColumn; columnIndex += 1) {
+        const column = visibleColumns[columnIndex];
+        if (!column) continue;
+        const borders = row.formatting?.[column]?.borders || {};
+        const patch = {};
+        for (const side of Object.keys(borders)) {
+          if (!['top', 'bottom', 'left', 'right'].includes(side)) continue;
+          patch[side] = { style, width, color };
+        }
+        if (Object.keys(patch).length === 0) continue;
+        updates.push({ rowId: row.id, rowIndex: row.rowIndex, column, columnIndex, style: { borders: patch } });
+      }
+    }
+    if (updates.length > 0) commitFormatting(updates);
+  }, [gridSelection, visibleRows, visibleColumns, borderPreview, commitFormatting]);
+
   // Every ribbon command maps onto an existing capability of the page. Nothing
   // here re-implements filtering, sorting, clipboard or formula logic.
   const ribbonHandlers = {
@@ -729,6 +794,24 @@ export default function Spreadsheet() {
     'home.font.colour': (value) => setSelectionFormat({ fontColor: value }),
     'home.font.fill': (value) => setSelectionFormat({ fillColor: value }),
     'home.font.default': () => setSelectionFormat(RESET_STYLE_PATCH),
+    'home.font.borders-colour': (value) => setBorderProperty('color', value),
+    'home.borders.preset': (value) => {
+      const command = BORDER_COMMANDS.find((entry) => entry.id === value);
+      if (!command) return;
+      if (command.clears) commitFormatting(
+        buildBorderUpdates(gridSelection, visibleRows, visibleColumns, null),
+      );
+      else applyBorderCommand(command.sides);
+    },
+    'home.borders.style': (value) => setBorderProperty('style', value),
+    'home.borders.width': (value) => setBorderProperty('width', value),
+    'home.borders.clear': () => setSelectionFormat(RESET_BORDERS_PATCH),
+    'home.appearance.preset': (value) => {
+      const preset = FILL_PRESETS.find((entry) => entry.id === value);
+      if (preset) setSelectionFormat({ fillColor: preset.colour });
+    },
+    'home.appearance.clear-formatting': () => setSelectionFormat(RESET_STYLE_PATCH),
+    'home.appearance.clear-borders': () => setSelectionFormat(RESET_BORDERS_PATCH),
     'formulas.insert-function': (name) => insertFunction(name),
     'formulas.function-library': (value) => {
       // Category headers are labels, not functions; only a concrete name inserts.

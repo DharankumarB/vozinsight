@@ -494,8 +494,33 @@ export async function updateSheetFormatting({ ownerId, datasetId, sheetId, updat
     for (const { column, parsed } of changes) {
       const merged = applyStylePatch(document.formatting?.[column], parsed);
       const path = `formatting.${column}`;
-      if (isEmptyStyle(merged)) unset[path] = '';
-      else set[path] = merged;
+      if (isEmptyStyle(merged)) {
+        unset[path] = '';
+        continue;
+      }
+      // Every property is written at its own dotted path rather than replacing
+      // the whole per-cell style. A border is nested one level deeper than the
+      // other properties, so writing `formatting.<column>` would make two
+      // concurrent requests that border different edges of the same cell
+      // overwrite each other. Each edge is its own path, so they both survive —
+      // and the read-back after the write reports the true post-write state.
+      for (const [key, value] of Object.entries(merged)) {
+        if (key === 'borders') {
+          for (const [side, edge] of Object.entries(value)) {
+            set[`${path}.borders.${side}`] = edge;
+          }
+          continue;
+        }
+        set[`${path}.${key}`] = value;
+      }
+      for (const removed of parsed.remove) {
+        if (removed === 'borders') {
+          unset[`${path}.borders`] = '';
+          continue;
+        }
+        if (removed.startsWith('borders.')) unset[`${path}.${removed}`] = '';
+        else unset[`${path}.${removed}`] = '';
+      }
     }
     const update = {};
     if (Object.keys(set).length > 0) update.$set = set;

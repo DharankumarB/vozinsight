@@ -25,7 +25,20 @@ export const STYLE_KEYS = Object.freeze([
   'strike',
   'fontColor',
   'fillColor',
+  'borders',
 ]);
+
+/**
+ * Borders, by side.
+ *
+ * A cell's borders are a small map keyed by side, so applying a border to one
+ * side never disturbs the other three. Each side carries a style, a colour and
+ * a width; a patch may update any subset of those and the rest is preserved.
+ */
+export const BORDER_SIDES = Object.freeze(['top', 'bottom', 'left', 'right']);
+export const BORDER_STYLES = Object.freeze(['solid', 'dashed', 'dotted']);
+/** 1, 2 and 3 are the thin, medium and thick presets the ribbon offers. */
+export const BORDER_WIDTHS = Object.freeze([1, 2, 3]);
 
 /** Font families offered by the ribbon, by stable id. */
 export const ALLOWED_FONT_FAMILIES = Object.freeze(['inter', 'calibri', 'arial', 'consolas']);
@@ -54,6 +67,50 @@ export class StyleError extends Error {
 
 function fail(message) {
   throw new StyleError(message);
+}
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validates one side of a border.
+ *
+ * Only the properties supplied are validated and returned, so a colour-only
+ * patch can be merged into a side that already has a style and a width.
+ */
+function parseBorderSide(raw) {
+  if (!isPlainObject(raw)) fail('A border side must be an object of style, colour and width.');
+  const side = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'style') {
+      if (typeof value !== 'string' || !BORDER_STYLES.includes(value)) {
+        fail(`Border style must be one of: ${BORDER_STYLES.join(', ')}.`);
+      }
+      side.style = value;
+      continue;
+    }
+    if (key === 'width') {
+      const width = Number(value);
+      if (!BORDER_WIDTHS.includes(width)) {
+        fail(`Border width must be one of: ${BORDER_WIDTHS.join(', ')}.`);
+      }
+      side.width = width;
+      continue;
+    }
+    if (key === 'color') {
+      if (typeof value !== 'string' || !COLOR_PATTERN.test(value)) {
+        fail('Border colour must be a six-digit hex colour such as #1f6feb.');
+      }
+      side.color = value.toLowerCase();
+      continue;
+    }
+    fail(`Unsupported border property "${key}".`);
+  }
+  if (Object.keys(side).length === 0) {
+    fail('A border side needs at least one of style, colour or width.');
+  }
+  return side;
 }
 
 /**
@@ -104,6 +161,21 @@ export function parseCellStyle(raw) {
         set[key] = value.toLowerCase();
         break;
       }
+      case 'borders': {
+        if (!isPlainObject(value)) fail('Borders must be an object of sides.');
+        const sides = {};
+        for (const [side, sideValue] of Object.entries(value)) {
+          if (!BORDER_SIDES.includes(side)) fail(`Unknown border side "${side}".`);
+          // `null` removes one side and leaves the other three alone.
+          if (sideValue === null || sideValue === undefined) {
+            remove.push(`borders.${side}`);
+            continue;
+          }
+          sides[side] = parseBorderSide(sideValue);
+        }
+        if (Object.keys(sides).length > 0) set.borders = sides;
+        break;
+      }
       case 'bold':
       case 'italic':
       case 'underline':
@@ -129,10 +201,58 @@ export function parseCellStyle(raw) {
  * @returns {object} the resulting style, containing only non-default values.
  */
 export function applyStylePatch(existing, parsed) {
-  const merged = { ...(existing || {}) };
-  for (const key of parsed.remove || []) delete merged[key];
-  for (const [key, value] of Object.entries(parsed.set || {})) merged[key] = value;
+  // A deep copy: `existing` is a lean document read from Mongo, and mutating it
+  // in place would corrupt the object the caller still holds.
+  const merged = cloneStyle(existing);
+  for (const path of parsed.remove || []) deletePath(merged, path);
+  for (const [key, value] of Object.entries(parsed.set || {})) {
+    if (key === 'borders') {
+      // Per side, so changing one edge never disturbs the other three.
+      for (const [side, sideValue] of Object.entries(value)) {
+        merged.borders = isPlainObject(merged.borders) ? merged.borders : {};
+        merged.borders[side] = { ...(merged.borders[side] || {}), ...sideValue };
+      }
+      continue;
+    }
+    merged[key] = value;
+  }
+  // A borders object with no sides is not formatting; drop it.
+  if (isPlainObject(merged.borders) && Object.keys(merged.borders).length === 0) {
+    delete merged.borders;
+  }
   return merged;
+}
+
+/** Copies a style, deep enough for the one nested property (`borders`). */
+export function cloneStyle(style) {
+  if (!isPlainObject(style)) return {};
+  const copy = {};
+  for (const [key, value] of Object.entries(style)) {
+    if (key === 'borders' && isPlainObject(value)) {
+      copy.borders = {};
+      for (const [side, sideValue] of Object.entries(value)) {
+        copy.borders[side] = isPlainObject(sideValue) ? { ...sideValue } : sideValue;
+      }
+      continue;
+    }
+    copy[key] = value;
+  }
+  return copy;
+}
+
+/**
+ * Deletes `a` or `a.b` from a style. Only one level of nesting exists, so a
+ * split on the first dot is enough.
+ */
+function deletePath(target, path) {
+  const separator = path.indexOf('.');
+  if (separator === -1) {
+    delete target[path];
+    return;
+  }
+  const head = path.slice(0, separator);
+  const tail = path.slice(separator + 1);
+  if (isPlainObject(target[head])) delete target[head][tail];
 }
 
 /** True when a cell carries no formatting at all. */
@@ -149,10 +269,17 @@ export function isEmptyStyle(style) {
  * storage is cleaned.
  */
 export function sanitizeStoredStyle(style) {
-  if (!style || typeof style !== 'object') return {};
+  if (!isPlainObject(style)) return {};
   const clean = {};
   for (const key of STYLE_KEYS) {
     if (!(key in style)) continue;
+    if (key === 'borders') {
+      // Validated side by side, so one unreadable edge cannot discard the
+      // other three.
+      const sides = sanitizeStoredBorders(style.borders);
+      if (Object.keys(sides).length > 0) clean.borders = sides;
+      continue;
+    }
     try {
       Object.assign(clean, parseCellStyle({ [key]: style[key] }).set);
     } catch {
@@ -162,19 +289,107 @@ export function sanitizeStoredStyle(style) {
   return clean;
 }
 
+const BORDER_SIDE_PROPERTIES = Object.freeze(['style', 'width', 'color']);
+
+/**
+ * Validates one stored border edge without the throw/catch machinery.
+ *
+ * `parseBorderSide` rejects anything it does not recognise by throwing, which
+ * is right for a request but expensive for a stored value: this function runs
+ * once per exported cell that carries a border, so it takes the direct route.
+ * It accepts exactly what `parseBorderSide` accepts and drops a side that
+ * carries an unrecognised property, which is what the throw path did.
+ */
+function sanitizeStoredBorderSide(raw) {
+  if (!isPlainObject(raw)) return null;
+  const clean = {};
+  for (const key of Object.keys(raw)) {
+    // A property that is present but unusable drops the whole side, exactly as
+    // the throwing parser did: a stored `style: 'wavy'` means the document was
+    // hand-edited, and quietly turning it into a thin line would invent a
+    // border nobody asked for.
+    if (!BORDER_SIDE_PROPERTIES.includes(key)) return null;
+    if (key === 'style') {
+      if (typeof raw.style !== 'string' || !BORDER_STYLES.includes(raw.style)) return null;
+      clean.style = raw.style;
+      continue;
+    }
+    if (key === 'width') {
+      const width = Number(raw.width);
+      if (!BORDER_WIDTHS.includes(width)) return null;
+      clean.width = width;
+      continue;
+    }
+    if (key === 'color') {
+      if (typeof raw.color !== 'string' || !COLOR_PATTERN.test(raw.color)) return null;
+      clean.color = raw.color.toLowerCase();
+    }
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
+function sanitizeStoredBorders(raw) {
+  if (!isPlainObject(raw)) return {};
+  const sides = {};
+  for (const side of BORDER_SIDES) {
+    if (!(side in raw)) continue;
+    // Validated side by side, so one unreadable edge cannot discard the other
+    // three.
+    const clean = sanitizeStoredBorderSide(raw[side]);
+    if (clean) sides[side] = clean;
+  }
+  return sides;
+}
+
 function toArgb(hex) {
   return `FF${String(hex).slice(1).toUpperCase()}`;
 }
 
 /**
+ * ExcelJS border style names, by our style and width.
+ *
+ * ExcelJS has no thick dashed or thick dotted style, so width 3 falls back to
+ * the plain dashed / dotted style. That is a real limitation of the writer, and
+ * it is documented rather than hidden: the XLSX keeps the line pattern but not
+ * the extra thickness for those two combinations.
+ */
+const XLSX_BORDER_STYLES = Object.freeze({
+  solid: Object.freeze({ 1: 'thin', 2: 'medium', 3: 'thick' }),
+  dashed: Object.freeze({ 1: 'dashed', 2: 'mediumDashed', 3: 'dashed' }),
+  dotted: Object.freeze({ 1: 'dotted', 2: 'dotted', 3: 'dotted' }),
+});
+
+/**
+ * Translates a stored border map into an ExcelJS border object.
+ *
+ * Only sides that carry a definition are emitted, so an untouched edge stays
+ * untouched in the workbook.
+ */
+function styleToXlsxBorder(sides) {
+  const border = {};
+  for (const side of BORDER_SIDES) {
+    const definition = sides[side];
+    if (!isPlainObject(definition)) continue;
+    const style = BORDER_STYLES.includes(definition.style) ? definition.style : 'solid';
+    const width = BORDER_WIDTHS.includes(definition.width) ? definition.width : 1;
+    const entry = { style: XLSX_BORDER_STYLES[style][width] };
+    if (definition.color && COLOR_PATTERN.test(definition.color)) {
+      entry.color = { argb: toArgb(definition.color) };
+    }
+    border[side] = entry;
+  }
+  return border;
+}
+
+/**
  * Translates a stored style into the ExcelJS cell style it maps to.
  *
- * Only the properties ExcelJS actually supports are emitted. Alignment,
- * borders and number formats are out of scope for this phase and are
- * deliberately not claimed.
+ * Only the properties ExcelJS actually supports are emitted. Alignment, number
+ * formats and conditional formatting are out of scope and are deliberately not
+ * claimed.
  *
  * @param {object|null|undefined} style
- * @returns {{ font?: object, fill?: object }}
+ * @returns {{ font?: object, fill?: object, border?: object }}
  */
 export function styleToXlsx(style) {
   // Sanitised first, so a value that no longer validates can never reach an
@@ -199,6 +414,10 @@ export function styleToXlsx(style) {
   if (Object.keys(font).length > 0) result.font = font;
   if (safe.fillColor && COLOR_PATTERN.test(safe.fillColor)) {
     result.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: toArgb(safe.fillColor) } };
+  }
+  if (isPlainObject(safe.borders)) {
+    const border = styleToXlsxBorder(safe.borders);
+    if (Object.keys(border).length > 0) result.border = border;
   }
   return result;
 }

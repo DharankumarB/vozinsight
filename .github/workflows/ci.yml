@@ -93,9 +93,9 @@ jobs:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
 
-      # Reported separately so a Phase 3.2 regression can never hide inside a
-      # larger aggregate number. Also a gate.
-      - name: Run the Phase 3.2 formatting suites
+      # Reported separately so a Phase 3.2/3.3 formatting regression can never
+      # hide inside a larger aggregate number. Also a gate.
+      - name: Run the Phase 3.3 formatting suites (includes Phase 3.2 coverage)
         id: formatting
         if: always()
         run: |

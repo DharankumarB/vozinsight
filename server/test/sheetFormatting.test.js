@@ -327,4 +327,137 @@ describe('updateSheetFormatting', () => {
       restore();
     }
   });
+
+
+  it('writes each border edge at its own dotted path', async () => {
+    const restore = withFake();
+    try {
+      const operations = [];
+      const original = DatasetRow.bulkWrite;
+      DatasetRow.bulkWrite = async (list) => {
+        operations.push(...list);
+        return original(list);
+      };
+      try {
+        await updateSheetFormatting({
+          ownerId,
+          datasetId,
+          sheetId,
+          updates: [{
+            rowId: rows[0]._id.toString(),
+            column: 'City',
+            style: {
+              borders: {
+                top: { style: 'solid', color: '#1f6feb', width: 1 },
+                left: { style: 'dashed', color: '#e8b64c', width: 2 },
+              },
+            },
+          }],
+        });
+      } finally {
+        DatasetRow.bulkWrite = original;
+      }
+      const paths = Object.keys(operations[0].updateOne.update.$set);
+      // One path per edge, so a concurrent request can border a different edge
+      // of the same cell without overwriting this one.
+      assert.deepEqual(paths.sort(), ['formatting.City.borders.left', 'formatting.City.borders.top']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps an unrelated property when a border is added', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[0];
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: target._id.toString(), column: 'City', style: { bold: true, fillColor: '#123456' } }],
+      });
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{
+          rowId: target._id.toString(),
+          column: 'City',
+          style: { borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } } },
+        }],
+      });
+      assert.deepEqual(target.formatting.City, {
+        bold: true,
+        fillColor: '#123456',
+        borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } },
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it('unsets only the removed border edge', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[1];
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{
+          rowId: target._id.toString(),
+          column: 'Premium',
+          style: { borders: { top: { style: 'solid' }, bottom: { style: 'solid' } } },
+        }],
+      });
+      const operations = [];
+      const original = DatasetRow.bulkWrite;
+      DatasetRow.bulkWrite = async (list) => {
+        operations.push(...list);
+        return original(list);
+      };
+      try {
+        await updateSheetFormatting({
+          ownerId,
+          datasetId,
+          sheetId,
+          updates: [{ rowId: target._id.toString(), column: 'Premium', style: { borders: { top: null } } }],
+        });
+      } finally {
+        DatasetRow.bulkWrite = original;
+      }
+      assert.deepEqual(Object.keys(operations[0].updateOne.update.$unset || {}), ['formatting.Premium.borders.top']);
+      // The bottom edge and the rest of the cell survive.
+      assert.deepEqual(target.formatting.Premium, { borders: { bottom: { style: 'solid' } } });
+    } finally {
+      restore();
+    }
+  });
+
+  it('unsets the whole cell when its last border edge is removed', async () => {
+    const restore = withFake();
+    try {
+      const target = rows[2];
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{
+          rowId: target._id.toString(),
+          column: 'City',
+          style: { borders: { left: { style: 'dotted', color: '#ff7a7a', width: 3 } } },
+        }],
+      });
+      await updateSheetFormatting({
+        ownerId,
+        datasetId,
+        sheetId,
+        updates: [{ rowId: target._id.toString(), column: 'City', style: { borders: { left: null } } }],
+      });
+      // A cleared cell carries no formatting at all, so the field is unset.
+      assert.deepEqual(target.formatting, {});
+    } finally {
+      restore();
+    }
+  });
 });

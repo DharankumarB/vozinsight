@@ -1,21 +1,51 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BORDER_COMMANDS,
+  BORDER_PALETTE,
+  BORDER_SIDES,
+  BORDER_STYLES,
+  BORDER_WIDTHS,
+  FILL_PRESETS,
   FONT_FAMILIES,
   FONT_SIZES,
   PALETTE,
+  RESET_BORDERS_PATCH,
   RESET_STYLE_PATCH,
   STYLE_KEYS,
   allCellsHave,
+  allCellsHaveBorder,
+  borderSidesForCell,
+  buildBorderUpdates,
   buildFormattingUpdates,
   buildPasteFormattingUpdates,
   isEmptyStyle,
+  mergeBorders,
   mergeStyle,
+  previewBorder,
   replaceStylePatch,
+  selectionBorders,
   selectionStyle,
   selectionStyleMatrix,
   styleToCss,
   toggleStylePatch,
 } from './cellStyle.js';
+
+/** A 3x3 worksheet fixture with no formatting on any cell. */
+function fixture(styles = {}) {
+  const rows = [0, 1, 2].map((index) => ({
+    id: `row-${index}`,
+    rowIndex: index,
+    formatting: {},
+  }));
+  for (const [key, style] of Object.entries(styles)) {
+    const [rowIndex, column] = key.split('/');
+    rows[Number(rowIndex)].formatting[column] = style;
+  }
+  return { rows, columns: ['A', 'B', 'C'] };
+}
+
+/** A selection covering the whole fixture. */
+const FULL = { startRow: 0, startColumn: 0, endRow: 2, endColumn: 2 };
 
 /**
  * Formatting is presentation, but it is still data that must survive a reload,
@@ -24,7 +54,8 @@ import {
 describe('cell formatting helpers', () => {
   it('keeps the vocabulary closed and aligned with the ribbon', () => {
     expect([...STYLE_KEYS].sort()).toEqual([
-      'bold', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'italic', 'strike', 'underline',
+      'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'italic', 'strike',
+      'underline',
     ]);
     expect(FONT_FAMILIES.map((entry) => entry.value)).toEqual(['inter', 'calibri', 'arial', 'consolas']);
     expect(FONT_SIZES).toEqual([8, 9, 10, 11, 12, 14, 16, 18, 24]);
@@ -194,5 +225,250 @@ describe('cell formatting helpers', () => {
   it('builds nothing for an empty source matrix', () => {
     expect(buildPasteFormattingUpdates(range, [], rows, columns)).toEqual([]);
     expect(buildPasteFormattingUpdates(null, [[{ bold: true }]], rows, columns)).toEqual([]);
+  });
+
+  describe('borders', () => {
+    it('keeps the border vocabulary closed and aligned with the server', () => {
+      expect([...BORDER_SIDES]).toEqual(['top', 'bottom', 'left', 'right']);
+      expect([...BORDER_STYLES]).toEqual(['solid', 'dashed', 'dotted']);
+      expect([...BORDER_WIDTHS]).toEqual([1, 2, 3]);
+      for (const entry of BORDER_PALETTE) {
+        expect(entry.value).toMatch(/^#[0-9a-f]{6}$/);
+      }
+    });
+
+    it('offers a fill ramp that is wider than the old palette', () => {
+      expect(PALETTE.length).toBeGreaterThan(12);
+      for (const entry of PALETTE) {
+        expect(entry.value).toMatch(/^#[0-9a-f]{6}$/);
+        expect(entry.label).toBeTruthy();
+      }
+      expect(FILL_PRESETS.map((entry) => entry.id)).toEqual([
+        'home.appearance.preset.none',
+        'home.appearance.preset.violet',
+        'home.appearance.preset.lavender',
+        'home.appearance.preset.gold',
+        'home.appearance.preset.mint',
+        'home.appearance.preset.rose',
+      ]);
+      expect(FILL_PRESETS[0].colour).toBeNull();
+    });
+
+    it('maps a border side onto the matching CSS edge', () => {
+      const css = styleToCss({ borders: { top: { style: 'solid', width: 2, color: '#e8b64c' } } });
+      expect(css.borderTop).toBe('2px solid #e8b64c');
+    });
+
+    it('renders every edge a cell carries', () => {
+      const css = styleToCss({
+        borders: {
+          top: { style: 'solid', width: 1, color: '#000000' },
+          bottom: { style: 'dotted', width: 3, color: '#ffffff' },
+          left: { style: 'dashed', width: 2, color: '#3ddc97' },
+          right: { style: 'solid', width: 1, color: '#ff7a7a' },
+        },
+      });
+      expect(css.borderTop).toBe('1px solid #000000');
+      expect(css.borderBottom).toBe('3px dotted #ffffff');
+      expect(css.borderLeft).toBe('2px dashed #3ddc97');
+      expect(css.borderRight).toBe('1px solid #ff7a7a');
+    });
+
+    it('does not draw an edge whose style is not supported', () => {
+      expect(styleToCss({ borders: { top: { style: 'wavy', color: '#000000' } } })).toBeUndefined();
+    });
+
+    it('falls back to a thin line and the slate colour for a partial edge', () => {
+      const css = styleToCss({ borders: { top: { style: 'solid' } } });
+      expect(css.borderTop).toBe('1px solid #9a93a6');
+    });
+
+    it('keeps a fill and a border together on the same cell', () => {
+      const css = styleToCss({
+        fillColor: '#efe4ff',
+        fontColor: '#1f6feb',
+        borders: { left: { style: 'solid', width: 2, color: '#7a4cff' } },
+      });
+      expect(css.backgroundColor).toBe('#efe4ff');
+      expect(css.color).toBe('#1f6feb');
+      expect(css.borderLeft).toBe('2px solid #7a4cff');
+    });
+
+    it('merges one side without disturbing the other three', () => {
+      const merged = mergeBorders(
+        { top: { style: 'solid', color: '#1f6feb', width: 1 }, bottom: { style: 'solid', color: '#1f6feb', width: 1 } },
+        { top: { color: '#ff7a7a' } },
+      );
+      expect(merged).toEqual({
+        top: { style: 'solid', color: '#ff7a7a', width: 1 },
+        bottom: { style: 'solid', color: '#1f6feb', width: 1 },
+      });
+    });
+
+    it('does not mutate the stored border map it was given', () => {
+      const existing = { top: { style: 'solid', color: '#1f6feb', width: 1 } };
+      mergeBorders(existing, { top: { color: '#ff7a7a' } });
+      expect(existing.top.color).toBe('#1f6feb');
+    });
+
+    it('merges a border patch into a full style without dropping properties', () => {
+      const merged = mergeStyle(
+        { bold: true, borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } } },
+        { borders: { top: { color: '#ff7a7a' } } },
+      );
+      expect(merged.bold).toBe(true);
+      expect(merged.borders.top.color).toBe('#ff7a7a');
+    });
+
+    it('removes a side with null and drops an empty border map', () => {
+      const merged = mergeStyle({ borders: { top: { style: 'solid' } } }, { borders: { top: null } });
+      expect(merged).toEqual({});
+    });
+
+    it('expands a replace patch into an explicit entry per side', () => {
+      const patch = replaceStylePatch({ bold: true, borders: { top: { style: 'solid' } } });
+      expect(patch.bold).toBe(true);
+      expect(patch.borders).toEqual({
+        top: { style: 'solid' },
+        bottom: null,
+        left: null,
+        right: null,
+      });
+    });
+
+    it('replaces borders exactly on paste, clearing the sides the source lacks', () => {
+      const { rows, columns } = fixture();
+      const updates = buildPasteFormattingUpdates(FULL, [[{ bold: true }]], rows, columns);
+      expect(updates[0].style.borders).toEqual({ top: null, bottom: null, left: null, right: null });
+    });
+
+    it('keeps the sides a pasted cell carries', () => {
+      const { rows, columns } = fixture();
+      const borders = { top: { style: 'solid', color: '#000000', width: 1 } };
+      const updates = buildPasteFormattingUpdates(FULL, [[{ borders }]], rows, columns);
+      expect(updates[0].style.borders).toEqual({ ...borders, bottom: null, left: null, right: null });
+    });
+
+    it('draws all four edges on every cell of a range', () => {
+      const { rows, columns } = fixture();
+      const updates = buildBorderUpdates(FULL, rows, columns, 'all', { style: 'solid', width: 1, color: '#000000' });
+      expect(updates).toHaveLength(9);
+      for (const update of updates) {
+        expect(Object.keys(update.style.borders).sort()).toEqual(['bottom', 'left', 'right', 'top']);
+      }
+    });
+
+    it('draws only the outer rectangle for an outside border', () => {
+      const { rows, columns } = fixture();
+      const updates = buildBorderUpdates(FULL, rows, columns, 'outside', { style: 'solid' });
+      const corner = updates.find((update) => update.column === 'A' && update.rowIndex === 0);
+      expect(Object.keys(corner.style.borders).sort()).toEqual(['left', 'top']);
+      const middle = updates.find((update) => update.column === 'B' && update.rowIndex === 1);
+      expect(middle).toBeUndefined();
+      const bottomRight = updates.find((update) => update.column === 'C' && update.rowIndex === 2);
+      expect(Object.keys(bottomRight.style.borders).sort()).toEqual(['bottom', 'right']);
+    });
+
+    it('draws only the interior edges for an inside border', () => {
+      const { rows, columns } = fixture();
+      const updates = buildBorderUpdates(FULL, rows, columns, 'inside', { style: 'solid' });
+      const topLeft = updates.find((update) => update.column === 'A' && update.rowIndex === 0);
+      expect(Object.keys(topLeft.style.borders).sort()).toEqual(['bottom', 'right']);
+      const bottomRight = updates.find((update) => update.column === 'C' && update.rowIndex === 2);
+      expect(bottomRight).toBeUndefined();
+    });
+
+    it('draws a single edge command only on that edge of the range', () => {
+      const { rows, columns } = fixture();
+      const updates = buildBorderUpdates(FULL, rows, columns, 'top', { style: 'solid' });
+      expect(updates).toHaveLength(3);
+      for (const update of updates) expect(Object.keys(update.style.borders)).toEqual(['top']);
+    });
+
+    it('clears every edge with a null kind', () => {
+      const { rows, columns } = fixture();
+      const updates = buildBorderUpdates(FULL, rows, columns, null);
+      expect(updates).toHaveLength(9);
+      for (const update of updates) {
+        expect(update.style.borders).toEqual({ top: null, bottom: null, left: null, right: null });
+      }
+    });
+
+    it('builds one update per cell of a single-cell selection', () => {
+      const { rows, columns } = fixture();
+      const single = { startRow: 1, startColumn: 1, endRow: 1, endColumn: 1 };
+      const updates = buildBorderUpdates(single, rows, columns, 'outside', { style: 'solid' });
+      expect(updates).toHaveLength(1);
+      expect(Object.keys(updates[0].style.borders).sort()).toEqual(['bottom', 'left', 'right', 'top']);
+    });
+
+    it('builds nothing for a missing selection or an unknown kind', () => {
+      const { rows, columns } = fixture();
+      expect(buildBorderUpdates(null, rows, columns, 'all', {})).toEqual([]);
+      expect(buildBorderUpdates(FULL, rows, columns, 'diagonal', {})).toEqual([]);
+    });
+
+    it('reports which sides a cell of a range should carry', () => {
+      const position = { firstRow: true, lastRow: false, firstColumn: true, lastColumn: false };
+      expect(borderSidesForCell('outside', position).sort()).toEqual(['left', 'top']);
+      expect(borderSidesForCell('inside', position).sort()).toEqual(['bottom', 'right']);
+      expect(borderSidesForCell('all', position).sort()).toEqual(['bottom', 'left', 'right', 'top']);
+      expect(borderSidesForCell('top', position)).toEqual(['top']);
+      expect(borderSidesForCell('bottom', position)).toEqual([]);
+      expect(borderSidesForCell(null, position)).toEqual([]);
+    });
+
+    it('lists the eight border commands including No Borders', () => {
+      expect(BORDER_COMMANDS.map((entry) => entry.id)).toEqual([
+        'home.borders.all',
+        'home.borders.outside',
+        'home.borders.inside',
+        'home.borders.top',
+        'home.borders.bottom',
+        'home.borders.left',
+        'home.borders.right',
+        'home.borders.none',
+      ]);
+      expect(BORDER_COMMANDS.find((entry) => entry.id === 'home.borders.none').clears).toBe(true);
+    });
+
+    it('clears every edge with the reset patch', () => {
+      expect(RESET_BORDERS_PATCH.borders).toEqual({ top: null, bottom: null, left: null, right: null });
+    });
+
+    it('reads the active cell border map', () => {
+      const borders = { top: { style: 'solid', color: '#000000', width: 1 } };
+      const { rows, columns } = fixture({ '1/B': { bold: true, borders } });
+      const selection = { startRow: 1, startColumn: 1, endRow: 1, endColumn: 1 };
+      expect(selectionBorders(selection, rows, columns)).toEqual(borders);
+    });
+
+    it('summarises a mixed border as the most common edge', () => {
+      expect(previewBorder({
+        top: { style: 'solid', color: '#000000', width: 1 },
+        bottom: { style: 'solid', color: '#000000', width: 1 },
+        left: { style: 'dotted', color: '#ffffff', width: 3 },
+      })).toEqual({ style: 'solid', width: 1, color: '#000000' });
+    });
+
+    it('reports no border when the cell carries none', () => {
+      expect(previewBorder({})).toBeNull();
+      expect(previewBorder({ top: { style: 'wavy' } })).toBeNull();
+      expect(previewBorder(null)).toBeNull();
+    });
+
+    it('reports whether every cell in a selection shares a border property', () => {
+      const solid = { style: 'solid', color: '#000000', width: 1 };
+      const { rows, columns } = fixture({ '0/A': { borders: { top: solid } }, '0/B': { borders: { top: solid } } });
+      expect(allCellsHaveBorder(FULL, rows, columns, 'top', 'style')).toBe(false);
+      expect(allCellsHaveBorder(
+        { startRow: 0, startColumn: 0, endRow: 0, endColumn: 1 },
+        rows, columns, 'top', 'style',
+      )).toBe(true);
+      expect(allCellsHaveBorder(
+        { startRow: 0, startColumn: 0, endRow: 0, endColumn: 1 },
+        rows, columns, 'left', 'style',
+      )).toBe(false);
+    });
   });
 });

@@ -44,6 +44,14 @@ const FUNCTIONAL_COMMANDS = [
   'home.font.colour',
   'home.font.fill',
   'home.font.default',
+  'home.font.borders-colour',
+  'home.borders.preset',
+  'home.borders.style',
+  'home.borders.width',
+  'home.borders.clear',
+  'home.appearance.preset',
+  'home.appearance.clear-formatting',
+  'home.appearance.clear-borders',
   'formulas.insert-function',
   'formulas.function-library',
   'formulas.calculate-now',
@@ -259,6 +267,75 @@ describe('ribbon configuration', () => {
     expect(rowOption.disabled).toBe(true);
     expect(rowOption.disabledReason).toBeTruthy();
     expect(freeze.options.find((option) => option.value === 'freeze-column').disabled).toBeFalsy();
+  });
+
+  it('offers every border preset, style, weight and reset the phase delivers', () => {
+    const presets = findCommand('home.borders.preset');
+    expect(presets.kind).toBe('dropdown');
+    expect(presets.options.map((option) => option.value)).toEqual([
+      'home.borders.all',
+      'home.borders.outside',
+      'home.borders.inside',
+      'home.borders.top',
+      'home.borders.bottom',
+      'home.borders.left',
+      'home.borders.right',
+      'home.borders.none',
+    ]);
+    expect(presets.options.find((option) => option.value === 'home.borders.none').label).toBe('No Borders');
+
+    const styles = findCommand('home.borders.style');
+    expect(styles.options.map((option) => option.value)).toEqual(['solid', 'dashed', 'dotted']);
+
+    const weights = findCommand('home.borders.width');
+    expect(weights.options.map((option) => option.value)).toEqual(['1', '2', '3']);
+
+    expect(findCommand('home.borders.clear').label).toBe('Clear Borders');
+    expect(findCommand('home.appearance.clear-borders').label).toBe('Reset Borders');
+    expect(findCommand('home.appearance.clear-formatting').label).toBe('Clear Formatting');
+  });
+
+  it('gives the border colour command the darker border palette', () => {
+    const colour = findCommand('home.font.borders-colour');
+    expect(colour.kind).toBe('color');
+    expect(colour.palette).toBe('border');
+    expect(findCommand('home.font.fill').palette).toBeUndefined();
+  });
+
+  it('offers fill presets whose colour is null for "no fill"', () => {
+    const presets = findCommand('home.appearance.preset');
+    const none = presets.options.find((option) => option.value === 'home.appearance.preset.none');
+    expect(none.swatch).toBe('transparent');
+    expect(none.label).toBe('No Fill');
+    for (const option of presets.options) {
+      if (option.value === 'home.appearance.preset.none') continue;
+      expect(option.swatch, `${option.value} swatch`).toMatch(/^#[0-9a-f]{6}$/);
+    }
+  });
+
+  it('reports the active cell border as the selected border style and weight', () => {
+    const borderPreview = { style: 'dashed', width: 2, color: '#e8b64c' };
+    const ctx = { ...READY_CONTEXT, borderPreview };
+    expect(resolveSelected(findCommand('home.borders.style'), ctx)).toBe('dashed');
+    expect(resolveSelected(findCommand('home.borders.width'), ctx)).toBe('2');
+    expect(resolveSelected(findCommand('home.borders.style'), READY_CONTEXT)).toBe('');
+    expect(resolveSelected(findCommand('home.borders.width'), READY_CONTEXT)).toBe('1');
+  });
+
+  it('disables every border command when nothing is selected', () => {
+    const empty = { ...EMPTY_RIBBON_CONTEXT, hasWorksheet: true, hasSelection: false };
+    for (const id of [
+      'home.font.borders-colour',
+      'home.borders.preset',
+      'home.borders.style',
+      'home.borders.width',
+      'home.borders.clear',
+      'home.appearance.preset',
+      'home.appearance.clear-formatting',
+      'home.appearance.clear-borders',
+    ]) {
+      expect(resolveDisabled(findCommand(id), empty), `${id} should be disabled`).toBe(true);
+    }
   });
 
   it('has no command left without an icon in the registry', () => {

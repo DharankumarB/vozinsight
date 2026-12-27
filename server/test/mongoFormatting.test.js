@@ -268,4 +268,217 @@ describe('cell formatting against real MongoDB', () => {
     assert.deepEqual(stored.formulas, { Premium: '=1000*2' });
     assert.deepEqual(stored.formatting.City, { fontFamily: 'arial', fontSize: 16 });
   });
+
+  describe('borders against real MongoDB', () => {
+    it('persists a border map beside the value and the formula', { skip: !URI }, async () => {
+      const id = await rowIdFor('Chennai');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'City',
+          style: {
+            borders: {
+              top: { style: 'solid', color: '#1f6feb', width: 1 },
+              bottom: { style: 'dotted', color: '#e8b64c', width: 3 },
+            },
+          },
+        }],
+      });
+
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting.City.borders, {
+        top: { style: 'solid', color: '#1f6feb', width: 1 },
+        bottom: { style: 'dotted', color: '#e8b64c', width: 3 },
+      });
+      assert.equal(stored.rowData.City, 'Chennai');
+      assert.deepEqual(stored.formulas, { Premium: '=500*2' });
+    });
+
+    it('merges one edge without disturbing the other three', { skip: !URI }, async () => {
+      const id = await rowIdFor('Delhi');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'City',
+          style: {
+            bold: true,
+            borders: {
+              top: { style: 'solid', color: '#1f6feb', width: 1 },
+              bottom: { style: 'solid', color: '#1f6feb', width: 1 },
+              left: { style: 'dashed', color: '#3ddc97', width: 2 },
+              right: { style: 'dotted', color: '#ff7a7a', width: 1 },
+            },
+          },
+        }],
+      });
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'City', style: { borders: { top: { color: '#ff7a7a' } } } }],
+      });
+
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting.City, {
+        bold: true,
+        borders: {
+          top: { style: 'solid', color: '#ff7a7a', width: 1 },
+          bottom: { style: 'solid', color: '#1f6feb', width: 1 },
+          left: { style: 'dashed', color: '#3ddc97', width: 2 },
+          right: { style: 'dotted', color: '#ff7a7a', width: 1 },
+        },
+      });
+    });
+
+    it('removes one edge with a null side and keeps the rest', { skip: !URI }, async () => {
+      const id = await rowIdFor('Mumbai');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'City',
+          style: { borders: { top: { style: 'solid' }, bottom: { style: 'solid' } } },
+        }],
+      });
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'City', style: { borders: { top: null } } }],
+      });
+
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting.City, { borders: { bottom: { style: 'solid' } } });
+    });
+
+    it('clears every edge when the last side is removed', { skip: !URI }, async () => {
+      const id = await rowIdFor('Kolkata');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'City', style: { borders: { left: { style: 'solid' } } } }],
+      });
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'City', style: { borders: { left: null } } }],
+      });
+
+      const stored = await DatasetRow.findById(id).lean();
+      // An empty style object is unset rather than stored, so a cleared cell
+      // carries no formatting at all.
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('keeps a border on the right row after a sort', { skip: !URI }, async () => {
+      const id = await rowIdFor('Jaipur');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { borders: { top: { style: 'solid', color: '#e8b64c', width: 2 } } },
+        }],
+      });
+
+      const context = await contextFor();
+      const sorted = await queryDatasetRowsPage({
+        context,
+        spec: spec('', context.columnTypes),
+        sort: [{ column: 'Premium', direction: 'asc' }],
+        page: 1,
+        limit: 200,
+      });
+      const jaipur = sorted.rows.find((row) => row.rowData.City === 'Jaipur');
+      assert.equal(jaipur.id, id);
+      assert.deepEqual(jaipur.formatting.Premium.borders, {
+        top: { style: 'solid', color: '#e8b64c', width: 2 },
+      });
+    });
+
+    it('rejects an unsupported border style without writing anything', { skip: !URI }, async () => {
+      const id = await rowIdFor('Pune');
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: OWNER_A,
+          datasetId: DATASET_A,
+          sheetId: SHEET_A,
+          updates: [{
+            rowId: id,
+            column: 'City',
+            style: { borders: { top: { style: 'wavy', color: '#1f6feb' } } },
+          }],
+        }),
+        /Border style must be one of/,
+      );
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('rejects an unsupported border weight without writing anything', { skip: !URI }, async () => {
+      const id = await rowIdFor('Pune');
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: OWNER_A,
+          datasetId: DATASET_A,
+          sheetId: SHEET_A,
+          updates: [{
+            rowId: id,
+            column: 'City',
+            style: { borders: { top: { style: 'solid', width: 9 } } },
+          }],
+        }),
+        /Border width must be one of/,
+      );
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('does not lose a concurrent write to a different edge of the same cell', { skip: !URI }, async () => {
+      const id = await rowIdFor('Indore', DATASET_B);
+      await Promise.all([
+        updateSheetFormatting({
+          ownerId: OWNER_B,
+          datasetId: DATASET_B,
+          sheetId: SHEET_B,
+          updates: [{
+            rowId: id,
+            column: 'City',
+            style: { borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } } },
+          }],
+        }),
+        updateSheetFormatting({
+          ownerId: OWNER_B,
+          datasetId: DATASET_B,
+          sheetId: SHEET_B,
+          updates: [{
+            rowId: id,
+            column: 'City',
+            style: { borders: { bottom: { style: 'dotted', color: '#e8b64c', width: 2 } } },
+          }],
+        }),
+      ]);
+      const stored = await DatasetRow.findById(id).lean();
+      // Each side is merged at its own dotted path, so two concurrent requests
+      // that border different edges of the same cell both survive. Writing the
+      // whole per-cell style instead would let the later write discard the
+      // earlier one.
+      assert.deepEqual(stored.formatting.City.borders, {
+        top: { style: 'solid', color: '#1f6feb', width: 1 },
+        bottom: { style: 'dotted', color: '#e8b64c', width: 2 },
+      });
+    });
+  });
 });

@@ -187,6 +187,8 @@ A phase may start only after the previous phase’s acceptance tests pass. Curre
 - Virtual scrolling windows rows in pages of 200; column windowing is not yet implemented.
 - Background export jobs remain in-memory with a 30-minute TTL and 500-job cap.
 - MongoDB is required for runtime; the sandbox cannot download the `mongodb-memory-server` binary, so DB-backed integration tests remain blocked.
+- Cell borders support three line styles (solid, dashed, dotted) and three weights (thin, medium, thick). XLSX export maps thick dashed and thick dotted onto the medium weight, because the spreadsheet format has no separate thick dashed or thick dotted style; the screen renders the weight the user chose.
+- Cell borders are drawn as four independent edges (`top`, `bottom`, `left`, `right`); diagonal borders are not part of this phase.
 
 
 ---
