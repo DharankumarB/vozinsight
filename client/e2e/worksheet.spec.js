@@ -54,11 +54,13 @@ async function openWorksheet(page) {
   const card = page.locator('.dataset-item').filter({ hasText: 'E2E Policies' });
   await card.waitFor({ timeout: 30_000 });
   await expect(card.getByRole('heading', { name: 'E2E Policies' })).toBeVisible();
-  await card.getByRole('link', { name: 'View profile' }).click();
-  // The dataset profile offers the VozGrid entry point.
-  const gridLink = page.getByRole('link', { name: 'VozGrid' }).first();
-  await gridLink.waitFor({ timeout: 30_000 });
-  await gridLink.click();
+  const profileHref = await card.getByRole('link', { name: 'View profile' }).getAttribute('href');
+  const datasetId = String(profileHref || '').split('/').filter(Boolean).pop();
+  expect(datasetId, 'the dataset card must link to its profile').toBeTruthy();
+  // The profile page only exposes the VozGrid link once the dataset has been
+  // profiled, and the seed deliberately does not profile it. The worksheet
+  // route itself needs no profile, so navigate to it directly.
+  await page.goto(`/datasets/${datasetId}/spreadsheet`);
   await page.getByRole('grid').waitFor({ timeout: 30_000 });
 }
 
