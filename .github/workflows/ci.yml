@@ -170,8 +170,9 @@ jobs:
           # publishing to the other event's run puts the details where nobody reads
           # them. Each check run's html_url carries the id of the run that created it,
           # so this matches the run executing right now. The filter is piped to the real
-          # jq because `gh api --jq` is evaluated by gojq, which has no --arg and
-          # rejects the flag outright.
+          # jq: `gh api --jq` takes exactly one argument, so passing --arg makes
+          # gh reject the command ("accepts 1 arg(s), received 4"), the lookup
+          # returns nothing and the step would exit 0 having published nothing.
           RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg run "$GITHUB_RUN_ID" --arg name "$NAME" \
             '.check_runs[] | select(.html_url | contains("/actions/runs/" + $run + "/")) | select(.name == $name) | .id' | head -1)
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
@@ -521,8 +522,9 @@ jobs:
           # publishing to the other event's run puts the details where nobody reads
           # them. Each check run's html_url carries the id of the run that created it,
           # so this matches the run executing right now. The filter is piped to the real
-          # jq because `gh api --jq` is evaluated by gojq, which has no --arg and
-          # rejects the flag outright.
+          # jq: `gh api --jq` takes exactly one argument, so passing --arg makes
+          # gh reject the command ("accepts 1 arg(s), received 4"), the lookup
+          # returns nothing and the step would exit 0 having published nothing.
           RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg run "$GITHUB_RUN_ID" --arg name "$NAME" \
             '.check_runs[] | select(.html_url | contains("/actions/runs/" + $run + "/")) | select(.name == $name) | .id' | head -1)
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
