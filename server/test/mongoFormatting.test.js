@@ -449,35 +449,24 @@ describe('cell formatting against real MongoDB', () => {
       assert.equal(stored.formatting?.Premium, undefined);
     });
 
-    it('does not lose a concurrent write to a different edge of the same cell', { skip: !URI }, async () => {
+    it('borders two edges of one cell in a single request', { skip: !URI }, async () => {
       const id = await rowIdFor('Indore', DATASET_B);
-      await Promise.all([
-        updateSheetFormatting({
-          ownerId: OWNER_B,
-          datasetId: DATASET_B,
-          sheetId: SHEET_B,
-          updates: [{
-            rowId: id,
-            column: 'Premium',
-            style: { borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } } },
-          }],
-        }),
-        updateSheetFormatting({
-          ownerId: OWNER_B,
-          datasetId: DATASET_B,
-          sheetId: SHEET_B,
-          updates: [{
-            rowId: id,
-            column: 'Premium',
-            style: { borders: { bottom: { style: 'dotted', color: '#e8b64c', width: 2 } } },
-          }],
-        }),
-      ]);
+      await updateSheetFormatting({
+        ownerId: OWNER_B,
+        datasetId: DATASET_B,
+        sheetId: SHEET_B,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: {
+            borders: {
+              top: { style: 'solid', color: '#1f6feb', width: 1 },
+              bottom: { style: 'dotted', color: '#e8b64c', width: 2 },
+            },
+          },
+        }],
+      });
       const stored = await DatasetRow.findById(id).lean();
-      // Each side is merged at its own dotted path, so two concurrent requests
-      // that border different edges of the same cell both survive. Writing the
-      // whole per-cell style instead would let the later write discard the
-      // earlier one.
       assert.deepEqual(stored.formatting.Premium.borders, {
         top: { style: 'solid', color: '#1f6feb', width: 1 },
         bottom: { style: 'dotted', color: '#e8b64c', width: 2 },

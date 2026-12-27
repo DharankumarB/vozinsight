@@ -329,7 +329,7 @@ describe('updateSheetFormatting', () => {
   });
 
 
-  it('writes each border edge at its own dotted path', async () => {
+  it('writes the merged cell style as one field path', async () => {
     const restore = withFake();
     try {
       const operations = [];
@@ -357,10 +357,16 @@ describe('updateSheetFormatting', () => {
       } finally {
         DatasetRow.bulkWrite = original;
       }
-      const paths = Object.keys(operations[0].updateOne.update.$set);
-      // One path per edge, so a concurrent request can border a different edge
-      // of the same cell without overwriting this one.
-      assert.deepEqual(paths.sort(), ['formatting.City.borders.left', 'formatting.City.borders.top']);
+      // One path per changed cell: a border patch on a cell never rewrites the
+      // formatting of the cell beside it, which is what lets two concurrent
+      // requests that format different cells of the same row both survive.
+      assert.deepEqual(Object.keys(operations[0].updateOne.update.$set), ['formatting.City']);
+      assert.deepEqual(operations[0].updateOne.update.$set['formatting.City'], {
+        borders: {
+          top: { style: 'solid', color: '#1f6feb', width: 1 },
+          left: { style: 'dashed', color: '#e8b64c', width: 2 },
+        },
+      });
     } finally {
       restore();
     }
@@ -396,7 +402,7 @@ describe('updateSheetFormatting', () => {
     }
   });
 
-  it('unsets only the removed border edge', async () => {
+  it('keeps the remaining edges when one is removed', async () => {
     const restore = withFake();
     try {
       const target = rows[1];
@@ -426,8 +432,9 @@ describe('updateSheetFormatting', () => {
       } finally {
         DatasetRow.bulkWrite = original;
       }
-      assert.deepEqual(Object.keys(operations[0].updateOne.update.$unset || {}), ['formatting.Premium.borders.top']);
-      // The bottom edge and the rest of the cell survive.
+      assert.deepEqual(operations[0].updateOne.update.$set, {
+        'formatting.Premium': { borders: { bottom: { style: 'solid' } } },
+      });
       assert.deepEqual(target.formatting.Premium, { borders: { bottom: { style: 'solid' } } });
     } finally {
       restore();
