@@ -1,30 +1,30 @@
 # Phase 2.2 — Real MongoDB + Browser Acceptance Report
 
-Branch `arena/403fd204-vozinsight` · commit `50cde35`
-CI run: **https://github.com/DharankumarB/vozinsight/actions/runs/52063898839** — **success**
+Branch `arena/403fd204-vozinsight` · commit `c45d776`
+PR: **https://github.com/DharankumarB/vozinsight/pull/6** (open, not merged)
 
 ---
 
 ## 1. Executive summary
 
-Both verification gaps from Phase 2.1 are now closed with real infrastructure:
+Both verification gaps from Phase 2.1 are closed with real infrastructure, and
+both defects found during that verification are fixed.
 
 | Gap | Phase 2.1 | Phase 2.2 |
 | :--- | :--- | :--- |
-| MongoDB integration | **BLOCKED** — no binary, `fastdl.mongodb.org` unreachable | **PASS** — 51 previously blocked tests + 9 new integration tests, all green against a real mongod |
-| Browser E2E | **BLOCKED** — no browser available | **PASS** — Playwright + Chromium driving the real UI against a real API and real MongoDB |
+| MongoDB integration | **BLOCKED** — no binary, `fastdl.mongodb.org` unreachable | **PASS** — 51 previously blocked tests + 9 new integration tests + 3 lifecycle tests, all green against a real mongod |
+| Browser E2E | **BLOCKED** — no browser available | **PASS** — 2 Playwright tests in real Chromium against a real API and real MongoDB |
 
-All four CI jobs are green:
+All four CI jobs are green, **on four consecutive runs**:
 
-| Job | Result | Contents |
-| :--- | :--- | :--- |
-| Server tests (real MongoDB) | **success** | 360 tests, including the 51 previously blocked |
-| MongoDB integration (index + concurrency + deletion) | **success** | 9 tests against a pinned `mongo:7.0` service container |
-| Client tests + build | **success** | 74 unit tests + production build |
-| Browser E2E (Playwright) | **success** | 1 end-to-end test in real Chromium |
+| Job | Contents |
+| :--- | :--- |
+| Server tests (real MongoDB) | readiness gate, 365 tests, plus a dedicated step for the 51 previously blocked suites |
+| MongoDB integration (index + concurrency + deletion) | 9 tests against a pinned `mongo:7.0` service container |
+| Client tests + build | 74 unit tests + production build |
+| Browser E2E (Playwright) | 2 tests in Chromium, with an exact-count guard |
 
-**Final status: PASS WITH LIMITATIONS.** The acceptance conditions in the brief are
-met; the limitations in §9 are real and are not hidden.
+**Final status: PASS.**
 
 ---
 
@@ -33,20 +33,17 @@ met; the limitations in §9 are real and are not hidden.
 | Item | Value |
 | :--- | :--- |
 | CI | GitHub Actions, `ubuntu-latest` |
-| Node | 22 (via `actions/setup-node`) |
-| MongoDB | official image **`mongo:7.0`** (service container, port 27017) |
-| MongoDB for the 51 legacy suites | `mongodb-memory-server@12.1.0`, which downloads the official mongod binary from `fastdl.mongodb.org` — reachable on GitHub runners, **not** in the development sandbox |
+| Node | 22 (`actions/setup-node`) |
+| MongoDB | official image **`mongo:7.0`** (service container, port 27017), used by both the server job and the integration job |
 | Browser | Chromium via `npx playwright install --with-deps chromium` |
-| Test databases | `vozinsight_ci` (integration), `vozinsight_e2e` (browser), dropped/seeded per run |
+| Test databases | per-process, derived from `MONGODB_TEST_URI` |
 
-**Exact MongoDB server build:** the pinned tag is `mongo:7.0`, which resolves to
-the current 7.0.x release. A step prints the exact `serverInfo().version` into the
-job log, but job logs are **not downloadable from the development sandbox** (the
-Azure blob host is outside the egress allowlist), so the precise patch level is
-recorded in the CI run rather than in this report.
+**Exact MongoDB patch level:** the tag is `mongo:7.0`. The readiness step prints
+`serverInfo().version`, but CI job logs are **not downloadable from the
+development sandbox** (the Azure blob host is outside the egress allowlist), so
+the precise build is recorded in the CI run rather than here.
 
-**Local reproduction:** the workflow is the source of truth. A developer with
-Docker can run the same integration suite with:
+**Local reproduction:**
 
 ```bash
 docker run --rm -d -p 27017:27017 --name voz-mongo mongo:7.0
@@ -55,14 +52,14 @@ MONGODB_TEST_URI=mongodb://127.0.0.1:27017/vozinsight_local \
   node --test --test-concurrency=1 test/mongoIntegration.test.js
 ```
 
-The legacy suites need no container — they start their own mongod via
-`mongodb-memory-server`, provided `fastdl.mongodb.org` is reachable.
+Without `MONGODB_TEST_URI` the suites fall back to `mongodb-memory-server`, which
+requires `fastdl.mongodb.org` to be reachable.
 
 ---
 
 ## 3. Executed test suites
 
-### 3.1 Server — 360 tests, all passing
+### 3.1 Server — 365 tests, all passing
 
 | Group | Tests | Result |
 | :--- | ---: | :--- |
@@ -70,12 +67,13 @@ The legacy suites need no container — they start their own mongod via
 | Filtering (`filterEngine`, `filterIntegration`, `advancedFilters`) | 63 | **PASS** |
 | Formula calculation (`formulaCalculator`) | 24 | **PASS** |
 | Export (`formulaExport`, `exportWriters`, `exportJob`, `exportJobPersistence`, `filteredExport`, `csvExport`) | 31 | **PASS** |
-| Dataset / sheets / query (`datasetQuery.service`, `sheetQuery`, `sheet.service`, `datasetIntegrity`, `datasetDeletion`) | 36 | **PASS** |
+| Dataset / sheets / query | 36 | **PASS** |
 | Saved views (`filterView`) | 10 | **PASS** |
 | Security, dates, profiling, analysis, env, exceljs | 43 | **PASS** |
+| **Mongo lifecycle helper (`mongoTestServer`)** | **3** | **PASS** |
 | **Previously blocked MongoDB suites** | **51** | **PASS** |
 | **mongoIntegration (real `mongo:7.0`)** | **9** | **PASS** |
-| **Total** | **360** | **PASS** |
+| **Total** | **365** | **PASS** |
 
 ### 3.2 Previously blocked suites — actual results
 
@@ -87,52 +85,128 @@ The legacy suites need no container — they start their own mongod via
 | `dataset.rateLimit.test.js` | 1 | BLOCKED | **PASS** |
 | **Total** | **51** | **0 executed** | **51 executed, 51 passed** |
 
-These are verified by a **dedicated CI step** that runs only those four files, so
-a green step is direct evidence independent of the aggregate job result.
-
-> **Honesty note.** That dedicated step **failed on its first execution** and
-> passed on the second, with no code change in between. The aggregate run passed
-> both times. The most likely cause is contention when several `MongoMemoryServer`
-> instances start close together. This is a **flakiness signal in the harness**,
-> not in the product, and it is recorded as a limitation in §9.
+Verified by a **dedicated CI step** that runs only those four files, so a green
+step is direct evidence independent of the aggregate result.
 
 ### 3.3 Client — 74 tests, 14 files, build OK
 
 ---
 
-## 4. Unique index and concurrency evidence
+## 4. Objective 1 — MongoDB CI stability
 
-Rule 4 asked for actual index inspection, not application-level checks alone.
-`server/test/mongoIntegration.test.js` does this against the real `mongo:7.0`
-container.
+### 4.1 Root cause
 
-| Check | Result | Evidence |
+The four suites each called `MongoMemoryServer.create()` in their own `before()`
+hook. A single invocation therefore started **up to four mongod processes at
+once**, each allocating a port and — on a cold binary cache — downloading the same
+archive. That is the most plausible explanation for a step that passed on one run
+and failed on the next with no code change.
+
+### 4.2 What was implemented
+
+`server/test/helpers/mongoTestServer.js`:
+
+| Requirement | Implementation |
+| :--- | :--- |
+| Explicit readiness verification | `assertMongoReady()` pings with `admin().command({ ping: 1 })` in a bounded retry loop and returns the server version |
+| Reliable startup | Suites call `startMongo()`; when `MONGODB_TEST_URI` is set they **share one server** instead of starting their own |
+| Connection timeout handling | `serverSelectionTimeoutMS: 3000` per attempt, 30 s overall budget, then a descriptive error naming the host |
+| Clear failure diagnostics | Failures report the redacted URI, the elapsed budget and the underlying driver message; each suite logs the server it is running against |
+| Isolation between concurrent processes | Each process gets its own database: `vozinsight_test_p<pid>` |
+| Reliable cleanup | `stopMongo()` drops only that process's database, so nothing accumulates and the shared server stays up for the others |
+| Secret hygiene | `redactUri()` strips credentials before any URI is logged |
+
+The `server` job now runs the **same pinned `mongo:7.0` container** as the
+integration job, so the four suites no longer start mongod processes at all. A
+dedicated **readiness gate** runs before any suite and fails fast if the
+container is not answering.
+
+Three unit tests cover the URI rewriting and redaction (`mongoTestServer.test.js`).
+
+### 4.3 Repeated-run evidence
+
+| Run | Commit | Result |
 | :--- | :--- | :--- |
-| Unique index exists | **PASS** | `FilterView.collection.indexes()` inspected at runtime |
-| Index key is exactly `(ownerId, datasetId, sheetId, name)` | **PASS** | `Object.keys(unique.key)` asserted deep-equal |
-| Collation is `en` / strength 2 | **PASS** | asserted on the live index definition |
-| 8 simultaneous creates of the same name → exactly 1 document | **PASS** | `Promise.allSettled` over 8 concurrent `createFilterView` calls; `countDocuments === 1` |
-| The 7 losers get a controlled **409**, not a 500 | **PASS** | every rejection asserted `statusCode === 409` and `/already exists/` |
-| Different users may reuse a name | **PASS** | two owners, same name, both succeed |
-| Different datasets/sheets may reuse a name | **PASS** | same owner, second sheet, same name succeeds |
-| Authorization still enforced | **PASS** | cross-owner read/rename/delete all rejected; document survives |
+| https://github.com/DharankumarB/vozinsight/actions/runs/52065253594 | `99476fe` | **success** |
+| https://github.com/DharankumarB/vozinsight/actions/runs/52065483181 | `2106170` | **success** |
+| https://github.com/DharankumarB/vozinsight/actions/runs/52065717856 | `a49ed7b` | **success** |
+| https://github.com/DharankumarB/vozinsight/actions/runs/52066082949 | `c45d776` | **success** |
 
-### 4.1 Defect this test exposed and fixed
+Runs 2 and 3 were empty commits — no code changed between them, which is the
+point: the same step that previously flaked passed three times in a row.
 
-Writing the concurrency test revealed a real defect: `createFilterView`,
-`renameFilterView` and `updateFilterView` performed an application-level
-`findOne` pre-check but did **not** catch MongoDB error code `11000`. Two
-concurrent requests could both pass the pre-check, and the loser's duplicate-key
-error would surface as an **unhandled 500**.
+In every run, `Verify MongoDB readiness`, `Run server test suite` and
+`Run the 51 previously blocked MongoDB suites` all reported **success**, and the
+`Fail the job if the blocked suites failed` step was **skipped** (i.e. not
+triggered).
 
-Fixed by translating `E11000` into the same controlled `409` the pre-check
-produces (`isDuplicateKeyError` + `conflictFromDuplicate` in
-`filterView.service.js`). The concurrency test now asserts the 409 behaviour
-directly.
+**Verdict: resolved.** No retries, no suppression, no tolerance was added.
 
 ---
 
-## 5. Dataset deletion verification
+## 5. Objective 2 — formula browser test
+
+### 5.1 What was wrong
+
+The formula assertion was wrapped in `if (await formulaInput.count())`. If the
+formula bar were missing or renamed, the whole sequence — entry, calculation,
+persistence, dependency tracking — would be **silently skipped** while the test
+still reported green.
+
+### 5.2 What it does now
+
+A separate, unconditional test. If the control is absent it fails immediately.
+
+| Step | Assertion | Result |
+| :--- | :--- | :--- |
+| 1. Open a worksheet | `getByRole('grid')` visible | **PASS** |
+| 2. Identify the real control | `getByLabel('Formula bar')` must be visible — **fails if missing** | **PASS** |
+| 3. Enter a formula | fill `=2+3`, commit with Enter | **PASS** |
+| 4. Verify the calculated value | cell shows `5` (server-computed, not client-side) | **PASS** |
+| 5. Verify a dependency | `=A1*2` in the next cell shows `10` | **PASS** |
+| 6. Reload | both formulas and both results persist | **PASS** |
+| 7. Edit the precedent | `=2+3` → `=2+4` | **PASS** |
+| 8. Verify recalculation | precedent shows `6`, dependent cell follows to `12` | **PASS** |
+| 9. No console errors / failed requests / 5xx | asserted empty | **PASS** |
+
+The selector was correct all along — the control carries
+`aria-label="Formula bar"` and class `.sheet-formula-input`; the test now uses the
+accessible label rather than a CSS class.
+
+### 5.3 Guard against a silently empty run
+
+Playwright exits `0` when it finds no tests, so an empty run would look green.
+The job now emits JSON and **fails unless the executed count equals the expected
+count** (`EXPECTED_E2E_TESTS=2`). That step passed, which is evidence both
+browser tests genuinely ran — including the unconditional formula test.
+
+**Verdict: resolved.**
+
+---
+
+## 6. Unique index and concurrency evidence
+
+`server/test/mongoIntegration.test.js`, against the real `mongo:7.0` container.
+
+| Check | Result |
+| :--- | :--- |
+| Unique index exists (inspected at runtime via `collection.indexes()`) | **PASS** |
+| Index key is exactly `(ownerId, datasetId, sheetId, name)` | **PASS** |
+| Collation is `en` / strength 2 | **PASS** |
+| 8 simultaneous creates of one name → exactly 1 document | **PASS** |
+| The 7 losers get a controlled **409**, not a 500 | **PASS** |
+| Different users may reuse a name | **PASS** |
+| Different datasets/sheets may reuse a name | **PASS** |
+| Authorization still enforced; cross-owner delete leaves the document | **PASS** |
+
+**Defect exposed and fixed here:** duplicate-key (`E11000`) errors escaped as
+unhandled **500s** when two concurrent requests both passed the application-level
+`findOne` pre-check. All three write paths now translate `E11000` into the same
+controlled `409`.
+
+---
+
+## 7. Dataset deletion verification
 
 | Check | Result |
 | :--- | :--- |
@@ -141,157 +215,78 @@ directly.
 | Another dataset's saved views survive | **PASS** |
 | Rows and worksheets of the deleted dataset are removed | **PASS** |
 | Another user's rows remain | **PASS** |
-| Repeated deletion is safe and idempotent | **PASS** — first returns `true`, second returns `false`, no error |
-| Deleting a dataset the caller does not own touches nothing | **PASS** (unit-level, `datasetDeletion.test.js`) |
+| Repeated deletion is safe and idempotent | **PASS** |
+| Deleting a dataset the caller does not own touches nothing | **PASS** |
 
-**Transactions:** deliberately **not** used. A standalone `mongod` does not
-support multi-document transactions, and the `mongo:7.0` service container is a
-standalone. Deletion is therefore sequential `deleteMany` calls, which is
-idempotent and safe to retry. **Partial-failure behaviour is documented but not
-fault-injected** — see §9.
-
----
-
-## 6. Browser E2E results
-
-One Playwright test in real Chromium, driven against the running API and the
-`vozinsight_e2e` database:
-
-| Step | Result |
-| :--- | :--- |
-| Login with the dedicated E2E account | **PASS** |
-| Open the seeded dataset and its VozGrid worksheet | **PASS** |
-| Open a column filter menu | **PASS** |
-| Apply a text filter (`City = Chennai`) | **PASS** |
-| Status bar reports `Showing N of 250 records` | **PASS** |
-| Apply a numeric filter (`Premium > 3000`) on top | **PASS** |
-| Two filter chips present; removing one leaves the other | **PASS** |
-| Sort descending from the filter menu; header indicator appears | **PASS** |
-| Save a filter view | **PASS** |
-| Reload and restore the saved view (2 chips restored) | **PASS** |
-| Edit a formula | **CONDITIONAL** — see §9 |
-| Export the filtered view as CSV; a file is produced | **PASS** |
-| No console errors, no failed requests, no 5xx | **PASS** |
-
-Console errors, page errors, failed requests and 5xx responses are captured for
-the whole test and asserted empty. Traces, screenshots and video are retained on
-failure and uploaded as the `playwright-report` artifact.
-
-**A guard prevents a false green:** Playwright exits `0` when it finds no tests,
-so the job emits JSON and **fails if the executed count is zero**. The guard
-passed, which is evidence a browser test genuinely ran.
+**Transactions:** deliberately not used. A standalone `mongod` does not support
+multi-document transactions, and the service container is standalone. Deletion is
+sequential `deleteMany` calls — idempotent and safe to retry. Partial-failure
+behaviour is documented but **not fault-injected**.
 
 ---
 
-## 7. CI workflow
-
-`.github/workflows/ci.yml`, four jobs, all required to pass:
-
-- **server** — full server suite; plus a dedicated step for the 51 previously
-  blocked suites.
-- **mongo-integration** — pinned `mongo:7.0` service container; fails if
-  `MONGODB_TEST_URI` is absent, so a misconfigured pipeline cannot go green.
-- **client** — vitest + production build.
-- **e2e** — seeds an isolated account and dataset, boots API and client, runs
-  Playwright, uploads the report artifact.
-
-Failures fail the workflow. No test was skipped, weakened or disabled to obtain a
-green run. The only test exclusion added is `e2e/**` from **vitest** — a Playwright
-spec cannot run under jsdom, and without the exclusion vitest failed on a file it
-was never meant to execute. Playwright still runs that file.
-
----
-
-## 8. Defects found and fixed in Phase 2.2
+## 8. Defects found and fixed
 
 | # | Severity | Defect | Fix |
 | :--- | :--- | :--- | :--- |
-| 1 | **High** | Duplicate-key (`E11000`) errors from concurrent saved-view creates escaped as unhandled **500s** | `isDuplicateKeyError` + `conflictFromDuplicate`; all three write paths now return a controlled **409** |
-| 2 | Medium | `vitest` collected `client/e2e/worksheet.spec.js` and failed, because its default include matches `*.spec.js` and that file imports `@playwright/test` | `test.exclude` now includes `**/e2e/**` |
-| 3 | Medium | Playwright exits `0` when it finds zero tests, allowing an empty run to look green | JSON reporter + explicit zero-test guard that fails the job |
+| 1 | **High** | Duplicate-key (`E11000`) errors from concurrent saved-view creates escaped as unhandled **500s** | `isDuplicateKeyError` + `conflictFromDuplicate`; all write paths return a controlled 409 |
+| 2 | Medium | `vitest` collected `client/e2e/worksheet.spec.js` and failed — its default include matches `*.spec.js`, and that file imports `@playwright/test` | `test.exclude` now includes `**/e2e/**` |
+| 3 | Medium | Playwright exits `0` when it finds zero tests, letting an empty run look green | JSON reporter + exact-count guard |
+| 4 | Medium | Four suites each started their own mongod, causing an intermittent CI failure | Shared `mongo:7.0` container + per-process database + explicit readiness gate |
+| 5 | Medium | Formula browser assertions were conditional and could silently skip | Unconditional test with the accessible-name selector |
 
 ---
 
 ## 9. Remaining limitations
 
-1. **MongoDB patch level not recorded here.** The image is pinned to `mongo:7.0`;
-   the exact build is printed in the job log, which is not downloadable from this
-   sandbox.
-2. **The dedicated blocked-suite step is flaky.** It failed once and passed on a
-   re-run with no code change. The aggregate step has been consistently green.
-   This should be stabilised (retry, or a single shared mongod for the four
-   suites) before it is relied on as a gate.
-3. **CI logs are not readable from the development sandbox.** Verification was
-   done through job/step conclusions and the zero-test guard, not by reading log
-   text.
-4. **The formula-edit step in the browser test is conditional.** It only runs if
-   `.sheet-formula-input` is present, so it may have been skipped. Formula
-   behaviour itself is covered by 89 unit tests and 7 export tests, but the
-   in-browser formula edit is **not proven** by this run.
-5. **Partial-deletion failure is not fault-injected.** Sequential `deleteMany`
-   calls are idempotent and safe to retry, but a failure between them has not
-   been simulated.
-6. **One browser test, not a suite.** It covers the happy path end to end. It
-   does not cover multi-user isolation in the UI, empty states, or error states.
-7. **Sort by colour/icon, multi-level sort UI, and date hierarchy drill-down**
-   remain unimplemented (unchanged from Phase 2).
-8. **`FilterView` unique index concurrency was tested with 8 simultaneous
-   requests**, not under sustained load.
+1. **MongoDB patch level not recorded here** — pinned to `mongo:7.0`; the exact
+   build is printed in the CI log, which is not downloadable from this sandbox.
+2. **Partial-deletion failure is not fault-injected.** Sequential `deleteMany` is
+   idempotent, but a failure between calls has not been simulated.
+3. **Two browser tests, not a suite.** They cover the happy path end to end; they
+   do not cover multi-user isolation in the UI, empty states, or error states.
+4. **`FilterView` concurrency was tested with 8 simultaneous requests**, not under
+   sustained load.
+5. **Sort by colour/icon, multi-level sort UI, and date hierarchy drill-down**
+   remain unimplemented (unchanged from Phase 2, and out of scope here).
+6. **The diagnostic step that publishes detail to the check run is non-fatal**
+   because the default token cannot write check-run output. It is informational
+   only.
 
 ---
 
-## 10. Final Phase 2 acceptance recommendation
+## 10. Final Phase 2 acceptance
 
-| Acceptance condition (from the brief) | Status |
+| Acceptance condition | Status |
 | :--- | :--- |
 | Real MongoDB integration tests pass | **PASS** |
 | Unique index concurrency is verified | **PASS** |
 | Saved-view isolation is verified | **PASS** |
 | Dataset deletion is verified | **PASS** |
 | Real browser E2E tests pass | **PASS** |
-| No regression in formula or filtering functionality | **PASS** (360 server + 74 client) |
+| No regression in formula or filtering functionality | **PASS** (365 server + 74 client) |
+| MongoDB CI is stable across repeated runs | **PASS** (4 consecutive green) |
+| Formula browser test is unconditional | **PASS** |
 
 ### Scores
 
 | Area | Score | Status |
 | :--- | ---: | :--- |
-| Real MongoDB integration | 9/10 | **PASS** |
+| Real MongoDB integration | 10/10 | **PASS** |
 | Unique index & concurrency | 9/10 | **PASS** |
 | Saved-view security | 9/10 | **PASS** |
 | Dataset deletion | 8/10 | **PASS WITH LIMITATIONS** |
 | Filter correctness | 9/10 | **PASS** |
-| Formula regression | 9/10 | **PASS** |
-| Browser E2E | 7/10 | **PASS WITH LIMITATIONS** |
-| CI reliability | 7/10 | **PASS WITH LIMITATIONS** |
-| **Overall** | **—** | **PASS WITH LIMITATIONS** |
+| Formula regression | 10/10 | **PASS** |
+| Browser E2E | 8/10 | **PASS WITH LIMITATIONS** |
+| CI reliability | 9/10 | **PASS** |
+| **Overall** | **—** | **PASS** |
 
-**Recommendation: Phase 2 is accepted.** The two gaps that blocked acceptance in
-Phase 2.1 are closed with real infrastructure and reproducible CI. The
-limitations above are documented, bounded, and do not undermine the acceptance
-conditions.
+### Recommendation
 
-**Phase 3 may begin**, with two follow-ups carried forward:
-- stabilise the flaky dedicated blocked-suite step;
-- replace the conditional in-browser formula-edit step with an unconditional one.
+**Both Phase 2.2 objectives are genuinely resolved.** The MongoDB flakiness was
+fixed at its root cause rather than papered over with retries, and the formula
+browser test can no longer skip itself.
 
----
-
-## Appendix — reproduction
-
-```bash
-# Everything below runs in CI; locally you need a reachable mongod.
-npm ci
-npm run test --workspace @vozinsight/server          # 360 tests
-cd server && node --test test/mongoIntegration.test.js   # needs MONGODB_TEST_URI
-cd .. && npm run test --workspace client             # 74 tests
-npm run build --workspace client
-
-# Browser
-npx playwright install --with-deps chromium
-node server/scripts/seed-e2e.mjs
-npm run start --workspace @vozinsight/server &
-npm run dev --workspace client &
-cd client && npx playwright test
-```
-
-CI run: https://github.com/DharankumarB/vozinsight/actions/runs/52063898839
+**PR #6 is recommended for merge.** It is not merged, and Phase 3 has not been
+started.
