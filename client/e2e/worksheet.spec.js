@@ -68,25 +68,6 @@ async function login(page) {
   await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
 }
 
-/** TEMPORARY diagnostic: dumps a cell's inline and computed style to the log. */
-async function dumpCell(page, label, cell) {
-  const inline = await cell.getAttribute('style');
-  const computed = await cell.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return {
-      borderTop: s.borderTop,
-      borderTopWidth: s.borderTopWidth,
-      borderTopStyle: s.borderTopStyle,
-      borderBottomStyle: s.borderBottomStyle,
-      borderLeftStyle: s.borderLeftStyle,
-      background: s.backgroundColor,
-      fontWeight: s.fontWeight,
-    };
-  });
-  const notice = await page.locator('.spreadsheet-notice, [role="alert"]').allInnerTexts();
-  console.log(`DIAG ${label} inline=${JSON.stringify(inline)} computed=${JSON.stringify(computed)} notices=${JSON.stringify(notice)}`);
-}
-
 async function openWorksheet(page) {
   await page.goto('/');
   // The dashboard renders each dataset as a card; the card's only link is
@@ -441,10 +422,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     await page.screenshot({ path: path.join(SHOT_DIR, 'formatting.png'), fullPage: false });
 
     // --- 6. Undo restores the previous style -------------------------------
-    await dumpCell(page, 'before-undo', cell());
     await page.getByRole('button', { name: /Undo/ }).click();
-    await page.waitForTimeout(3000);
-    await dumpCell(page, 'after-undo', cell());
     await expect(cell(), 'undo must clear the fill again').not.toHaveCSS('background-color', 'rgb(42, 27, 77)', {
       timeout: 20_000,
     });
@@ -526,18 +504,19 @@ test.describe('VozGrid worksheet — real browser', () => {
     await page.getByRole('option', { name: 'All Borders' }).click();
     for (const [rowNumber, columnIndex] of block) {
       const cell = cellAt(rowNumber, columnIndex);
-      await dumpCell(page, `after-all-borders ${rowNumber}/${columnIndex}`, cell);
       await expect(cell, `cell ${rowNumber}/${columnIndex} must get a top border`).toHaveCSS('border-top-style', 'solid', {
         timeout: 20_000,
       });
       await expect(cell).toHaveCSS('border-bottom-style', 'solid');
       await expect(cell).toHaveCSS('border-left-style', 'solid');
       await expect(cell).toHaveCSS('border-right-style', 'solid');
-      // The weight is asserted on the inline declaration the grid writes: the
-      // computed border width of a table cell is not a stable thing to assert
-      // across engines, while the declaration is exactly what the command
-      // produced.
+      // The weight is asserted on the inline declaration the grid writes. The
+      // computed width of a table cell is 0px whenever no border is declared
+      // (the CSS reset sets `border-width: 0`), so the declaration is the only
+      // thing that distinguishes "a 1px border" from "no border at all".
       await expect(cell).toHaveAttribute('style', /border-top:\s*1px solid rgb\(74, 68, 85\)/);
+      // And the rendered result carries the colour the command chose.
+      await expect(cell).toHaveCSS('border-top-color', 'rgb(74, 68, 85)');
     }
 
     await page.screenshot({ path: path.join(SHOT_DIR, 'borders-all.png'), fullPage: false });

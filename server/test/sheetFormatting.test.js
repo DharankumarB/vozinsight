@@ -4,6 +4,12 @@ import mongoose from 'mongoose';
 import Dataset from '../src/models/Dataset.js';
 import DatasetRow from '../src/models/DatasetRow.js';
 import { updateSheetFormatting } from '../src/services/sheet.service.js';
+// The controller's Zod schema is the first gate a browser request passes
+// through. The service-level tests below call the service directly, so without
+// this import a shape the schema rejects would look perfectly healthy here and
+// only fail in a real browser — which is exactly how the border feature first
+// broke.
+import { formattingSchema } from '../src/controllers/sheet.controller.js';
 import { installFakeModels } from './helpers/fakeModels.js';
 
 /**
@@ -466,5 +472,73 @@ describe('updateSheetFormatting', () => {
     } finally {
       restore();
     }
+  });
+});
+
+/**
+ * Every style the client can send must survive the request schema. These are
+ * the exact shapes the browser produces, taken from the helpers in
+ * `client/src/components/spreadsheet/cellStyle.js`.
+ */
+describe('formatting request schema', () => {
+  const update = (style) => ({ updates: [{ rowId: 'a'.repeat(24), column: 'City', style }] });
+
+  it('accepts a flat style', () => {
+    assert.equal(formattingSchema.safeParse(update({ bold: true, fillColor: '#123456' })).success, true);
+  });
+
+  it('accepts a border patch on any side', () => {
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      const parsed = formattingSchema.safeParse(update({
+        borders: { [side]: { style: 'solid', width: 2, color: '#1f6feb' } },
+      }));
+      assert.equal(parsed.success, true, `${side} should be accepted`);
+    }
+  });
+
+  it('accepts the exact patch buildBorderUpdates sends for All Borders', () => {
+    const edge = { style: 'solid', width: 1, color: '#4a4455' };
+    const parsed = formattingSchema.safeParse(update({
+      borders: { top: edge, bottom: edge, left: edge, right: edge },
+    }));
+    assert.equal(parsed.success, true);
+  });
+
+  it('accepts removing one side and every side', () => {
+    assert.equal(formattingSchema.safeParse(update({ borders: { top: null } })).success, true);
+    assert.equal(formattingSchema.safeParse(update({
+      borders: { top: null, bottom: null, left: null, right: null },
+    })).success, true);
+  });
+
+  it('accepts the inverse patch an undo sends for an unformatted cell', () => {
+    // replaceStylePatch({}) expands to every property removed, borders included.
+    const parsed = formattingSchema.safeParse(update({
+      fontFamily: null,
+      fontSize: null,
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      fontColor: null,
+      fillColor: null,
+      borders: { top: null, bottom: null, left: null, right: null },
+    }));
+    assert.equal(parsed.success, true);
+  });
+
+  it('rejects a side that is not an object or null', () => {
+    const parsed = formattingSchema.safeParse(update({ borders: { top: 'solid' } }));
+    assert.equal(parsed.success, false);
+  });
+
+  it('rejects an unknown property inside a side', () => {
+    const parsed = formattingSchema.safeParse(update({ borders: { top: { radius: 4 } } }));
+    assert.equal(parsed.success, false);
+  });
+
+  it('rejects a side whose width is not a number', () => {
+    const parsed = formattingSchema.safeParse(update({ borders: { top: { width: 'thick' } } }));
+    assert.equal(parsed.success, false);
   });
 });
