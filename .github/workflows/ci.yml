@@ -307,6 +307,7 @@ jobs:
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
+          EXPECTED_E2E_TESTS: '2'
 
       # Playwright exits 0 when it finds no tests, which would let an empty run
       # masquerade as a pass. This step refuses that.
@@ -320,7 +321,14 @@ jobs:
           const report = JSON.parse(fs.readFileSync(path, 'utf8'));
           const count = report.stats ? report.stats.expected + report.stats.unexpected : 0;
           console.log('Browser tests executed:', count);
-          if (count === 0) { console.error('Playwright found zero tests - refusing to report a pass.'); process.exit(1); }
+          // A zero count means the suite silently did not run. An unexpected
+          // count means a test was added or dropped without this guard being
+          // updated, which is exactly the drift this is meant to catch.
+          const expected = Number(process.env.EXPECTED_E2E_TESTS || 2);
+          if (count !== expected) {
+            console.error(`Expected ${expected} browser tests, executed ${count}.`);
+            process.exit(1);
+          }
           "
           echo "Browser tests executed: see above" >> "$GITHUB_STEP_SUMMARY"
 
