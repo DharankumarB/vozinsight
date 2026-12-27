@@ -343,10 +343,18 @@ jobs:
           const fs=require('fs');
           let r={};
           try { r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8')); } catch (e) { console.log('::error title=DIAG2::no json: '+e.message); process.exit(0); }
-          const s=r.stats||{};
-          const suites=(r.suites||[]).map(x=>x.title);
-          const specs=(r.suites||[]).flatMap(x=>(x.specs||[]).map(y=>y.title+':'+JSON.stringify((y.tests||[]).map(t=>t.status))));
-          console.log('::error title=DIAG2::stats='+JSON.stringify(s)+' suites='+JSON.stringify(suites)+' specs='+JSON.stringify(specs));
+          const out=[];
+          const walk=(node)=>{
+            for (const spec of node.specs||[]) {
+              const statuses=(spec.tests||[]).map(t=>t.status).join(',');
+              let msg='';
+              for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
+              out.push(spec.title+' ['+statuses+'] '+msg.split('\n').slice(0,3).join(' | '));
+            }
+            for (const child of node.suites||[]) walk(child);
+          };
+          for (const suite of r.suites||[]) walk(suite);
+          console.log('::error title=DIAG2::'+JSON.stringify(r.stats)+' :: '+out.join(' /// ').slice(0,1800));
           "
 
       - name: DIAG screenshot locations
