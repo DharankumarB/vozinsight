@@ -115,7 +115,7 @@ async function seed() {
     datasetId: String(dataset._id),
     sheetId: String(sheet._id),
     columns: COLUMNS,
-    purged,
+    purged: removed,
     rowCount: created.length,
     rows: created.map((row) => ({ id: String(row._id), rowIndex: row.rowIndex })),
   }));
@@ -142,6 +142,9 @@ async function main() {
 }
 
 main().catch((error) => {
+  // The stack goes to stderr, which the caller surfaces when it reports the
+  // failure, so a seeding error is diagnosable from the CI annotation alone.
   console.error('Fixture seeding failed:', error.message);
+  if (error.stack) console.error(error.stack);
   process.exit(1);
 });
