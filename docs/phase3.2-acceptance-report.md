@@ -8,9 +8,9 @@
 | Pull request | [DharankumarB/vozinsight#7](https://github.com/DharankumarB/vozinsight/pull/7) — **open, not merged** |
 | Feature branch | `arena/403fd204-vozinsight` |
 | Base | `main` @ `8689d3a` |
-| Head commit | `baee557` |
-| CI (push) | [run 52120522066](https://github.com/DharankumarB/vozinsight/actions/runs/52120522066) — **success** |
-| CI (pull request) | [run 52120517181](https://github.com/DharankumarB/vozinsight/actions/runs/52120517181) — **success** |
+| Head commit | `bcf463b` |
+| CI (push) | [run 52122150893](https://github.com/DharankumarB/vozinsight/actions/runs/52122150893) — **success** |
+| CI (pull request) | [run 52122156391](https://github.com/DharankumarB/vozinsight/actions/runs/52122156391) — **success** |
 
 > **Branch-name deviation.** The brief asked for `feature/vozgrid-phase-3-2-font-formatting`.
 > This session is pinned to `arena/403fd204-vozinsight` by the agent platform and cannot create
@@ -366,6 +366,16 @@ The job now publishes its exact counts, the failing-test list with locations and
 the formatting suites' own output onto its check run, and a dedicated step fails the job if any
 formatting suite fails.
 
+4. The browser job waited on `tcp:127.0.0.1:5000`, which returns as soon as the socket is
+   listening — before the API is serving. One run of the same commit failed with
+   `requestfailed: GET http://localhost:5000/api/health` while the parallel run passed, so the
+   gate was racing the server. It now polls `/api/health` until it answers and prints the API
+   log if it never does.
+
+> **A note on the run history.** An earlier run of `baee557` failed only in the browser job for
+> the readiness race described above; the same commit passed in parallel. That is why the
+> final two runs, at `bcf463b`, are the ones cited here.
+
 ---
 
 ## 8. Security and data-integrity review
@@ -408,6 +418,8 @@ a commit, a log or this report. No connection string, token or secret appears in
 | `dde3197` | test(server): fix the real-MongoDB formatting suite and gate it in CI |
 | `b8ddb5e` | ci: fold the formatting suite output into the published server summary |
 | `baee557` | ci: run the formatting suites from the server workspace |
+| `ae57d07` | docs: Phase 3.2 acceptance report |
+| `bcf463b` | ci: wait for the API health route before running the browser tests |
 
 ### 10.2 CI runs
 
