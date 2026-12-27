@@ -317,7 +317,12 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
   if (!hasConditions && sort.length === 0) {
     const [documents, total] = await Promise.all([
       DatasetRow.find({ datasetId: dataset._id, ...context.sheetFilter })
-        .select('rowIndex rowData')
+        // `formulas` is part of the row payload: the browser keeps the stored
+        // formula beside the raw value so it can show the formula badge and the
+        // calculated result. Leaving it out of this projection made the payload
+        // default it to {}, so the unfiltered path silently dropped every
+        // formula after a recalculation while the filtered path kept it.
+        .select('rowIndex rowData formulas')
         .sort({ rowIndex: 1, _id: 1 })
         .skip(offset)
         .limit(limit)
