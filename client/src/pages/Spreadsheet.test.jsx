@@ -214,6 +214,22 @@ describe('Spreadsheet page', () => {
     expect(await screen.findByText('Showing 1 of 2 records')).toBeTruthy();
   });
 
+  it('sends the match-case choice with the filter', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Members' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter Name' }));
+    const menu = await screen.findByRole('dialog', { name: /Filter Name/ });
+    fireEvent.change(within(menu).getByRole('textbox'), { target: { value: 'Asha' } });
+    fireEvent.click(within(menu).getByRole('checkbox', { name: /Match case/ }));
+    fireEvent.click(within(menu).getByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => {
+      const call = fetchSheetRows.mock.calls.at(-1);
+      expect(call[2].filters.conditions[0]).toMatchObject({ column: 'Name', value: 'Asha', caseSensitive: true });
+    });
+  });
+
   it('clears every filter with the Clear all filters control', async () => {
     fetchSheetRows.mockImplementation(async (_datasetId, _sheetId, options = {}) => {
       const filtered = Array.isArray(options.filters?.conditions) && options.filters.conditions.length > 0;

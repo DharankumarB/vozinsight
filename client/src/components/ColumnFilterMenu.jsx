@@ -21,6 +21,7 @@ function initialCondition(column, conditions) {
     value: '',
     value2: '',
     values: [],
+    caseSensitive: false,
   };
 }
 
@@ -41,6 +42,7 @@ export default function ColumnFilterMenu({
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [values, setValues] = useState([]);
   const [total, setTotal] = useState(0);
+  const [blankCount, setBlankCount] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -68,6 +70,7 @@ export default function ColumnFilterMenu({
         if (controller.signal.aborted) return;
         setValues(data.values || []);
         setTotal(data.total || 0);
+        setBlankCount(Number(data.blankCount) || 0);
         setHasMore(Boolean(data.hasMore));
       })
       .catch((requestError) => {
@@ -152,6 +155,9 @@ export default function ColumnFilterMenu({
       value: definition.arity === 'one' || definition.arity === 'two' ? draft.value : '',
       value2: definition.arity === 'two' ? draft.value2 : '',
       values: definition.arity === 'list' ? draft.values : [],
+      // Carried through explicitly: rebuilding the condition without it made the
+      // Match case checkbox a no-op.
+      caseSensitive: draft.caseSensitive === true,
     };
     onApply({
       logic: filters?.logic || 'and',
@@ -247,7 +253,10 @@ export default function ColumnFilterMenu({
             <button type="button" onClick={() => setDraft((current) => ({ ...current, values: [] }))} disabled={loading || (draft.values || []).length === 0}>
               Deselect all
             </button>
-            <span>{(draft.values || []).length} selected · {total.toLocaleString()} unique</span>
+            <span>
+              {(draft.values || []).length} selected · {total.toLocaleString()} unique
+              {blankCount > 0 && ` · ${blankCount.toLocaleString()} blank`}
+            </span>
           </div>
           <div className="column-filter-value-list">
             {error && <p className="column-filter-error" role="alert">{error}</p>}
@@ -292,6 +301,17 @@ export default function ColumnFilterMenu({
             )}
           </div>
         </div>
+      )}
+
+      {type === 'string' && (
+        <label className="column-filter-case">
+          <input
+            type="checkbox"
+            checked={draft.caseSensitive === true}
+            onChange={(event) => setDraft((current) => ({ ...current, caseSensitive: event.target.checked }))}
+          />
+          Match case (off = ignore capitalisation, Excel's default)
+        </label>
       )}
 
       {onSort && (

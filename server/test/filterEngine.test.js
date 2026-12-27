@@ -181,8 +181,20 @@ test('parses and validates filter and sort specifications', () => {
   assert.deepEqual(parseFilterSpec(''), { logic: 'and', conditions: [] });
   assert.deepEqual(parseFilterSpec('{"logic":"or","conditions":[{"column":"name","operator":"contains","value":"a"}]}'), {
     logic: 'or',
-    conditions: [{ column: 'name', operator: 'contains', value: 'a', value2: '', values: [] }],
+    conditions: [{ column: 'name', operator: 'contains', value: 'a', value2: '', values: [], caseSensitive: false }],
   });
+  // `caseSensitive` is a user choice and must survive parsing; the parser used to
+  // rebuild each condition and drop it, so the setting was silently ignored.
+  assert.deepEqual(parseFilterSpec('{"logic":"and","conditions":[{"column":"name","operator":"contains","value":"a","caseSensitive":true}]}'), {
+    logic: 'and',
+    conditions: [{ column: 'name', operator: 'contains', value: 'a', value2: '', values: [], caseSensitive: true }],
+  });
+  // Anything that is not literally `true` must not switch folding off.
+  assert.equal(
+    parseFilterSpec('{"logic":"and","conditions":[{"column":"name","operator":"contains","value":"a","caseSensitive":"yes"}]}')
+      .conditions[0].caseSensitive,
+    false,
+  );
   assert.throws(() => parseFilterSpec('{bad json'), /valid JSON/);
   assert.throws(() => parseFilterSpec('{"conditions":"nope"}'), /must be an array/);
   const columnTypes = typesFor();

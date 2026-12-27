@@ -5,6 +5,7 @@ import XLSX from '@e965/xlsx';
 import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
+import FilterView from '../models/FilterView.js';
 import {
   CSV_INSERT_BATCH_SIZE,
   MAX_CSV_COLUMNS,
@@ -503,6 +504,10 @@ export async function deleteDataset({ ownerId, datasetId }) {
   // worksheets survive as orphans that no dataset can ever address.
   await DatasetRow.deleteMany({ datasetId: dataset._id });
   await DatasetSheet.deleteMany({ datasetId: dataset._id });
+  // Saved views belong to this workbook. Leaving them behind would accumulate
+  // orphan documents forever; they are unreachable through the API, but they are
+  // still user data that must be deleted with its owner.
+  await FilterView.deleteMany({ datasetId: dataset._id, ownerId });
   await Dataset.deleteOne({ _id: dataset._id, ownerId });
   return true;
 }

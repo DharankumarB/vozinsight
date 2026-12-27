@@ -447,6 +447,7 @@ export async function getColumnValueFacets({
   });
   const counts = new Map();
   let truncatedValues = false;
+  let blankCount = 0;
   const cursor = rowCursor(context);
   try {
     for await (const document of cursor) {
@@ -454,6 +455,9 @@ export async function getColumnValueFacets({
       if (!predicate(row)) continue;
       const value = row[column];
       if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) {
+        // Blanks are counted separately rather than listed: a real value could
+        // legitimately be the text "(Blanks)", so they must not share a namespace.
+        blankCount += 1;
         continue;
       }
       const key = valueForDisplay(value, type, { dayFirst: context.dayFirst });
@@ -484,6 +488,7 @@ export async function getColumnValueFacets({
     offset: safeOffset,
     limit: safeLimit,
     truncatedValues,
+    blankCount,
     hasMore: safeOffset + safeLimit < entries.length,
   };
 }
