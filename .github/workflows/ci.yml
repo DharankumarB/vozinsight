@@ -373,6 +373,20 @@ jobs:
         run: |
           npm run start --workspace @vozinsight/server > /tmp/api.log 2>&1 &
           npx wait-on tcp:127.0.0.1:5000 --timeout 90000
+          # A listening socket is not a serving API: the process binds the port
+          # before MongoDB is connected and routes are usable, so the browser
+          # could hit a half-open API. Poll the health route instead of racing.
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5000/api/health > /dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "The API never became healthy."
+            tail -c 8000 /tmp/api.log
+            exit 1
+          fi
+          echo "API is healthy."
 
       - name: Start client
         run: |
