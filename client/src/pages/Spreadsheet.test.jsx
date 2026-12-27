@@ -480,6 +480,35 @@ describe('Spreadsheet page', () => {
       expect(updates[0].style.fontSize).toBeUndefined();
     });
 
+    it('undoes and redoes a formatting change', async () => {
+      renderPage();
+      await screen.findByRole('grid');
+      await within(grid()).findByText('Asha');
+      selectCell('Asha');
+
+      fireEvent.click(within(ribbonPanel()).getByRole('button', { name: 'Bold' }));
+      await waitFor(() => expect(updateSheetFormatting).toHaveBeenCalledTimes(1));
+      const applied = updateSheetFormatting.mock.calls[0][2];
+      expect(applied).toHaveLength(1);
+      expect(applied[0].style.bold).toBe(true);
+
+      // Undo must send the exact inverse patch: every property present, so the
+      // stored style is restored rather than merged over.
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(updateSheetFormatting).toHaveBeenCalledTimes(2));
+      const undone = updateSheetFormatting.mock.calls[1][2];
+      expect(undone[0].rowId).toBe('row-1');
+      expect(undone[0].column).toBe('Name');
+      expect(undone[0].style.bold).toBeNull();
+      expect(undone[0].style.fontSize).toBeNull();
+      expect(undone[0].style.fillColor).toBeNull();
+
+      // Redo re-applies the original change.
+      fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+      await waitFor(() => expect(updateSheetFormatting).toHaveBeenCalledTimes(3));
+      expect(updateSheetFormatting.mock.calls[2][2][0].style.bold).toBe(true);
+    });
+
     it('reports a rejected formatting write instead of claiming success', async () => {
       updateSheetFormatting.mockRejectedValueOnce(new Error('Sheet is not accessible'));
       renderPage();
