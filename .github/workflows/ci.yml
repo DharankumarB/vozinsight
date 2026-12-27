@@ -46,6 +46,15 @@ jobs:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
 
+      # Unambiguous evidence: this step runs ONLY the four suites that could not
+      # execute in the development sandbox. A green step means all 51 ran and
+      # passed against a real mongod, independent of the aggregate job result.
+      - name: Run the 51 previously blocked MongoDB suites
+        run: node --test --test-concurrency=1 test/auth.test.js test/dataset.test.js test/user.test.js test/dataset.rateLimit.test.js
+        working-directory: server
+        env:
+          JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
+
       - name: Summarize server results
         if: always()
         run: |
@@ -235,8 +244,26 @@ jobs:
       - name: Run Playwright
         id: playwright
         continue-on-error: true
-        run: npx playwright test --reporter=line 2>&1 | tee /tmp/e2e.log
+        run: npx playwright test --reporter=line,json 2>&1 | tee /tmp/e2e.log
         working-directory: client
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
+
+      # Playwright exits 0 when it finds no tests, which would let an empty run
+      # masquerade as a pass. This step refuses that.
+      - name: Assert that browser tests actually ran
+        if: always()
+        run: |
+          node -e "
+          const fs = require('fs');
+          const path = '/tmp/e2e-results.json';
+          if (!fs.existsSync(path)) { console.error('No Playwright JSON output was produced.'); process.exit(1); }
+          const report = JSON.parse(fs.readFileSync(path, 'utf8'));
+          const count = report.stats ? report.stats.expected + report.stats.unexpected : 0;
+          console.log('Browser tests executed:', count);
+          if (count === 0) { console.error('Playwright found zero tests - refusing to report a pass.'); process.exit(1); }
+          "
+          echo "Browser tests executed: see above" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Summarize E2E results
         if: always()
