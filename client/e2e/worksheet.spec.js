@@ -264,7 +264,7 @@ test.describe('VozGrid worksheet — real browser', () => {
 
     // --- 2. Home shows its command groups ----------------------------------
     const panel = page.getByRole('tabpanel');
-    for (const group of ['Clipboard', 'Font', 'Alignment', 'Number', 'Styles', 'Editing']) {
+    for (const group of ['Clipboard', 'Font', 'Borders', 'Alignment', 'Number', 'Appearance', 'Editing']) {
       await expect(panel.getByRole('group', { name: group, exact: true })).toBeVisible();
     }
 

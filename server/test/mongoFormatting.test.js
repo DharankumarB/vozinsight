@@ -305,7 +305,7 @@ describe('cell formatting against real MongoDB', () => {
         sheetId: SHEET_A,
         updates: [{
           rowId: id,
-          column: 'City',
+          column: 'Premium',
           style: {
             bold: true,
             borders: {
@@ -321,11 +321,11 @@ describe('cell formatting against real MongoDB', () => {
         ownerId: OWNER_A,
         datasetId: DATASET_A,
         sheetId: SHEET_A,
-        updates: [{ rowId: id, column: 'City', style: { borders: { top: { color: '#ff7a7a' } } } }],
+        updates: [{ rowId: id, column: 'Premium', style: { borders: { top: { color: '#ff7a7a' } } } }],
       });
 
       const stored = await DatasetRow.findById(id).lean();
-      assert.deepEqual(stored.formatting.City, {
+      assert.deepEqual(stored.formatting.Premium, {
         bold: true,
         borders: {
           top: { style: 'solid', color: '#ff7a7a', width: 1 },
@@ -337,6 +337,8 @@ describe('cell formatting against real MongoDB', () => {
     });
 
     it('removes one edge with a null side and keeps the rest', { skip: !URI }, async () => {
+      // Mumbai's City cell is untouched by the earlier block, so this test can
+      // assert the exact stored shape rather than a superset of it.
       const id = await rowIdFor('Mumbai');
       await updateSheetFormatting({
         ownerId: OWNER_A,
@@ -365,13 +367,13 @@ describe('cell formatting against real MongoDB', () => {
         ownerId: OWNER_A,
         datasetId: DATASET_A,
         sheetId: SHEET_A,
-        updates: [{ rowId: id, column: 'City', style: { borders: { left: { style: 'solid' } } } }],
+        updates: [{ rowId: id, column: 'Premium', style: { borders: { left: { style: 'solid' } } } }],
       });
       await updateSheetFormatting({
         ownerId: OWNER_A,
         datasetId: DATASET_A,
         sheetId: SHEET_A,
-        updates: [{ rowId: id, column: 'City', style: { borders: { left: null } } }],
+        updates: [{ rowId: id, column: 'Premium', style: { borders: { left: null } } }],
       });
 
       const stored = await DatasetRow.findById(id).lean();
@@ -417,7 +419,7 @@ describe('cell formatting against real MongoDB', () => {
           sheetId: SHEET_A,
           updates: [{
             rowId: id,
-            column: 'City',
+            column: 'Premium',
             style: { borders: { top: { style: 'wavy', color: '#1f6feb' } } },
           }],
         }),
@@ -436,8 +438,8 @@ describe('cell formatting against real MongoDB', () => {
           sheetId: SHEET_A,
           updates: [{
             rowId: id,
-            column: 'City',
-            style: { borders: { top: { style: 'solid', width: 9 } } },
+            column: 'Premium',
+            style: { borders: { top: 'solid', width: 9 } },
           }],
         }),
         /Border width must be one of/,
@@ -455,7 +457,7 @@ describe('cell formatting against real MongoDB', () => {
           sheetId: SHEET_B,
           updates: [{
             rowId: id,
-            column: 'City',
+            column: 'Premium',
             style: { borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } } },
           }],
         }),
@@ -465,7 +467,7 @@ describe('cell formatting against real MongoDB', () => {
           sheetId: SHEET_B,
           updates: [{
             rowId: id,
-            column: 'City',
+            column: 'Premium',
             style: { borders: { bottom: { style: 'dotted', color: '#e8b64c', width: 2 } } },
           }],
         }),
@@ -475,7 +477,7 @@ describe('cell formatting against real MongoDB', () => {
       // that border different edges of the same cell both survive. Writing the
       // whole per-cell style instead would let the later write discard the
       // earlier one.
-      assert.deepEqual(stored.formatting.City.borders, {
+      assert.deepEqual(stored.formatting.Premium.borders, {
         top: { style: 'solid', color: '#1f6feb', width: 1 },
         bottom: { style: 'dotted', color: '#e8b64c', width: 2 },
       });
