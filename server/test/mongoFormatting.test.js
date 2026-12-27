@@ -377,9 +377,10 @@ describe('cell formatting against real MongoDB', () => {
       });
 
       const stored = await DatasetRow.findById(id).lean();
-      // An empty style object is unset rather than stored, so a cleared cell
-      // carries no formatting at all.
-      assert.deepEqual(stored.formatting || {}, {});
+      // An empty style object is unset rather than stored, so the cleared cell
+      // carries no formatting at all. Kolkata's City cell is formatted by an
+      // earlier test in this file, so the map itself is not empty.
+      assert.equal(stored.formatting?.Premium, undefined);
     });
 
     it('keeps a border on the right row after a sort', { skip: !URI }, async () => {
@@ -426,7 +427,7 @@ describe('cell formatting against real MongoDB', () => {
         /Border style must be one of/,
       );
       const stored = await DatasetRow.findById(id).lean();
-      assert.deepEqual(stored.formatting || {}, {});
+      assert.equal(stored.formatting?.Premium, undefined);
     });
 
     it('rejects an unsupported border weight without writing anything', { skip: !URI }, async () => {
@@ -439,13 +440,13 @@ describe('cell formatting against real MongoDB', () => {
           updates: [{
             rowId: id,
             column: 'Premium',
-            style: { borders: { top: 'solid', width: 9 } },
+            style: { borders: { top: { style: 'solid', width: 9 } } },
           }],
         }),
         /Border width must be one of/,
       );
       const stored = await DatasetRow.findById(id).lean();
-      assert.deepEqual(stored.formatting || {}, {});
+      assert.equal(stored.formatting?.Premium, undefined);
     });
 
     it('does not lose a concurrent write to a different edge of the same cell', { skip: !URI }, async () => {

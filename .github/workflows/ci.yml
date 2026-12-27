@@ -370,7 +370,7 @@ jobs:
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
-          EXPECTED_E2E_TESTS: '4'
+          EXPECTED_E2E_TESTS: '5'
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
       # CI job logs are not downloadable from every environment, so surface the
@@ -476,6 +476,49 @@ jobs:
             tail -30 /tmp/e2e.log || echo "(no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Job logs and artifacts are not downloadable from every environment, so
+      # the failing spec titles and their assertion messages are published to
+      # the check run, where they can be read from the API.
+      - name: Publish browser failures to the check run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '[.check_runs[] | select(.name=="Browser E2E (Playwright)") | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run found for $GITHUB_SHA; skipping publish."
+            exit 0
+          fi
+          node -e "
+          const fs=require('fs');
+          const out=[];
+          try {
+            const r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8'));
+            out.push('Playwright stats: '+JSON.stringify(r.stats||{}));
+            const walk=(node)=>{
+              for (const spec of node.specs||[]) {
+                let msg='';
+                for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
+                out.push(spec.ok ? 'PASS ' : 'FAIL '+spec.title+' :: '+msg.split('\n').slice(0,14).join('\n'));
+              }
+              for (const c of node.suites||[]) walk(c);
+            };
+            for (const su of r.suites||[]) walk(su);
+          } catch (e) { out.push('could not read Playwright JSON: '+e.message); }
+          fs.writeFileSync('/tmp/e2e-summary.txt', out.join('\n'));
+          "
+          {
+            cat /tmp/e2e-summary.txt
+            echo
+            echo "TAIL OF PLAYWRIGHT LOG"
+            tail -60 /tmp/e2e.log || true
+          } > /tmp/e2e-published.txt
+          jq -Rs '{output:{title:"Browser E2E details", summary:.}}' /tmp/e2e-published.txt > /tmp/e2e-payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/e2e-payload.json > /dev/null
+          echo "published browser details to check run $RUN_ID"
 
       - name: Upload Playwright report
         if: always()
