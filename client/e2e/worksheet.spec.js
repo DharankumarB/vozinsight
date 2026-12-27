@@ -173,38 +173,46 @@ test.describe('VozGrid worksheet — real browser', () => {
     const formulaBar = page.getByLabel('Formula bar', { exact: true });
     await expect(formulaBar, 'the formula bar must exist on the worksheet').toBeVisible();
 
-    // Cells are addressed by their accessible label ("<column> <row>"), not by
-    // DOM position: the grid renders a corner cell and a row-number gutter
-    // before the data, so a positional index silently points somewhere else.
-    const cellAt = (label) => page.getByLabel(label, { exact: true });
-    const a1 = cellAt('City 1');
-    const b1 = cellAt('Status 1');
+    // Cells are addressed from the row gutter and the column order rather than
+    // by DOM position: the grid renders a corner header and a row-number gutter
+    // before the data, so a positional index does not reliably mean A1.
+    const firstRow = page.locator('tr.sheet-row').first();
+    const rowNumber = (await firstRow.locator('.sheet-row-header span').first().innerText()).trim();
+    const columnA = firstRow.locator('td.sheet-cell').nth(0);
+    const columnB = firstRow.locator('td.sheet-cell').nth(1);
+    const valueOf = (cell) => cell.locator('.sheet-cell-value');
+    const addressA = `A${rowNumber}`;
 
     // --- 2. Enter a formula and commit it ----------------------------------
-    await a1.click();
+    await columnA.click();
     await formulaBar.fill('=2+3');
     await formulaBar.press('Enter');
     // The browser must not compute this: the result comes back from the server.
-    await expect(a1, 'A1 must show the calculated result').toHaveText('5', { timeout: 20_000 });
+    await expect(valueOf(columnA), `${addressA} must show the calculated result`).toHaveText('5', {
+      timeout: 20_000,
+    });
 
     // --- 3. A second cell depends on the first -----------------------------
-    await b1.click();
-    await formulaBar.fill('=A1*2');
+    await columnB.click();
+    await formulaBar.fill(`=${addressA}*2`);
     await formulaBar.press('Enter');
-    await expect(b1, 'B1 must show A1*2').toHaveText('10', { timeout: 20_000 });
+    await expect(valueOf(columnB), 'the dependent cell must show the precedent doubled').toHaveText('10', {
+      timeout: 20_000,
+    });
 
     // --- 4. Reload: both formulas and both results must persist ------------
     await page.reload();
     await page.getByRole('grid').waitFor({ timeout: 30_000 });
-    await expect(cellAt('City 1'), 'the formula must survive a reload').toHaveText('5', { timeout: 20_000 });
-    await expect(cellAt('Status 1'), 'the dependent formula must survive a reload').toHaveText('10', { timeout: 20_000 });
+    const reloadedRow = page.locator('tr.sheet-row').first();
+    await expect(reloadedRow.locator('td.sheet-cell').nth(0).locator('.sheet-cell-value'), 'the formula must survive a reload').toHaveText('5', { timeout: 20_000 });
+    await expect(reloadedRow.locator('td.sheet-cell').nth(1).locator('.sheet-cell-value'), 'the dependent formula must survive a reload').toHaveText('10', { timeout: 20_000 });
 
     // --- 5. Editing the dependency must recalculate the dependent cell ------
-    await cellAt('City 1').click();
+    await reloadedRow.locator('td.sheet-cell').nth(0).click();
     await formulaBar.fill('=2+4');
     await formulaBar.press('Enter');
-    await expect(cellAt('City 1'), 'the edited cell must recalculate').toHaveText('6', { timeout: 20_000 });
-    await expect(cellAt('Status 1'), 'the dependent cell must follow its precedent').toHaveText('12', { timeout: 20_000 });
+    await expect(reloadedRow.locator('td.sheet-cell').nth(0).locator('.sheet-cell-value'), 'the edited cell must recalculate').toHaveText('6', { timeout: 20_000 });
+    await expect(reloadedRow.locator('td.sheet-cell').nth(1).locator('.sheet-cell-value'), 'the dependent cell must follow its precedent').toHaveText('12', { timeout: 20_000 });
 
     // --- 6. No console errors or failed requests ---------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
