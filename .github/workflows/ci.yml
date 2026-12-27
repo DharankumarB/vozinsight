@@ -39,10 +39,30 @@ jobs:
           ls -la ~/.cache/mongodb-binaries 2>/dev/null || echo "(cache populated at first run)"
 
       - name: Run server test suite
-        run: npm run test --workspace @vozinsight/server
+        id: servertests
+        continue-on-error: true
+        run: npm run test --workspace @vozinsight/server 2>&1 | tee /tmp/server-tests.log
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
+
+      - name: Summarize server results
+        if: always()
+        run: |
+          {
+            echo "### Server test results"
+            echo '```'
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log || echo "(no node --test summary found)"
+            echo '```'
+            echo "### Failing tests (first 40)"
+            echo '```'
+            grep -E "^not ok" /tmp/server-tests.log | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail the job if any server test failed
+        if: steps.servertests.outcome == 'failure'
+        run: exit 1
 
   # ---------------------------------------------------------------------------
   # Integration against a pinned, official MongoDB image.
@@ -92,8 +112,28 @@ jobs:
           "
 
       - name: Run MongoDB integration suite
-        run: node --test --test-concurrency=1 test/mongoIntegration.test.js
+        id: mongotests
+        continue-on-error: true
+        run: node --test --test-concurrency=1 test/mongoIntegration.test.js 2>&1 | tee /tmp/mongo-tests.log
         working-directory: server
+
+      - name: Summarize MongoDB integration results
+        if: always()
+        run: |
+          {
+            echo "### MongoDB integration results"
+            echo '```'
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped)" /tmp/mongo-tests.log || echo "(no summary found)"
+            echo '```'
+            echo "### Failing tests (first 40)"
+            echo '```'
+            grep -E "^not ok" /tmp/mongo-tests.log | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail the job if any integration test failed
+        if: steps.mongotests.outcome == 'failure'
+        run: exit 1
 
   # ---------------------------------------------------------------------------
   # Client unit tests and production build.
@@ -113,7 +153,27 @@ jobs:
         run: npm ci
 
       - name: Run client tests
-        run: npm run test --workspace client
+        id: clienttests
+        continue-on-error: true
+        run: npm run test --workspace client 2>&1 | tee /tmp/client-tests.log
+
+      - name: Summarize client results
+        if: always()
+        run: |
+          {
+            echo "### Client test results"
+            echo '```'
+            grep -E "Test Files|Tests " /tmp/client-tests.log | tail -4 || echo "(no summary found)"
+            echo '```'
+            echo "### Failing files"
+            echo '```'
+            grep -E "^ FAIL " /tmp/client-tests.log | head -20 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail the job if any client test failed
+        if: steps.clienttests.outcome == 'failure'
+        run: exit 1
 
       - name: Production build
         run: npm run build --workspace client
@@ -173,8 +233,24 @@ jobs:
           npx wait-on tcp:127.0.0.1:5173 --timeout 120000
 
       - name: Run Playwright
-        run: npx playwright test --reporter=line
+        id: playwright
+        continue-on-error: true
+        run: npx playwright test --reporter=line 2>&1 | tee /tmp/e2e.log
         working-directory: client
+
+      - name: Summarize E2E results
+        if: always()
+        run: |
+          {
+            echo "### Browser E2E results"
+            echo '```'
+            tail -30 /tmp/e2e.log || echo "(no output)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail the job if any browser test failed
+        if: steps.playwright.outcome == 'failure'
+        run: exit 1
 
       - name: Upload Playwright report
         if: always()
