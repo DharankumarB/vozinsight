@@ -336,6 +336,19 @@ jobs:
       # Screenshots of the real rendered ribbon, one per tab, taken by the
       # Playwright test. The count check makes a silently missing screenshot a
       # job failure rather than an empty artifact.
+      - name: DIAG playwright stats
+        if: always()
+        run: |
+          node -e "
+          const fs=require('fs');
+          let r={};
+          try { r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8')); } catch (e) { console.log('::error title=DIAG2::no json: '+e.message); process.exit(0); }
+          const s=r.stats||{};
+          const suites=(r.suites||[]).map(x=>x.title);
+          const specs=(r.suites||[]).flatMap(x=>(x.specs||[]).map(y=>y.title+':'+JSON.stringify((y.tests||[]).map(t=>t.status))));
+          console.log('::error title=DIAG2::stats='+JSON.stringify(s)+' suites='+JSON.stringify(suites)+' specs='+JSON.stringify(specs));
+          "
+
       - name: DIAG screenshot locations
         if: always()
         run: |
