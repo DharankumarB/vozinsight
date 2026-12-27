@@ -230,7 +230,6 @@ jobs:
 
       - name: Run MongoDB integration suite
         id: mongotests
-        continue-on-error: true
         # pipefail: without it `tee` reports success and the "Fail the job"
         # guard below never fires, which is how a red suite once reported green.
         run: |
@@ -252,10 +251,6 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Fail the job if any integration test failed
-        if: steps.mongotests.outcome == 'failure'
-        run: exit 1
-
   # ---------------------------------------------------------------------------
   # Client unit tests and production build.
   # ---------------------------------------------------------------------------
@@ -275,7 +270,6 @@ jobs:
 
       - name: Run client tests
         id: clienttests
-        continue-on-error: true
         run: |
           set -o pipefail
           npm run test --workspace client 2>&1 | tee /tmp/client-tests.log
@@ -293,10 +287,6 @@ jobs:
             grep -E "^ FAIL " /tmp/client-tests.log | head -20 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Fail the job if any client test failed
-        if: steps.clienttests.outcome == 'failure'
-        run: exit 1
 
       - name: Production build
         run: npm run build --workspace client
@@ -374,7 +364,6 @@ jobs:
 
       - name: Run Playwright
         id: playwright
-        continue-on-error: true
         run: |
           set -o pipefail
           npx playwright test --reporter=line,json 2>&1 | tee /tmp/e2e.log
@@ -487,10 +476,6 @@ jobs:
             tail -30 /tmp/e2e.log || echo "(no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Fail the job if any browser test failed
-        if: steps.playwright.outcome == 'failure'
-        run: exit 1
 
       - name: Upload Playwright report
         if: always()
