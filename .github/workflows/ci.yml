@@ -62,6 +62,7 @@ jobs:
       # the detail where the API can reach it.
       - name: Publish blocked-suite detail to the check run
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
