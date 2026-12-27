@@ -510,12 +510,11 @@ test.describe('VozGrid worksheet — real browser', () => {
       await expect(cell).toHaveCSS('border-bottom-style', 'solid');
       await expect(cell).toHaveCSS('border-left-style', 'solid');
       await expect(cell).toHaveCSS('border-right-style', 'solid');
-      // The weight is asserted on the inline declaration the grid writes. The
-      // computed width of a table cell is 0px whenever no border is declared
-      // (the CSS reset sets `border-width: 0`), so the declaration is the only
-      // thing that distinguishes "a 1px border" from "no border at all".
-      await expect(cell).toHaveAttribute('style', /border-top:\s*1px solid rgb\(74, 68, 85\)/);
-      // And the rendered result carries the colour the command chose.
+      // Weight and colour are asserted on the computed style, which is what is
+      // actually drawn. (The inline declaration is serialised by the CSSOM as
+      // the shorthands `border-width`/`border-style`/`border-color`, so it is
+      // not a stable thing to match on.)
+      await expect(cell).toHaveCSS('border-top-width', '1px');
       await expect(cell).toHaveCSS('border-top-color', 'rgb(74, 68, 85)');
     }
 
@@ -534,9 +533,9 @@ test.describe('VozGrid worksheet — real browser', () => {
     await panel.getByRole('button', { name: 'Border Weight', exact: true }).click();
     await page.getByRole('option', { name: 'Thick' }).click();
     for (const [rowNumber, columnIndex] of block) {
-      await expect(cellAt(rowNumber, columnIndex), 'the border weight must change').toHaveAttribute(
-        'style',
-        /border-top:\s*3px solid/,
+      await expect(cellAt(rowNumber, columnIndex), 'the border weight must change').toHaveCSS(
+        'border-top-width',
+        '3px',
         { timeout: 20_000 },
       );
     }
