@@ -104,8 +104,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # A push to a branch that also has an open PR produces two check runs
+          # with this name, so take exactly one id; a multi-line id makes the
+          # PATCH below fail and the detail silently never gets published.
           tail -c 40000 /tmp/blocked.log > /tmp/blocked-tail.txt || true
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs"             --jq '.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id')
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run found for $GITHUB_SHA; skipping publish."
+            exit 0
+          fi
           jq -Rs '{output:{title:"Blocked-suite detail", summary:.}}' /tmp/blocked-tail.txt > /tmp/payload.json
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/payload.json > /dev/null
           echo "published to check run $RUN_ID"
@@ -127,6 +135,36 @@ jobs:
             grep -E "^not ok" /tmp/server-tests.log | head -40 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The step summary above is only visible in the browser. Publish the same
+      # counts to the check run so an agent or a script can read them from the
+      # API. This runs after the blocked-suite step and carries its tail too, so
+      # the final summary is complete rather than overwritten.
+      - name: Publish server counts to the check run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run found for $GITHUB_SHA; skipping publish."
+            exit 0
+          fi
+          {
+            echo "Server suite counts (node --test, real MongoDB):"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log | sed 's/^/    /'
+            echo
+            echo "Previously blocked suites (auth, dataset, rate limit, user):"
+            grep -E "^# (tests|pass|fail|skipped)" /tmp/blocked.log | sed 's/^/    /' || true
+            echo
+            echo "Blocked-suite tail:"
+            tail -c 8000 /tmp/blocked.log | sed 's/^/    /'
+          } > /tmp/server-summary.txt
+          jq -Rs '{output:{title:"Server test counts", summary:.}}' /tmp/server-summary.txt > /tmp/server-payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/server-payload.json > /dev/null
+          echo "published counts to check run $RUN_ID"
 
       - name: Fail the job if any server test failed
         if: steps.servertests.outcome == 'failure'
