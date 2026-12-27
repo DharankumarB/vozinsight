@@ -425,11 +425,14 @@ a commit, a log or this report. No connection string, token or secret appears in
 
 | Run | Event | Commit | Result |
 | --- | --- | --- | --- |
-| [52120522066](https://github.com/DharankumarB/vozinsight/actions/runs/52120522066) | push | `baee557` | **success** — all four jobs |
-| [52120517181](https://github.com/DharankumarB/vozinsight/actions/runs/52120517181) | pull_request | `baee557` | **success** |
+| [52122150893](https://github.com/DharankumarB/vozinsight/actions/runs/52122150893) | push | `bcf463b` | **success** — all four jobs |
+| [52122156391](https://github.com/DharankumarB/vozinsight/actions/runs/52122156391) | pull_request | `bcf463b` | **success** |
 
-Jobs at `baee557`: Server tests (real MongoDB) ✔ · Client tests + build ✔ ·
+Jobs at `bcf463b`: Server tests (real MongoDB) ✔ · Client tests + build ✔ ·
 MongoDB integration (index + concurrency + deletion) ✔ · Browser E2E (Playwright) ✔.
+
+The commit after `bcf463b` is docs-only and is pushed with `[skip ci]`, so `bcf463b` is the
+last commit whose behaviour CI actually exercised.
 
 ---
 
