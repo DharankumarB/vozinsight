@@ -155,8 +155,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          JOB_ID="${{ github.job }}"
+          NAME="Server tests (real MongoDB)"
+          # A commit can carry one check run per triggering event — a push and a
+          # pull_request both run this workflow — so the name alone is ambiguous.
+          # The check run for this job is the one whose id is this job's id, and
+          # publishing to any other would put the details on a run nobody reads.
           RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
+            --jq --arg name "$NAME" --arg job "$JOB_ID" \
+            '[.check_runs[] | select(.name==$name) | select((.id|tostring)==$job) | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run matched job $JOB_ID; falling back to the newest \"$NAME\" run."
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+              --jq --arg name "$NAME" '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
+          fi
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             echo "No check run found for $GITHUB_SHA; skipping publish."
             exit 0
@@ -300,11 +312,12 @@ jobs:
   e2e:
     name: Browser E2E (Playwright)
     runs-on: ubuntu-latest
-    # `contents: write` publishes the captured screenshots back onto the branch;
-    # `checks: write` lets the failure details be written onto the check run,
-    # because job logs and artifacts are not downloadable from every environment.
+    # Nothing in this job writes to the repository: the captured screenshots are
+    # an artifact, not a commit. `checks: write` is only for the failure details,
+    # which are written onto this job's own check run because job logs and
+    # artifacts are not downloadable from every environment.
     permissions:
-      contents: write
+      contents: read
       checks: write
     services:
       mongo:
@@ -326,7 +339,7 @@ jobs:
       E2E_PASSWORD: E2eTestPassword!234
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
-      EXPECTED_E2E_TESTS: '5'
+      EXPECTED_E2E_TESTS: '7'
     steps:
       - uses: actions/checkout@v4
 
@@ -453,24 +466,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # The acceptance report shows these screenshots, and artifact downloads
-      # are not reachable from every environment, so publish them onto the
-      # branch. The step is idempotent: an identical render produces no new
-      # commit, and the message carries [skip ci] so it cannot loop.
-      - name: Publish ribbon screenshots to the branch
-        if: success() && github.event_name == 'push'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p docs/phase3.1-screenshots
-          cp ribbon-shots/*.png docs/phase3.1-screenshots/
-          git add docs/phase3.1-screenshots
-          if git diff --cached --quiet; then
-            echo "Screenshots unchanged; nothing to publish."
-            exit 0
-          fi
-          git commit -m "docs: publish Phase 3.1 ribbon screenshots [skip ci]"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+      # There is deliberately no step that commits these screenshots back onto
+      # the branch. Doing so pushed a `docs: publish ... [skip ci]` commit, and a
+      # commit that skips CI carries no check runs at all — so the moment that
+      # commit became the PR head, the pull request showed no verification for
+      # its own head commit and reported UNSTABLE. The screenshots stay an
+      # artifact; `docs/phase3.1-screenshots/` holds the copies committed with
+      # the acceptance report.
 
       - name: Summarize E2E results
         if: always()
@@ -491,8 +493,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          JOB_ID="${{ github.job }}"
+          NAME="Browser E2E (Playwright)"
+          # A commit can carry one check run per triggering event — a push and a
+          # pull_request both run this workflow — so the name alone is ambiguous.
+          # The check run for this job is the one whose id is this job's id, and
+          # publishing to any other would put the details on a run nobody reads.
           RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            --jq '[.check_runs[] | select(.name=="Browser E2E (Playwright)") | .id] | .[-1]')
+            --jq --arg name "$NAME" --arg job "$JOB_ID" \
+            '[.check_runs[] | select(.name==$name) | select((.id|tostring)==$job) | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run matched job $JOB_ID; falling back to the newest \"$NAME\" run."
+            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+              --jq --arg name "$NAME" '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
+          fi
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             echo "No check run found for $GITHUB_SHA; skipping publish."
             exit 0

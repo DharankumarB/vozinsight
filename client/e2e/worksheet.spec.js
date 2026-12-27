@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
+import { login, observe } from './helpers/ui.js';
 
 /**
  * Where ribbon screenshots are written. CI sets RIBBON_SHOT_DIR to an absolute
@@ -19,54 +20,6 @@ const SHOT_DIR = process.env.RIBBON_SHOT_DIR || path.join(process.cwd(), 'test-r
  *   - API on :5000, client on :5173
  *   - `server/scripts/seed-e2e.mjs` has created the E2E account and dataset
  */
-
-const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
-const PASSWORD = process.env.E2E_PASSWORD || 'E2eTestPassword!234';
-
-/**
- * Collects console errors, page errors and failed network requests.
- *
- * HTTP status is judged from the response, not from the browser's console text:
- * a 401 from /auth/me is the app probing for a session before login and is the
- * expected answer, while the console only reports "Failed to load resource"
- * without saying which URL failed.
- */
-function observe(page, problems) {
-  page.on('console', (message) => {
-    if (message.type() !== 'error') return;
-    // Network-level failures are covered by the response handler below, which
-    // knows the URL and status; the console text does not.
-    if (message.text().includes('Failed to load resource')) return;
-    problems.push(`console.error: ${message.text()}`);
-  });
-  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-  page.on('requestfailed', (request) => {
-    // A favicon 404 is noise, not a defect.
-    if (request.url().includes('favicon')) return;
-    const failure = request.failure();
-    const errorText = failure?.errorText || '';
-    // Navigating away aborts in-flight requests: the dashboard's `/health` and
-    // `/datasets` calls are cancelled when the test moves on to the worksheet.
-    // An aborted request is not a failed resource, and counting it made this
-    // suite fail at random — the same commit passed in one run and failed in
-    // another. Everything else is still reported, with the reason.
-    if (/ERR_ABORTED|ERRCanceled|net::ERR_ABORTED/i.test(errorText)) return;
-    problems.push(`requestfailed: ${request.method()} ${request.url()} (${errorText || 'unknown reason'})`);
-  });
-  page.on('response', (response) => {
-    const url = response.url();
-    if (url.includes('/auth/me') && response.status() === 401) return;
-    if (response.status() >= 400) problems.push(`HTTP ${response.status()}: ${url}`);
-  });
-}
-
-async function login(page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('you@company.com').fill(EMAIL);
-  await page.getByPlaceholder('Enter your password').fill(PASSWORD);
-  await page.getByRole('button', { name: /sign in|log in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
-}
 
 async function openWorksheet(page) {
   await page.goto('/');
