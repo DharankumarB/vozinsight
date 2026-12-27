@@ -1,7 +1,7 @@
 # Phase 2.2 — Real MongoDB + Browser Acceptance Report
 
 Branch `arena/403fd204-vozinsight` · commit `c45d776`
-PR: **https://github.com/DharankumarB/vozinsight/pull/6** (open, not merged)
+PR: **https://github.com/DharankumarB/vozinsight/pull/6** — **MERGED** into `main` as merge commit `8689d3a` (2026-12-27T06:13:19Z)
 
 ---
 
@@ -288,5 +288,5 @@ behaviour is documented but **not fault-injected**.
 fixed at its root cause rather than papered over with retries, and the formula
 browser test can no longer skip itself.
 
-**PR #6 is recommended for merge.** It is not merged, and Phase 3 has not been
-started.
+**PR #6 is merged** into `main` as merge commit `8689d3a`, so both Phase 2.2
+objectives are accepted and closed. Phase 3 has not been started.
