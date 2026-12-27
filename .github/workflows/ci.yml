@@ -336,6 +336,12 @@ jobs:
       # Screenshots of the real rendered ribbon, one per tab, taken by the
       # Playwright test. The count check makes a silently missing screenshot a
       # job failure rather than an empty artifact.
+      - name: DIAG screenshot locations
+        if: always()
+        run: |
+          paths=$(find "$GITHUB_WORKSPACE" -name '*.png' -newermt '-45 minutes' 2>/dev/null | head -20 | tr '\n' ' ')
+          echo "::error title=DIAG::cwd=$(pwd) env=${RIBBON_SHOT_DIR:-UNSET} count=$(find "$GITHUB_WORKSPACE" -name '*.png' -newermt '-45 minutes' 2>/dev/null | wc -l) paths=${paths}"
+
       - name: Verify ribbon screenshots were captured
         if: always()
         run: |
