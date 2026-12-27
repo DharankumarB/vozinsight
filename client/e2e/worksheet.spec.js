@@ -68,6 +68,25 @@ async function login(page) {
   await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
 }
 
+/** TEMPORARY diagnostic: dumps a cell's inline and computed style to the log. */
+async function dumpCell(page, label, cell) {
+  const inline = await cell.getAttribute('style');
+  const computed = await cell.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      borderTop: s.borderTop,
+      borderTopWidth: s.borderTopWidth,
+      borderTopStyle: s.borderTopStyle,
+      borderBottomStyle: s.borderBottomStyle,
+      borderLeftStyle: s.borderLeftStyle,
+      background: s.backgroundColor,
+      fontWeight: s.fontWeight,
+    };
+  });
+  const notice = await page.locator('.spreadsheet-notice, [role="alert"]').allInnerTexts();
+  console.log(`DIAG ${label} inline=${JSON.stringify(inline)} computed=${JSON.stringify(computed)} notices=${JSON.stringify(notice)}`);
+}
+
 async function openWorksheet(page) {
   await page.goto('/');
   // The dashboard renders each dataset as a card; the card's only link is
@@ -422,7 +441,10 @@ test.describe('VozGrid worksheet — real browser', () => {
     await page.screenshot({ path: path.join(SHOT_DIR, 'formatting.png'), fullPage: false });
 
     // --- 6. Undo restores the previous style -------------------------------
+    await dumpCell(page, 'before-undo', cell());
     await page.getByRole('button', { name: /Undo/ }).click();
+    await page.waitForTimeout(3000);
+    await dumpCell(page, 'after-undo', cell());
     await expect(cell(), 'undo must clear the fill again').not.toHaveCSS('background-color', 'rgb(42, 27, 77)', {
       timeout: 20_000,
     });
@@ -504,6 +526,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     await page.getByRole('option', { name: 'All Borders' }).click();
     for (const [rowNumber, columnIndex] of block) {
       const cell = cellAt(rowNumber, columnIndex);
+      await dumpCell(page, `after-all-borders ${rowNumber}/${columnIndex}`, cell);
       await expect(cell, `cell ${rowNumber}/${columnIndex} must get a top border`).toHaveCSS('border-top-style', 'solid', {
         timeout: 20_000,
       });
