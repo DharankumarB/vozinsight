@@ -1,4 +1,12 @@
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
+
+/**
+ * Where ribbon screenshots are written. CI sets RIBBON_SHOT_DIR to an absolute
+ * path so the upload step does not depend on the test process's working
+ * directory; locally it falls back to test-results/ribbon.
+ */
+const SHOT_DIR = process.env.RIBBON_SHOT_DIR || path.join(process.cwd(), 'test-results', 'ribbon');
 
 /**
  * Real-browser acceptance for the VozGrid worksheet.
@@ -15,19 +23,40 @@ import { test, expect } from '@playwright/test';
 const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
 const PASSWORD = process.env.E2E_PASSWORD || 'E2eTestPassword!234';
 
-/** Collects console errors, page errors and failed network requests. */
+/**
+ * Collects console errors, page errors and failed network requests.
+ *
+ * HTTP status is judged from the response, not from the browser's console text:
+ * a 401 from /auth/me is the app probing for a session before login and is the
+ * expected answer, while the console only reports "Failed to load resource"
+ * without saying which URL failed.
+ */
 function observe(page, problems) {
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
+    if (message.type() !== 'error') return;
+    // Network-level failures are covered by the response handler below, which
+    // knows the URL and status; the console text does not.
+    if (message.text().includes('Failed to load resource')) return;
+    problems.push(`console.error: ${message.text()}`);
   });
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
   page.on('requestfailed', (request) => {
     // A favicon 404 is noise, not a defect.
     if (request.url().includes('favicon')) return;
-    problems.push(`requestfailed: ${request.method()} ${request.url()}`);
+    const failure = request.failure();
+    const errorText = failure?.errorText || '';
+    // Navigating away aborts in-flight requests: the dashboard's `/health` and
+    // `/datasets` calls are cancelled when the test moves on to the worksheet.
+    // An aborted request is not a failed resource, and counting it made this
+    // suite fail at random — the same commit passed in one run and failed in
+    // another. Everything else is still reported, with the reason.
+    if (/ERR_ABORTED|ERRCanceled|net::ERR_ABORTED/i.test(errorText)) return;
+    problems.push(`requestfailed: ${request.method()} ${request.url()} (${errorText || 'unknown reason'})`);
   });
   page.on('response', (response) => {
-    if (response.status() >= 500) problems.push(`HTTP ${response.status()}: ${response.url()}`);
+    const url = response.url();
+    if (url.includes('/auth/me') && response.status() === 401) return;
+    if (response.status() >= 400) problems.push(`HTTP ${response.status()}: ${url}`);
   });
 }
 
@@ -41,13 +70,18 @@ async function login(page) {
 
 async function openWorksheet(page) {
   await page.goto('/');
-  const datasetLink = page.getByRole('link', { name: /E2E Policies/ }).first();
-  await datasetLink.waitFor({ timeout: 30_000 });
-  await datasetLink.click();
-  // The dataset profile offers a VozGrid entry point.
-  const gridLink = page.getByRole('link', { name: /VozGrid|Spreadsheet|Open grid/i }).first();
-  await gridLink.waitFor({ timeout: 30_000 });
-  await gridLink.click();
+  // The dashboard renders each dataset as a card; the card's only link is
+  // "View profile", and the dataset name is a heading inside the card.
+  const card = page.locator('.dataset-item').filter({ hasText: 'E2E Policies' });
+  await card.waitFor({ timeout: 30_000 });
+  await expect(card.getByRole('heading', { name: 'E2E Policies' })).toBeVisible();
+  const profileHref = await card.getByRole('link', { name: 'View profile' }).getAttribute('href');
+  const datasetId = String(profileHref || '').split('/').filter(Boolean).pop();
+  expect(datasetId, 'the dataset card must link to its profile').toBeTruthy();
+  // The profile page only exposes the VozGrid link once the dataset has been
+  // profiled, and the seed deliberately does not profile it. The worksheet
+  // route itself needs no profile, so navigate to it directly.
+  await page.goto(`/datasets/${datasetId}/spreadsheet`);
   await page.getByRole('grid').waitFor({ timeout: 30_000 });
 }
 
@@ -84,12 +118,13 @@ test.describe('VozGrid worksheet — real browser', () => {
     await page.locator('.sheet-filter-chip').first().click();
     await expect(page.locator('.sheet-filter-chip')).toHaveCount(1);
 
-    // Restore the second filter by applying it again.
-    await page.getByRole('button', { name: 'Filter Premium' }).click();
-    const premiumMenu2 = page.getByRole('dialog', { name: 'Filter Premium' });
-    await premiumMenu2.locator('select').first().selectOption('greaterThan');
-    await premiumMenu2.getByRole('spinbutton').fill('3000');
-    await premiumMenu2.getByRole('button', { name: 'Apply' }).click();
+    // The chip that was removed was the City condition (conditions keep their
+    // order), so restoring the count means re-applying City, not Premium.
+    await page.getByRole('button', { name: 'Filter City' }).click();
+    const cityMenu2 = page.getByRole('dialog', { name: 'Filter City' });
+    await cityMenu2.locator('select').first().selectOption('equals');
+    await cityMenu2.getByRole('textbox').fill('Chennai');
+    await cityMenu2.getByRole('button', { name: 'Apply' }).click();
     await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
 
     // --- 4. Sort descending from the filter menu --------------------------
@@ -143,38 +178,273 @@ test.describe('VozGrid worksheet — real browser', () => {
     await openWorksheet(page);
 
     // --- 1. The real formula editing control -------------------------------
-    const formulaBar = page.getByLabel('Formula bar');
+    const formulaBar = page.getByLabel('Formula bar', { exact: true });
     await expect(formulaBar, 'the formula bar must exist on the worksheet').toBeVisible();
 
-    const cellAt = (index) => page.getByRole('gridcell').nth(index).locator('.sheet-cell-value');
+    // Cells are driven by the address the worksheet itself reports, not by a
+    // guess about DOM order: the grid virtualises its rows, so the rendered row
+    // order and the row index behind a click can differ. The address span is
+    // the single source of truth, and a row is located by the same number.
+    const addressOf = async () => (await page.locator('.sheet-formula-address').innerText()).trim();
+    const cellAtAddress = (address, columnIndex = 0) => {
+      const rowNumber = address.replace(/^[A-Z]+/, '');
+      return page
+        .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+        .locator('td.sheet-cell')
+        .nth(columnIndex);
+    };
+
+    await page.locator('tr.sheet-row').first().locator('td.sheet-cell').first().click();
+    const addressA = await addressOf();
+    expect(addressA, 'a cell must be selected').toMatch(/^[A-Z]+\d+$/);
 
     // --- 2. Enter a formula and commit it ----------------------------------
-    await page.getByRole('gridcell').nth(0).click();
     await formulaBar.fill('=2+3');
     await formulaBar.press('Enter');
     // The browser must not compute this: the result comes back from the server.
-    await expect(cellAt(0), 'the first cell must show the calculated result').toHaveText('5', { timeout: 20_000 });
+    await expect(cellAtAddress(addressA).locator('.sheet-cell-value'), `${addressA} must show the calculated result`).toHaveText('5', {
+      timeout: 20_000,
+    });
 
     // --- 3. A second cell depends on the first -----------------------------
-    await page.getByRole('gridcell').nth(1).click();
-    await formulaBar.fill('=A1*2');
+    const rowOf = page.locator(
+      `tr.sheet-row:has(.sheet-row-header span:text-is("${addressA.replace(/^[A-Z]+/, '')}"))`,
+    );
+    await rowOf.locator('td.sheet-cell').nth(1).click();
+    const addressB = await addressOf();
+    await formulaBar.fill(`=${addressA}*2`);
     await formulaBar.press('Enter');
-    await expect(cellAt(1), 'the dependent cell must show A1*2').toHaveText('10', { timeout: 20_000 });
+    await expect(cellAtAddress(addressB, 1).locator('.sheet-cell-value'), 'the dependent cell must show the precedent doubled').toHaveText('10', {
+      timeout: 20_000,
+    });
 
     // --- 4. Reload: both formulas and both results must persist ------------
     await page.reload();
     await page.getByRole('grid').waitFor({ timeout: 30_000 });
-    await expect(cellAt(0), 'the formula must survive a reload').toHaveText('5', { timeout: 20_000 });
-    await expect(cellAt(1), 'the dependent formula must survive a reload').toHaveText('10', { timeout: 20_000 });
+    await rowOf.locator('td.sheet-cell').nth(0).click();
+    expect(await addressOf(), 'the same cell must still be selected after reload').toBe(addressA);
+    await expect(cellAtAddress(addressA).locator('.sheet-cell-value'), 'the formula must survive a reload').toHaveText('5', { timeout: 20_000 });
+    await expect(cellAtAddress(addressB, 1).locator('.sheet-cell-value'), 'the dependent formula must survive a reload').toHaveText('10', { timeout: 20_000 });
 
     // --- 5. Editing the dependency must recalculate the dependent cell ------
-    await page.getByRole('gridcell').nth(0).click();
+    await rowOf.locator('td.sheet-cell').nth(0).click();
     await formulaBar.fill('=2+4');
     await formulaBar.press('Enter');
-    await expect(cellAt(0), 'the edited cell must recalculate').toHaveText('6', { timeout: 20_000 });
-    await expect(cellAt(1), 'the dependent cell must follow its precedent').toHaveText('12', { timeout: 20_000 });
+    await expect(cellAtAddress(addressA).locator('.sheet-cell-value'), 'the edited cell must recalculate').toHaveText('6', { timeout: 20_000 });
+    await expect(cellAtAddress(addressB, 1).locator('.sheet-cell-value'), 'the dependent cell must follow its precedent').toHaveText('12', { timeout: 20_000 });
 
     // --- 6. No console errors or failed requests ---------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+
+  /**
+   * Ribbon architecture: tab navigation, group layout, honest disabled states,
+   * and proof that switching tabs leaves the worksheet untouched.
+   *
+   * Screenshots of every tab are written to test-results/ribbon/ so the
+   * acceptance report can show the real rendered interface.
+   */
+  test('switches ribbon tabs without disturbing the worksheet', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    const ribbonTabs = page.getByRole('tablist', { name: 'VozGrid ribbon' });
+    await expect(ribbonTabs).toBeVisible();
+
+    // --- 1. All seven tabs are present, Home active ------------------------
+    const expectedTabs = ['Home', 'Insert', 'Page Layout', 'Formulas', 'Data', 'Review', 'View'];
+    await expect(ribbonTabs.getByRole('tab')).toHaveCount(7);
+    for (const name of expectedTabs) {
+      await expect(ribbonTabs.getByRole('tab', { name, exact: true })).toBeVisible();
+    }
+    await expect(ribbonTabs.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    // --- 2. Home shows its command groups ----------------------------------
+    const panel = page.getByRole('tabpanel');
+    for (const group of ['Clipboard', 'Font', 'Alignment', 'Number', 'Styles', 'Editing']) {
+      await expect(panel.getByRole('group', { name: group, exact: true })).toBeVisible();
+    }
+
+    // --- 3. Unbuilt commands are disabled, working ones are not ------------
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Format Painter', exact: true })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Find', exact: true })).toBeEnabled();
+
+    // --- 4. Every tab renders its own groups and leaves the grid intact -----
+    const groupsByTab = {
+      Insert: ['Tables', 'Charts', 'PivotTables', 'Illustrations', 'Links'],
+      'Page Layout': ['Page Setup', 'Sheet Options', 'Print'],
+      Formulas: ['Function Library', 'Calculation', 'Formula Auditing'],
+      Data: ['Sort & Filter', 'Queries', 'Data Tools'],
+      Review: ['Notes', 'Protect', 'Changes'],
+      View: ['Workbook Views', 'Show', 'Freeze', 'Zoom'],
+    };
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'home.png'), fullPage: false });
+
+    for (const [tabName, groups] of Object.entries(groupsByTab)) {
+      await ribbonTabs.getByRole('tab', { name: tabName, exact: true }).click();
+      await expect(ribbonTabs.getByRole('tab', { name: tabName, exact: true })).toHaveAttribute('aria-selected', 'true');
+      for (const group of groups) {
+        await expect(panel.getByRole('group', { name: group, exact: true })).toBeVisible();
+      }
+      // The worksheet must survive every switch: same grid, same loaded rows.
+      await expect(page.getByRole('grid')).toBeVisible();
+      await expect(page.locator('.sheet-cell-value').first()).toBeVisible();
+      const slug = tabName.toLowerCase().replace(/\s+/g, '-');
+      await page.screenshot({ path: path.join(SHOT_DIR, `${slug}.png`), fullPage: false });
+    }
+
+    // --- 4b. Responsive layouts, captured from the real rendered interface ---
+    // The ribbon must collapse to compact command widths and dropdowns on
+    // tablet and phone widths without the worksheet becoming unusable.
+    const desktopViewport = page.viewportSize();
+    await page.setViewportSize({ width: 820, height: 900 });
+    await ribbonTabs.getByRole('tab', { name: 'Home', exact: true }).click();
+    await expect(page.getByRole('grid')).toBeVisible();
+    await page.screenshot({ path: path.join(SHOT_DIR, 'tablet-home.png') });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ribbonTabs.getByRole('tab', { name: 'View', exact: true }).click();
+    await expect(page.getByRole('grid')).toBeVisible();
+    await expect(ribbonTabs.getByRole('tab')).toHaveCount(7);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mobile-view.png') });
+
+    await page.setViewportSize(desktopViewport);
+    await ribbonTabs.getByRole('tab', { name: 'Home', exact: true }).click();
+
+    // --- 5. A working command drives real worksheet behaviour ---------------
+    await ribbonTabs.getByRole('tab', { name: 'Data', exact: true }).click();
+    await panel.getByRole('button', { name: 'Sort Ascending', exact: true }).click();
+    await expect(page.locator('.sheet-col-sort')).toBeVisible({ timeout: 20_000 });
+
+    await panel.getByRole('button', { name: 'Clear Filters', exact: true }).click();
+    await expect(page.locator('.sheet-col-sort')).toHaveCount(0, { timeout: 20_000 });
+
+    // --- 6. Keyboard navigation across tabs ---------------------------------
+    await ribbonTabs.getByRole('tab', { name: 'Home', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(ribbonTabs.getByRole('tab', { name: 'Insert', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('End');
+    await expect(ribbonTabs.getByRole('tab', { name: 'View', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    // --- 7. The worksheet is still fully usable ------------------------------
+    await expect(page.getByRole('grid')).toBeVisible();
+    await expect(page.locator('.sheet-cell-value').first()).toBeVisible();
+    await expect(page.getByLabel('Formula bar', { exact: true })).toBeVisible();
+
+    // --- 8. No console errors or failed requests ----------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+
+  /**
+   * Font formatting, cell fill, persistence and undo.
+   *
+   * Every assertion observes the rendered inline style or the bytes written by
+   * the API: nothing is stubbed, and the cell is located by the address the
+   * worksheet itself reports.
+   */
+  test('formats cells, survives a reload, and undoes the change', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    const panel = page.getByRole('tabpanel');
+    const ribbonTabs = page.getByRole('tablist', { name: 'VozGrid ribbon' });
+    await expect(ribbonTabs.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    const addressOf = async () => (await page.locator('.sheet-formula-address').innerText()).trim();
+    const cellAtAddress = (address, columnIndex = 0) => {
+      const rowNumber = address.replace(/^[A-Z]+/, '');
+      return page
+        .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+        .locator('td.sheet-cell')
+        .nth(columnIndex);
+    };
+
+    // --- 1. Select the first cell ------------------------------------------
+    await page.locator('tr.sheet-row').first().locator('td.sheet-cell').first().click();
+    const address = await addressOf();
+    expect(address, 'a cell must be selected').toMatch(/^[A-Z]+\d+$/);
+    const cell = () => cellAtAddress(address);
+    // Formatting is presentation: the stored value must be untouched by every
+    // step below, so it is captured before any of them run.
+    const valueBefore = await cell().locator('.sheet-cell-value').innerText();
+
+    // --- 2. Bold from the ribbon -------------------------------------------
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'Bold', exact: true }).click();
+    await expect(cell(), 'the cell must render bold').toHaveCSS('font-weight', '700', { timeout: 20_000 });
+
+    // The ribbon must reflect the state it just wrote.
+    await expect(panel.getByRole('button', { name: 'Bold', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    // --- 3. Font colour from the picker ------------------------------------
+    await panel.getByRole('button', { name: 'Font Colour', exact: true }).click();
+    const fontPicker = page.getByRole('dialog', { name: 'Font Colour picker' });
+    await expect(fontPicker).toBeVisible();
+    await fontPicker.getByRole('button', { name: 'Gold' }).click();
+    await expect(cell(), 'the cell must render the chosen font colour').toHaveCSS('color', 'rgb(232, 182, 76)', {
+      timeout: 20_000,
+    });
+
+    // --- 4. Cell fill -------------------------------------------------------
+    await panel.getByRole('button', { name: 'Fill Colour', exact: true }).click();
+    const fillPicker = page.getByRole('dialog', { name: 'Fill Colour picker' });
+    await expect(fillPicker).toBeVisible();
+    await fillPicker.getByRole('button', { name: 'Deep violet' }).click();
+    await expect(cell(), 'the cell must render the chosen fill').toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+
+    // --- 5. Formatting must not change the stored value --------------------
+    expect(valueBefore, 'a cell must have a value to protect').toBeTruthy();
+    await expect(cell().locator('.sheet-cell-value'), 'formatting must not rewrite the stored value').toHaveText(
+      valueBefore,
+    );
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'formatting.png'), fullPage: false });
+
+    // --- 6. Undo restores the previous style -------------------------------
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect(cell(), 'undo must clear the fill again').not.toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+    // Bold and the font colour survive: undo only reverts the fill.
+    await expect(cell()).toHaveCSS('font-weight', '700');
+
+    // --- 7. Redo re-applies the fill ---------------------------------------
+    await page.getByRole('button', { name: /Redo/ }).click();
+    await expect(cell(), 'redo must restore the fill').toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+
+    // --- 8. Reload: formatting is stored beside the row, not in the value --
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+    await expect(cell(), 'formatting must survive a reload').toHaveCSS('font-weight', '700', { timeout: 20_000 });
+    await expect(cell(), 'the fill must survive a reload').toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+    await expect(cell(), 'the font colour must survive a reload').toHaveCSS('color', 'rgb(232, 182, 76)', {
+      timeout: 20_000,
+    });
+
+    // --- 9. Reset formatting clears it -------------------------------------
+    await cell().click();
+    await panel.getByRole('button', { name: 'Default', exact: true }).click();
+    await expect(cell(), 'reset must clear the fill').not.toHaveCSS('background-color', 'rgb(42, 27, 77)', {
+      timeout: 20_000,
+    });
+    await expect(cell(), 'reset must clear bold').not.toHaveCSS('font-weight', '700', { timeout: 20_000 });
+
+    // --- 10. No console errors or failed requests --------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
   });
 });

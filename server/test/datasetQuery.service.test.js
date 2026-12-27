@@ -238,3 +238,36 @@ test('handles a large dataset without downloading it into the browser', async ()
     restore();
   }
 });
+
+test('the unfiltered row payload keeps stored formulas', async () => {
+  const restore = installFakeModels(dataset, rows);
+  try {
+    const projections = [];
+    const originalFind = DatasetRow.find;
+    DatasetRow.find = (filter = {}) => {
+      const chain = originalFind(filter);
+      const select = chain.select.bind(chain);
+      chain.select = (projection) => {
+        projections.push(projection);
+        return select(projection);
+      };
+      return chain;
+    };
+
+    const context = await contextFor();
+    const result = await queryDatasetRowsPage({ context, spec: spec('', context.columnTypes), page: 1, limit: 2 });
+
+    // The row payload must carry the stored formulas. The browser keeps them
+    // beside the raw value so it can show the formula badge and the calculated
+    // result; a projection that omits them makes toRowPayload default to {} and
+    // the recalculation refresh then wipes every formula in the client's view,
+    // leaving formula cells showing their raw text instead of the result.
+    assert.equal(result.rows.length, 2);
+    assert.ok(
+      projections.some((projection) => String(projection).split(/\s+/).includes('formulas')),
+      `expected a projection containing "formulas", got ${JSON.stringify(projections)}`,
+    );
+  } finally {
+    restore();
+  }
+});

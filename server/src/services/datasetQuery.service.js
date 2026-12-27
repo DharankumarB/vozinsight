@@ -111,7 +111,7 @@ export async function resolveSheetFilter({ ownerId, datasetId, sheetId = null })
 
 function rowCursor(context) {
   return DatasetRow.find({ datasetId: context.dataset._id, ...context.sheetFilter })
-    .select('rowIndex rowData formulas')
+    .select('rowIndex rowData formulas formatting')
     .sort({ rowIndex: 1, _id: 1 })
     .lean()
     .cursor({ batchSize: 500 });
@@ -190,7 +190,7 @@ async function collectRowRefs({ context, spec, search = '', sort = [] }) {
 async function fetchRowsByIds(ids) {
   if (ids.length === 0) return new Map();
   const documents = await DatasetRow.find({ _id: { $in: ids } })
-    .select('rowIndex rowData formulas')
+    .select('rowIndex rowData formulas formatting')
     .lean();
   return new Map(documents.map((document) => [document._id.toString(), document]));
 }
@@ -203,6 +203,9 @@ function toRowPayload(document, datasetId) {
     rowIndex: document.rowIndex,
     rowData: document.rowData || {},
     formulas: document.formulas || {},
+    // Cell formatting is presentation and travels with the row so the grid and
+    // the XLSX writer can render it. CSV never looks at it.
+    formatting: document.formatting || {},
   };
 }
 
@@ -317,7 +320,12 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
   if (!hasConditions && sort.length === 0) {
     const [documents, total] = await Promise.all([
       DatasetRow.find({ datasetId: dataset._id, ...context.sheetFilter })
-        .select('rowIndex rowData')
+        // `formulas` is part of the row payload: the browser keeps the stored
+        // formula beside the raw value so it can show the formula badge and the
+        // calculated result. Leaving it out of this projection made the payload
+        // default it to {}, so the unfiltered path silently dropped every
+        // formula after a recalculation while the filtered path kept it.
+        .select('rowIndex rowData formulas formatting')
         .sort({ rowIndex: 1, _id: 1 })
         .skip(offset)
         .limit(limit)
@@ -406,7 +414,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
     datasetId: context.dataset._id,
     ...context.sheetFilter,
   })
-    .select('rowIndex rowData formulas')
+    .select('rowIndex rowData formulas formatting')
     .sort({ rowIndex: 1, _id: 1 })
     .lean();
   return documents.map((document) => {
@@ -420,6 +428,7 @@ export async function getRowsByIds({ context, ids = [], columns = null }) {
       rowIndex: document.rowIndex,
       rowData,
       formulas: document.formulas || {},
+      formatting: document.formatting || {},
     };
   });
 }

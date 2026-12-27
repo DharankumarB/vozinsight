@@ -35,6 +35,11 @@ export async function updateSheetCells(datasetId, sheetId, updates) {
   return data;
 }
 
+export async function updateSheetFormatting(datasetId, sheetId, updates) {
+  const { data } = await api.patch(`/datasets/${datasetId}/sheets/${sheetId}/formatting`, { updates }, { timeout: 60000 });
+  return data;
+}
+
 /** Saved filter/sort views. Every call is scoped to one worksheet by the server. */
 export async function listFilterViews(datasetId, sheetId) {
   const { data } = await api.get(`/datasets/${datasetId}/sheets/${sheetId}/views`, { timeout: 30000 });

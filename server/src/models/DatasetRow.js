@@ -22,6 +22,18 @@ const datasetRowSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: {},
   },
+  // Cell formatting keyed by column name, e.g.
+  // { Premium: { bold: true, fillColor: "#1f6feb" } }.
+  //
+  // Presentation, not data: it is kept beside `formulas` rather than inside
+  // `rowData` so a style can never overwrite or be mistaken for an imported
+  // value. Keyed by the row's own `_id` plus the column name, both of which are
+  // stable, so sorting, filtering and pagination — which only change which rows
+  // are returned — cannot detach a style from its cell. See cellFormat.js.
+  formatting: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {},
+  },
   sheetId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'DatasetSheet',

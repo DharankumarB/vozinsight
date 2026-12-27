@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { after, before, describe, it } from 'node:test';
+import Dataset from '../src/models/Dataset.js';
+import DatasetRow from '../src/models/DatasetRow.js';
+import DatasetSheet from '../src/models/DatasetSheet.js';
+import { loadQueryContext, queryDatasetRowsPage } from '../src/services/datasetQuery.service.js';
+import { parseFilterSpec, validateFilterSpecForDataset } from '../src/services/filterEngine.js';
+import { updateSheetFormatting } from '../src/services/sheet.service.js';
+
+/**
+ * Real-MongoDB formatting suite.
+ *
+ * Formatting is keyed by the row's own `_id` plus the column name, and the point
+ * of this suite is to prove that survives everything that reorders rows — a sort,
+ * a filter, a page — because an in-memory stand-in would happily pass that test
+ * while a real query layer reorders documents underneath it.
+ *
+ * Connects to `MONGODB_TEST_URI` (CI provides a pinned `mongo` service). When the
+ * variable is absent the suite reports SKIPPED rather than pretending to have
+ * verified anything; when `CI=true` and it is still absent, connecting fails, so
+ * a misconfigured pipeline cannot silently go green.
+ */
+const URI = process.env.MONGODB_TEST_URI;
+const REQUIRED = process.env.CI === 'true';
+
+const OWNER_A = new mongoose.Types.ObjectId();
+const OWNER_B = new mongoose.Types.ObjectId();
+const DATASET_A = new mongoose.Types.ObjectId();
+const DATASET_B = new mongoose.Types.ObjectId();
+const SHEET_A = new mongoose.Types.ObjectId();
+const SHEET_B = new mongoose.Types.ObjectId();
+
+let connected = false;
+
+async function connect() {
+  if (!URI) {
+    if (REQUIRED) throw new Error('MONGODB_TEST_URI is required when CI=true');
+    return false;
+  }
+  await mongoose.connect(URI, { serverSelectionTimeoutMS: 15000 });
+  connected = true;
+  return true;
+}
+
+async function seed() {
+  await mongoose.connection.dropDatabase();
+  await Dataset.insertMany([
+    { _id: DATASET_A, ownerId: OWNER_A, name: 'A data', originalFileName: 'a.csv', columns: ['City', 'Premium'], rowCount: 6, columnMetadata: [] },
+    { _id: DATASET_B, ownerId: OWNER_B, name: 'B data', originalFileName: 'b.csv', columns: ['City', 'Premium'], rowCount: 2, columnMetadata: [] },
+  ]);
+  await DatasetSheet.insertMany([
+    { _id: SHEET_A, datasetId: DATASET_A, ownerId: OWNER_A, name: 'Sheet1', position: 0, columns: ['City', 'Premium'], rowCount: 6, isDefault: true },
+    { _id: SHEET_B, datasetId: DATASET_B, ownerId: OWNER_B, name: 'Sheet1', position: 0, columns: ['City', 'Premium'], rowCount: 2, isDefault: true },
+  ]);
+  await DatasetRow.insertMany([
+    {
+      datasetId: DATASET_A,
+      sheetId: null,
+      rowIndex: 0,
+      rowData: { City: 'Chennai', Premium: 1000 },
+      // A real formula sits beside the style: the point is that formatting a
+      // cell cannot disturb it. (Mongoose drops empty Mixed objects on write, so
+      // an empty object here would simply not be stored.)
+      formulas: { Premium: '=500*2' },
+      formatting: {},
+    },
+    { datasetId: DATASET_A, sheetId: null, rowIndex: 1, rowData: { City: 'Delhi', Premium: 2000 }, formulas: {}, formatting: {} },
+    { datasetId: DATASET_A, sheetId: null, rowIndex: 2, rowData: { City: 'Mumbai', Premium: 3000 }, formulas: {}, formatting: {} },
+    { datasetId: DATASET_A, sheetId: null, rowIndex: 3, rowData: { City: 'Kolkata', Premium: 4000 }, formulas: {}, formatting: {} },
+    { datasetId: DATASET_A, sheetId: null, rowIndex: 4, rowData: { City: 'Pune', Premium: 5000 }, formulas: {}, formatting: {} },
+    { datasetId: DATASET_A, sheetId: null, rowIndex: 5, rowData: { City: 'Jaipur', Premium: 6000 }, formulas: {}, formatting: {} },
+    { datasetId: DATASET_B, sheetId: null, rowIndex: 0, rowData: { City: 'Bhopal', Premium: 7000 }, formulas: {}, formatting: {} },
+    { datasetId: DATASET_B, sheetId: null, rowIndex: 1, rowData: { City: 'Indore', Premium: 8000 }, formulas: {}, formatting: {} },
+  ]);
+}
+
+async function rowIdFor(city, datasetId = DATASET_A) {
+  const row = await DatasetRow.findOne({ datasetId, 'rowData.City': city }).lean();
+  assert.ok(row, `expected a seeded row for ${city}`);
+  return String(row._id);
+}
+
+function spec(raw, columnTypes) {
+  return validateFilterSpecForDataset(parseFilterSpec(raw), columnTypes);
+}
+
+async function contextFor(owner = OWNER_A) {
+  return loadQueryContext({ ownerId: owner, datasetId: DATASET_A.toString() });
+}
+
+before(async () => {
+  if (!(await connect())) return;
+  await seed();
+});
+
+after(async () => {
+  if (connected) await mongoose.disconnect();
+});
+
+describe('cell formatting against real MongoDB', () => {
+  it('persists a style across separate reads', { skip: !URI }, async () => {
+    const id = await rowIdFor('Chennai');
+    await updateSheetFormatting({
+      ownerId: OWNER_A,
+      datasetId: DATASET_A,
+      sheetId: SHEET_A,
+      updates: [{ rowId: id, column: 'Premium', style: { bold: true, fillColor: '#123456' } }],
+    });
+
+    const stored = await DatasetRow.findById(id).lean();
+    assert.deepEqual(stored.formatting.Premium, { bold: true, fillColor: '#123456' });
+    // The value and the formula are untouched: formatting never overwrites data.
+    assert.equal(stored.rowData.Premium, 1000);
+    assert.deepEqual(stored.formulas, { Premium: '=500*2' });
+  });
+
+  it('keeps a style on the right row after a sort', { skip: !URI }, async () => {
+    const id = await rowIdFor('Jaipur');
+    await updateSheetFormatting({
+      ownerId: OWNER_A,
+      datasetId: DATASET_A,
+      sheetId: SHEET_A,
+      updates: [{ rowId: id, column: 'City', style: { italic: true } }],
+    });
+
+    const context = await contextFor();
+    const sorted = await queryDatasetRowsPage({
+      context,
+      spec: spec('', context.columnTypes),
+      sort: [{ column: 'Premium', direction: 'desc' }],
+      page: 1,
+      limit: 200,
+    });
+    const first = sorted.rows[0];
+    assert.equal(first.rowData.City, 'Jaipur');
+    assert.equal(first.id, id);
+    assert.deepEqual(first.formatting.City, { italic: true });
+
+    // A row that was never given a City style must not inherit one.
+    const other = sorted.rows.find((row) => row.rowData.City !== 'Jaipur');
+    assert.equal(other.formatting?.City, undefined);
+  });
+
+  it('keeps a style on the right row through filtering', { skip: !URI }, async () => {
+    const id = await rowIdFor('Mumbai');
+    await updateSheetFormatting({
+      ownerId: OWNER_A,
+      datasetId: DATASET_A,
+      sheetId: SHEET_A,
+      updates: [{ rowId: id, column: 'Premium', style: { underline: true } }],
+    });
+
+    const context = await contextFor();
+    const filtered = await queryDatasetRowsPage({
+      context,
+      spec: spec(JSON.stringify({ logic: 'and', conditions: [{ column: 'City', operator: 'equals', value: 'Mumbai' }] }), context.columnTypes),
+      sort: [],
+      page: 1,
+      limit: 200,
+    });
+    assert.equal(filtered.rows.length, 1);
+    assert.equal(filtered.rows[0].id, id);
+    assert.deepEqual(filtered.rows[0].formatting.Premium, { underline: true });
+  });
+
+  it('keeps a style on the right row across pages', { skip: !URI }, async () => {
+    const id = await rowIdFor('Kolkata');
+    await updateSheetFormatting({
+      ownerId: OWNER_A,
+      datasetId: DATASET_A,
+      sheetId: SHEET_A,
+      updates: [{ rowId: id, column: 'City', style: { fontSize: 18 } }],
+    });
+
+    const context = await contextFor();
+    const page1 = await queryDatasetRowsPage({ context, spec: spec('', context.columnTypes), sort: [], page: 1, limit: 2 });
+    assert.equal(page1.rows.length, 2);
+    assert.equal(page1.rows.some((row) => row.id === id), false);
+
+    const page2 = await queryDatasetRowsPage({ context, spec: spec('', context.columnTypes), sort: [], page: 2, limit: 2 });
+    const found = page2.rows.find((row) => row.id === id);
+    assert.ok(found, 'the formatted row must appear on the page it belongs to');
+    assert.deepEqual(found.formatting.City, { fontSize: 18 });
+  });
+
+  it('refuses to format another owner\'s worksheet', { skip: !URI }, async () => {
+    const id = await rowIdFor('Pune');
+    await assert.rejects(
+      () => updateSheetFormatting({
+        ownerId: OWNER_B,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'City', style: { bold: true } }],
+      }),
+      (error) => {
+        assert.equal(error.statusCode, 404);
+        return true;
+      },
+    );
+    const stored = await DatasetRow.findById(id).lean();
+    assert.deepEqual(stored.formatting || {}, {});
+  });
+
+  it('refuses a row that belongs to another dataset', { skip: !URI }, async () => {
+    const foreign = await DatasetRow.findOne({ datasetId: DATASET_B }).lean();
+    await assert.rejects(
+      () => updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: String(foreign._id), column: 'City', style: { bold: true } }],
+      }),
+      /Row not found in this sheet/,
+    );
+  });
+
+  it('rejects invalid style values without writing anything', { skip: !URI }, async () => {
+    const id = await rowIdFor('Indore', DATASET_B);
+    await assert.rejects(
+      () => updateSheetFormatting({
+        ownerId: OWNER_B,
+        datasetId: DATASET_B,
+        sheetId: SHEET_B,
+        updates: [{ rowId: id, column: 'City', style: { fontSize: 9999 } }],
+      }),
+      /Font size must be/,
+    );
+    const stored = await DatasetRow.findById(id).lean();
+    assert.deepEqual(stored.formatting || {}, {});
+  });
+
+  it('does not lose a concurrent write to a different cell of the same row', { skip: !URI }, async () => {
+    const id = await rowIdFor('Bhopal', DATASET_B);
+    await Promise.all([
+      updateSheetFormatting({
+        ownerId: OWNER_B,
+        datasetId: DATASET_B,
+        sheetId: SHEET_B,
+        updates: [{ rowId: id, column: 'City', style: { bold: true } }],
+      }),
+      updateSheetFormatting({
+        ownerId: OWNER_B,
+        datasetId: DATASET_B,
+        sheetId: SHEET_B,
+        updates: [{ rowId: id, column: 'Premium', style: { fillColor: '#abcdef' } }],
+      }),
+    ]);
+    const stored = await DatasetRow.findById(id).lean();
+    // Each cell is written at its own field path, so two concurrent requests
+    // that format different cells of the same row both survive. Writing the
+    // whole per-row map instead would let the later write discard the earlier.
+    assert.deepEqual(stored.formatting.City, { bold: true });
+    assert.deepEqual(stored.formatting.Premium, { fillColor: '#abcdef' });
+  });
+
+  it('leaves rowData and formulas byte-identical after a formatting write', { skip: !URI }, async () => {
+    const id = await rowIdFor('Delhi');
+    await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=1000*2' } } });
+    await updateSheetFormatting({
+      ownerId: OWNER_A,
+      datasetId: DATASET_A,
+      sheetId: SHEET_A,
+      updates: [{ rowId: id, column: 'City', style: { fontFamily: 'arial', fontSize: 16 } }],
+    });
+    const stored = await DatasetRow.findById(id).lean();
+    assert.deepEqual(stored.rowData, { City: 'Delhi', Premium: 2000 });
+    assert.deepEqual(stored.formulas, { Premium: '=1000*2' });
+    assert.deepEqual(stored.formatting.City, { fontFamily: 'arial', fontSize: 16 });
+  });
+});

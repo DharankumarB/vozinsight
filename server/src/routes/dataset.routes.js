@@ -28,6 +28,7 @@ import {
   renameDatasetSheet,
   renameSheetFilterView,
   updateDatasetSheetCells,
+  updateDatasetSheetFormatting,
   updateDatasetSheetLayout,
   updateSheetFilterView,
 } from '../controllers/sheet.controller.js';
@@ -157,6 +158,7 @@ router.patch('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, r
 router.post('/:datasetId/sheets/:sheetId/duplicate', requireAllowedOrigin, requireAuth, duplicateDatasetSheet);
 router.patch('/:datasetId/sheets/:sheetId/layout', requireAllowedOrigin, requireAuth, updateDatasetSheetLayout);
 router.patch('/:datasetId/sheets/:sheetId/cells', requireAllowedOrigin, requireAuth, updateDatasetSheetCells);
+router.patch('/:datasetId/sheets/:sheetId/formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetFormatting);
 router.delete('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, deleteDatasetSheet);
 router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
 router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);

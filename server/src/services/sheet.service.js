@@ -3,6 +3,7 @@ import Dataset from '../models/Dataset.js';
 import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
 import { MAX_CSV_ROWS } from '../utils/dataset.constants.js';
+import { applyStylePatch, isEmptyStyle, parseCellStyle, sanitizeStoredStyle } from './cellFormat.js';
 import { normalizeColumnType } from './filterEngine.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
@@ -10,6 +11,7 @@ const MAX_SHEET_NAME = 31;
 const INVALID_SHEET_NAME = /[\\/?*[\]:]/;
 const DUPLICATE_BATCH_SIZE = 500;
 const MAX_CELL_UPDATES = 2000;
+const MAX_FORMAT_UPDATES = 2000;
 // Mirrors MAX_FORMULA_LENGTH in formulaEngine.js; kept local to avoid a cycle.
 const MAX_FORMULA_LENGTH = 8192;
 
@@ -412,6 +414,129 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
       rowIndex: document.rowIndex,
       rowData: document.rowData || {},
       formulas: document.formulas || {},
+    })),
+  };
+}
+
+/**
+ * Applies cell formatting to one or more cells.
+ *
+ * Formatting is stored on the row beside `rowData` and `formulas`, never inside
+ * them, so this function can never overwrite an imported value or a formula.
+ *
+ * Two deliberate properties:
+ *
+ *   - **No data invalidation.** A style change is not a data change, so neither
+ *     `dataVersion` nor `profileStale` is touched. That keeps the formula cache
+ *     and the profile warm, and it means formatting a cell cannot trigger a
+ *     recalculation.
+ *   - **One write per touched row.** Every changed cell in a row is folded into
+ *     a single document write, so formatting a large range never rewrites the
+ *     whole dataset and never issues one write per cell.
+ *
+ * Ownership is enforced by `getSheet`, which scopes the worksheet to the caller
+ * and 404s for a worksheet they do not own; the row query repeats the dataset
+ * and worksheet scope, so a caller cannot pass another user's row ids.
+ */
+export async function updateSheetFormatting({ ownerId, datasetId, sheetId, updates = [] }) {
+  if (!Array.isArray(updates) || updates.length === 0) throw requestError('No formatting updates were provided.');
+  if (updates.length > MAX_FORMAT_UPDATES) {
+    throw requestError(`At most ${MAX_FORMAT_UPDATES} cells can be formatted at once.`);
+  }
+
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const allowed = new Set(sheet.columns || []);
+  const rowIds = [...new Set(updates.map((update) => update?.rowId).filter((id) => mongoose.isValidObjectId(id)))];
+  if (rowIds.length === 0) throw requestError('Select at least one valid row.');
+
+  const rows = await DatasetRow.find({
+    _id: { $in: rowIds },
+    datasetId: sheet.datasetId,
+    ...sheetFilterFor(sheet),
+  })
+    .select('_id rowIndex formatting')
+    .lean();
+  const byId = new Map(rows.map((row) => [String(row._id), row]));
+
+  // Group the requested styles per row before writing anything, so one document
+  // write carries every changed cell in that row.
+  const perRow = new Map();
+  const rejected = [];
+  for (const update of updates) {
+    if (!mongoose.isValidObjectId(update?.rowId) || !byId.has(String(update.rowId))) {
+      rejected.push({ rowId: update?.rowId || null, reason: 'Row not found in this sheet.' });
+      continue;
+    }
+    if (!allowed.has(update.column)) {
+      rejected.push({ rowId: update.rowId, column: update.column, reason: 'Column is not part of this sheet.' });
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = parseCellStyle(update.style);
+    } catch (error) {
+      rejected.push({ rowId: update.rowId, column: update.column, reason: error.message });
+      continue;
+    }
+    if (!perRow.has(String(update.rowId))) perRow.set(String(update.rowId), []);
+    perRow.get(String(update.rowId)).push({ column: update.column, parsed });
+  }
+
+  const operations = [];
+  for (const [rowId, changes] of perRow.entries()) {
+    const document = byId.get(rowId);
+    // One write per row, but each changed cell is its own field path, so two
+    // concurrent requests that format different cells of the same row both
+    // survive. Writing the whole formatting map instead would let the later
+    // write silently discard the earlier one.
+    const set = {};
+    const unset = {};
+    for (const { column, parsed } of changes) {
+      const merged = applyStylePatch(document.formatting?.[column], parsed);
+      const path = `formatting.${column}`;
+      if (isEmptyStyle(merged)) unset[path] = '';
+      else set[path] = merged;
+    }
+    const update = {};
+    if (Object.keys(set).length > 0) update.$set = set;
+    if (Object.keys(unset).length > 0) update.$unset = unset;
+    operations.push({
+      updateOne: {
+        filter: { _id: rowId, datasetId: sheet.datasetId, ...sheetFilterFor(sheet) },
+        update,
+      },
+    });
+  }
+
+  if (operations.length === 0) {
+    const error = requestError(rejected[0]?.reason || 'No valid formatting updates were provided.');
+    error.details = rejected;
+    throw error;
+  }
+
+  await DatasetRow.bulkWrite(operations);
+
+  // Scoped to the caller's own dataset and worksheet, exactly like the write.
+  const ownedRows = await DatasetRow.find({
+    _id: { $in: [...perRow.keys()] },
+    datasetId: sheet.datasetId,
+    ...sheetFilterFor(sheet),
+  })
+    .select('_id rowIndex formatting')
+    .lean();
+
+  return {
+    // Documents written (one per touched row) and cells changed. They differ for
+    // a range: formatting 2000 cells across 200 rows is 200 writes.
+    updated: operations.length,
+    cells: [...perRow.values()].reduce((sum, changes) => sum + changes.length, 0),
+    rejected,
+    rows: ownedRows.map((document) => ({
+      id: String(document._id),
+      rowIndex: document.rowIndex,
+      formatting: Object.fromEntries(
+        Object.entries(document.formatting || {}).map(([column, style]) => [column, sanitizeStoredStyle(style)]),
+      ),
     })),
   };
 }

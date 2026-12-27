@@ -14,6 +14,7 @@ import {
   listSheets,
   renameSheet,
   updateSheetCells,
+  updateSheetFormatting,
   updateSheetLayout,
 } from '../services/sheet.service.js';
 
@@ -33,11 +34,39 @@ const layoutSchema = z.object({
   frozenColumns: z.number().int().min(0).max(200).optional(),
 }).strict();
 
-const cellsSchema = z.object({
+/**
+ * A cell write.
+ *
+ * `formula` and the three positional hints are part of the real payload: the
+ * client always sends `formula` (empty when the cell holds a plain value), and
+ * a paste sends the source position so relative references can be shifted. They
+ * were missing here while the schema was `.strict()`, so every edit was rejected
+ * with "Unrecognized key" and no cell could be saved from the browser.
+ */
+export const cellsSchema = z.object({
   updates: z.array(z.object({
     rowId: z.string().trim().min(1).max(50),
     column: z.string().trim().min(1).max(200),
     value: z.union([z.string().max(10000), z.number().finite(), z.boolean(), z.null()]),
+    formula: z.string().max(8192).optional(),
+    columnIndex: z.number().int().min(0).max(2000).optional(),
+    sourceRowIndex: z.number().int().min(0).optional(),
+    sourceColumnIndex: z.number().int().min(0).max(2000).optional(),
+  }).strict()).min(1).max(2000),
+}).strict();
+
+/**
+ * A cell formatting write.
+ *
+ * The style is validated again, more strictly, in `parseCellStyle` — the schema
+ * here only guarantees the envelope is well formed, so the service owns the
+ * meaning of every property and the two can never disagree.
+ */
+export const formattingSchema = z.object({
+  updates: z.array(z.object({
+    rowId: z.string().trim().min(1).max(50),
+    column: z.string().trim().min(1).max(200),
+    style: z.record(z.string(), z.union([z.string().max(64), z.number().finite(), z.boolean(), z.null()])),
   }).strict()).min(1).max(2000),
 }).strict();
 
@@ -220,6 +249,18 @@ export async function updateDatasetSheetCells(request, response) {
   const parsed = cellsSchema.safeParse(request.body || {});
   if (!parsed.success) throw validationError(parsed.error);
   const result = await updateSheetCells({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    updates: parsed.data.updates,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetFormatting(request, response) {
+  const parsed = formattingSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetFormatting({
     ownerId: request.authUserId,
     datasetId: request.params.datasetId,
     sheetId: request.params.sheetId,

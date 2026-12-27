@@ -22,6 +22,12 @@ jobs:
   server:
     name: Server tests (real MongoDB)
     runs-on: ubuntu-latest
+    # The job publishes its counts onto its own check run, which needs
+    # `checks: write`; the repository default token is read-only there, so the
+    # PATCH returned 403 and the detail silently never appeared.
+    permissions:
+      contents: read
+      checks: write
     services:
       mongo:
         image: mongo:7.0
@@ -75,62 +81,105 @@ jobs:
           })();
           "
 
+      # The aggregate suite is a gate: a failure here fails the job. `pipefail`
+      # is what makes that true, because `tee` would otherwise swallow the exit
+      # status and report a red suite as green.
       - name: Run server test suite
         id: servertests
-        continue-on-error: true
-        run: npm run test --workspace @vozinsight/server 2>&1 | tee /tmp/server-tests.log
+        run: |
+          set -o pipefail
+          npm run test --workspace @vozinsight/server 2>&1 | tee /tmp/server-tests.log
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
 
-      # Unambiguous evidence: this step runs ONLY the four suites that could not
-      # execute in the development sandbox. A green step means all 51 ran and
-      # passed against a real mongod, independent of the aggregate job result.
-      - name: Run the 51 previously blocked MongoDB suites
-        id: blocked
-        continue-on-error: true
-        run: node --test --test-concurrency=1 test/auth.test.js test/dataset.test.js test/user.test.js test/dataset.rateLimit.test.js 2>&1 | tee /tmp/blocked.log
+      # Reported separately so a Phase 3.2 regression can never hide inside a
+      # larger aggregate number. Also a gate.
+      - name: Run the Phase 3.2 formatting suites
+        id: formatting
+        if: always()
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 \
+            test/cellFormat.test.js \
+            test/sheetFormatting.test.js \
+            test/exportFormatting.test.js \
+            test/mongoFormatting.test.js 2>&1 | tee /tmp/formatting.log
         working-directory: server
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
-          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
 
-      # Job logs are not downloadable from the development sandbox, so publish
-      # the detail where the API can reach it.
-      - name: Publish blocked-suite detail to the check run
+      # Proves the migration on an empty database, on a database with rows, a
+      # second time in a row (idempotency), after a rollback, and re-applied —
+      # and proves rowData and formulas are byte-identical throughout.
+      - name: Verify the formatting migration against real MongoDB
+        id: migration
         if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tail -c 40000 /tmp/blocked.log > /tmp/blocked-tail.txt || true
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs"             --jq '.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id')
-          jq -Rs '{output:{title:"Blocked-suite detail", summary:.}}' /tmp/blocked-tail.txt > /tmp/payload.json
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/payload.json > /dev/null
-          echo "published to check run $RUN_ID"
-
-      - name: Fail the job if the blocked suites failed
-        if: steps.blocked.outcome == 'failure'
-        run: exit 1
+          set -o pipefail
+          node scripts/verify-migration.mjs 2>&1 | tee /tmp/migration.log
+        working-directory: server
+        env:
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
 
       - name: Summarize server results
         if: always()
         run: |
           {
-            echo "### Server test results"
+            echo "### Aggregate server suite"
             echo '```'
-            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log || echo "(no node --test summary found)"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log || echo "(no summary produced)"
             echo '```'
-            echo "### Failing tests (first 40)"
+            echo "### Formatting suites"
             echo '```'
-            grep -E "^not ok" /tmp/server-tests.log | head -40 || true
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/formatting.log || echo "(no summary produced)"
+            echo '```'
+            echo "### Migration verification"
+            echo '```'
+            grep -E "^MIGRATION-CHECK" /tmp/migration.log || echo "(no migration output produced)"
+            echo '```'
+            echo "### Failing tests (aggregate)"
+            echo '```'
+            grep -E -A9 "^( )*not ok" /tmp/server-tests.log | head -200 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Fail the job if any server test failed
-        if: steps.servertests.outcome == 'failure'
-        run: exit 1
+      # Publish to the check run so the result is readable without opening the
+      # browser. The aggregate suite and the formatting suites are separate
+      # sections with their own counts and their own step outcomes; neither is
+      # folded into the other, and a failed suite is never reported as passing.
+      - name: Publish server counts to the check run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "No check run found for $GITHUB_SHA; skipping publish."
+            exit 0
+          fi
+          {
+            echo "AGGREGATE SERVER SUITE (real MongoDB 7.0)"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/server-tests.log | sed 's/^/    /' || true
+            echo "    step outcome: ${{ steps.servertests.outcome }}"
+            echo
+            echo "PHASE 3.2 FORMATTING SUITES (real MongoDB 7.0)"
+            grep -E "^# (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/formatting.log | sed 's/^/    /' || true
+            echo "    step outcome: ${{ steps.formatting.outcome }}"
+            echo
+            echo "MIGRATION VERIFICATION"
+            grep -E "^MIGRATION-CHECK" /tmp/migration.log | sed 's/^/    /' || true
+            echo "    step outcome: ${{ steps.migration.outcome }}"
+            echo
+            echo "FAILING TESTS (aggregate run, with location and reason)"
+            grep -E -A9 "^( )*not ok" /tmp/server-tests.log | head -200 | sed 's/^/    /' || true
+          } > /tmp/server-summary.txt
+          jq -Rs '{output:{title:"Server test counts", summary:.}}' /tmp/server-summary.txt > /tmp/server-payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/server-payload.json > /dev/null
+          echo "published counts to check run $RUN_ID"
 
   # ---------------------------------------------------------------------------
   # Integration against a pinned, official MongoDB image.
@@ -181,8 +230,11 @@ jobs:
 
       - name: Run MongoDB integration suite
         id: mongotests
-        continue-on-error: true
-        run: node --test --test-concurrency=1 test/mongoIntegration.test.js 2>&1 | tee /tmp/mongo-tests.log
+        # pipefail: without it `tee` reports success and the "Fail the job"
+        # guard below never fires, which is how a red suite once reported green.
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 test/mongoIntegration.test.js 2>&1 | tee /tmp/mongo-tests.log
         working-directory: server
 
       - name: Summarize MongoDB integration results
@@ -198,10 +250,6 @@ jobs:
             grep -E "^not ok" /tmp/mongo-tests.log | head -40 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Fail the job if any integration test failed
-        if: steps.mongotests.outcome == 'failure'
-        run: exit 1
 
   # ---------------------------------------------------------------------------
   # Client unit tests and production build.
@@ -222,8 +270,9 @@ jobs:
 
       - name: Run client tests
         id: clienttests
-        continue-on-error: true
-        run: npm run test --workspace client 2>&1 | tee /tmp/client-tests.log
+        run: |
+          set -o pipefail
+          npm run test --workspace client 2>&1 | tee /tmp/client-tests.log
 
       - name: Summarize client results
         if: always()
@@ -239,10 +288,6 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Fail the job if any client test failed
-        if: steps.clienttests.outcome == 'failure'
-        run: exit 1
-
       - name: Production build
         run: npm run build --workspace client
 
@@ -255,6 +300,9 @@ jobs:
   e2e:
     name: Browser E2E (Playwright)
     runs-on: ubuntu-latest
+    # Needed only to publish the captured screenshots back onto the branch.
+    permissions:
+      contents: write
     services:
       mongo:
         image: mongo:7.0
@@ -270,7 +318,7 @@ jobs:
       JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
       CLIENT_ORIGIN: http://localhost:5173
       PORT: '5000'
-      VITE_API_URL: http://localhost:5000
+      VITE_API_URL: http://localhost:5000/api
       E2E_EMAIL: e2e@example.test
       E2E_PASSWORD: E2eTestPassword!234
     steps:
@@ -294,6 +342,20 @@ jobs:
         run: |
           npm run start --workspace @vozinsight/server > /tmp/api.log 2>&1 &
           npx wait-on tcp:127.0.0.1:5000 --timeout 90000
+          # A listening socket is not a serving API: the process binds the port
+          # before MongoDB is connected and routes are usable, so the browser
+          # could hit a half-open API. Poll the health route instead of racing.
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5000/api/health > /dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "The API never became healthy."
+            tail -c 8000 /tmp/api.log
+            exit 1
+          fi
+          echo "API is healthy."
 
       - name: Start client
         run: |
@@ -302,15 +364,42 @@ jobs:
 
       - name: Run Playwright
         id: playwright
-        continue-on-error: true
-        run: npx playwright test --reporter=line,json 2>&1 | tee /tmp/e2e.log
+        run: |
+          set -o pipefail
+          npx playwright test --reporter=line,json 2>&1 | tee /tmp/e2e.log
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
-          EXPECTED_E2E_TESTS: '2'
+          EXPECTED_E2E_TESTS: '4'
+          RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
-      # Playwright exits 0 when it finds no tests, which would let an empty run
-      # masquerade as a pass. This step refuses that.
+      # CI job logs are not downloadable from every environment, so surface the
+      # failing assertions as a check-run annotation where they can be read.
+      - name: Report browser failures as annotations
+        if: always()
+        run: |
+          node -e "
+          const fs=require('fs');
+          let r={};
+          try { r=JSON.parse(fs.readFileSync('/tmp/e2e-results.json','utf8')); } catch (e) { process.exit(0); }
+          const stats=r.stats||{};
+          if (!stats.unexpected) process.exit(0);
+          const out=[];
+          const walk=(node)=>{
+            for (const spec of node.specs||[]) {
+              let msg='';
+              for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
+              out.push(spec.title+' :: '+msg.split('\n').slice(0,6).join(' | '));
+            }
+            for (const c of node.suites||[]) walk(c);
+          };
+          for (const su of r.suites||[]) walk(su);
+          console.log('::error title=Browser test failure::'+out.join(' /// ').slice(0,1700));
+          "
+
+      # Two ways a browser run can look green while proving nothing: Playwright
+      # exits 0 when it finds no tests, and `cmd | tee` returns tee's status
+      # rather than the test runner's. This step refuses both.
       - name: Assert that browser tests actually ran
         if: always()
         run: |
@@ -319,18 +408,64 @@ jobs:
           const path = '/tmp/e2e-results.json';
           if (!fs.existsSync(path)) { console.error('No Playwright JSON output was produced.'); process.exit(1); }
           const report = JSON.parse(fs.readFileSync(path, 'utf8'));
-          const count = report.stats ? report.stats.expected + report.stats.unexpected : 0;
-          console.log('Browser tests executed:', count);
-          // A zero count means the suite silently did not run. An unexpected
+          const stats = report.stats || {};
+          console.log('Playwright stats:', JSON.stringify(stats));
+          // Failing tests must fail the job. Counting expected + unexpected
+          // would treat a fully failing suite as a full run, which is exactly
+          // how a broken browser suite once reported green.
+          if ((stats.unexpected || 0) > 0) {
+            console.error(`Playwright reported ${stats.unexpected} failing test(s).`);
+            process.exit(1);
+          }
+          // A zero count means the suite silently did not run. A different
           // count means a test was added or dropped without this guard being
           // updated, which is exactly the drift this is meant to catch.
-          const expected = Number(process.env.EXPECTED_E2E_TESTS || 2);
-          if (count !== expected) {
-            console.error(`Expected ${expected} browser tests, executed ${count}.`);
+          const expected = Number(process.env.EXPECTED_E2E_TESTS || 4);
+          if ((stats.expected || 0) !== expected) {
+            console.error(`Expected ${expected} passing browser tests, got ${stats.expected || 0}.`);
             process.exit(1);
           }
           "
           echo "Browser tests executed: see above" >> "$GITHUB_STEP_SUMMARY"
+
+      # Screenshots of the real rendered ribbon, one per tab, taken by the
+      # Playwright test. The count check makes a silently missing screenshot a
+      # job failure rather than an empty artifact.
+      - name: Verify ribbon screenshots were captured
+        if: always()
+        run: |
+          count=$(find ribbon-shots -name '*.png' 2>/dev/null | wc -l)
+          echo "Ribbon screenshots captured: $count"
+          ls -la ribbon-shots 2>/dev/null || true
+          test "$count" -ge 8
+
+      - name: Upload ribbon screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vozgrid-ribbon-screenshots
+          path: ribbon-shots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      # The acceptance report shows these screenshots, and artifact downloads
+      # are not reachable from every environment, so publish them onto the
+      # branch. The step is idempotent: an identical render produces no new
+      # commit, and the message carries [skip ci] so it cannot loop.
+      - name: Publish ribbon screenshots to the branch
+        if: success() && github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p docs/phase3.1-screenshots
+          cp ribbon-shots/*.png docs/phase3.1-screenshots/
+          git add docs/phase3.1-screenshots
+          if git diff --cached --quiet; then
+            echo "Screenshots unchanged; nothing to publish."
+            exit 0
+          fi
+          git commit -m "docs: publish Phase 3.1 ribbon screenshots [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Summarize E2E results
         if: always()
@@ -341,10 +476,6 @@ jobs:
             tail -30 /tmp/e2e.log || echo "(no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Fail the job if any browser test failed
-        if: steps.playwright.outcome == 'failure'
-        run: exit 1
 
       - name: Upload Playwright report
         if: always()

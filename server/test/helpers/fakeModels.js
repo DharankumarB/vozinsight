@@ -25,6 +25,9 @@ export function installFakeModels(dataset, rows, sheets = []) {
   const matchesFilter = (row, filter = {}) => {
     if (filter.datasetId && String(row.datasetId) !== String(filter.datasetId)) return false;
     if (filter._id?.$in && !filter._id.$in.map(String).includes(String(row._id))) return false;
+    // A single-document filter on `_id` must match that document, not the first
+    // one that satisfies everything else.
+    if (filter._id !== undefined && !filter._id?.$in && String(row._id) !== String(filter._id)) return false;
     const sheetClause = filter.sheetId;
     if (sheetClause && typeof sheetClause === 'object' && '$exists' in sheetClause) {
       if (sheetClause.$exists && row.sheetId === undefined) return false;
@@ -84,11 +87,64 @@ export function installFakeModels(dataset, rows, sheets = []) {
 
   DatasetRow.countDocuments = (filter = {}) => Promise.resolve(rows.filter((row) => matchesFilter(row, filter)).length);
 
+  // Writes are applied to the in-memory rows so a service can be exercised end
+  // to end without a MongoDB server. Only the operators the services actually
+  // use are implemented: $set and $unset, on top-level or dotted paths.
+  const setPath = (target, path, value) => {
+    const parts = String(path).split('.');
+    let cursor = target;
+    for (const part of parts.slice(0, -1)) {
+      if (cursor[part] === null || typeof cursor[part] !== 'object') cursor[part] = {};
+      cursor = cursor[part];
+    }
+    cursor[parts[parts.length - 1]] = value;
+  };
+
+  const deletePath = (target, path) => {
+    const parts = String(path).split('.');
+    let cursor = target;
+    for (const part of parts.slice(0, -1)) {
+      if (cursor[part] === null || typeof cursor[part] !== 'object') return;
+      cursor = cursor[part];
+    }
+    delete cursor[parts[parts.length - 1]];
+  };
+
+  const applyUpdate = (row, update = {}) => {
+    for (const [path, value] of Object.entries(update.$set || {})) setPath(row, path, value);
+    for (const path of Object.keys(update.$unset || {})) deletePath(row, path);
+  };
+
+  DatasetRow.bulkWrite = async (operations = []) => {
+    let modified = 0;
+    for (const operation of operations) {
+      const target = operation.updateOne;
+      if (!target) continue;
+      const row = rows.find((candidate) => matchesFilter(candidate, target.filter));
+      if (!row) continue;
+      applyUpdate(row, target.update);
+      modified += 1;
+    }
+    return { modifiedCount: modified, matchedCount: modified };
+  };
+
+  DatasetRow.updateOne = async (filter = {}, update = {}) => {
+    const row = rows.find((candidate) => matchesFilter(candidate, filter));
+    if (!row) return { modifiedCount: 0, matchedCount: 0 };
+    applyUpdate(row, update);
+    return { modifiedCount: 1, matchedCount: 1 };
+  };
+
+  const originalBulkWrite = DatasetRow.bulkWrite;
+  const originalUpdateOne = DatasetRow.updateOne;
+
   return () => {
     Dataset.findOne = originalFindOne;
     DatasetRow.find = originalFind;
     DatasetRow.countDocuments = originalCount;
     DatasetRow.exists = originalExists;
     DatasetSheet.findOne = originalSheetFindOne;
+    DatasetRow.bulkWrite = originalBulkWrite;
+    DatasetRow.updateOne = originalUpdateOne;
   };
 }

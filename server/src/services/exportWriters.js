@@ -10,6 +10,7 @@ import {
   parseBooleanValue,
   parseNumericValue,
 } from './filterEngine.js';
+import { styleToXlsx } from './cellFormat.js';
 import { sanitizeCsvCell, serializeCsvRow } from './csvExport.service.js';
 
 const BRAND_NAVY = '#0b1730';
@@ -152,6 +153,18 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
           return;
         }
         target.value = { formula: expression, result: resolved.value };
+      });
+      // Cell formatting is applied last so assigning a formula result cannot
+      // reset it. Only the properties ExcelJS supports are mapped — see
+      // styleToXlsx for the exact list.
+      columns.forEach((column, index) => {
+        const style = row.formatting?.[column];
+        if (!style) return;
+        const mapped = styleToXlsx(style);
+        if (!mapped.font && !mapped.fill) return;
+        const target = added.getCell(index + 1);
+        if (mapped.font) target.font = mapped.font;
+        if (mapped.fill) target.fill = mapped.fill;
       });
       added.commit();
       processed += 1;
