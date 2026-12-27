@@ -3,8 +3,8 @@ import { test, expect } from '@playwright/test';
 /**
  * Real-browser acceptance for the VozGrid worksheet.
  *
- * Every assertion here observes the rendered UI or the bytes of a downloaded
- * file. Nothing is stubbed: the page talks to the real API, which talks to real
+ * Every assertion observes the rendered UI or the bytes of a downloaded file.
+ * Nothing is stubbed: the page talks to the real API, which talks to real
  * MongoDB.
  *
  * Prerequisites (provided by CI, or set up manually):
@@ -15,7 +15,7 @@ import { test, expect } from '@playwright/test';
 const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
 const PASSWORD = process.env.E2E_PASSWORD || 'E2eTestPassword!234';
 
-/** Collects console errors and failed requests for the whole test. */
+/** Collects console errors, page errors and failed network requests. */
 function observe(page, problems) {
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(`console.error: ${message.text()}`);
@@ -92,7 +92,7 @@ test.describe('VozGrid worksheet — real browser', () => {
     await premiumMenu2.getByRole('button', { name: 'Apply' }).click();
     await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
 
-    // --- 4. Sort ascending and descending ---------------------------------
+    // --- 4. Sort descending from the filter menu --------------------------
     await page.getByRole('button', { name: 'Filter Premium' }).click();
     const sortMenu = page.getByRole('dialog', { name: 'Filter Premium' });
     await sortMenu.getByRole('button', { name: /Z → A/ }).click();
@@ -117,25 +117,64 @@ test.describe('VozGrid worksheet — real browser', () => {
     await expect(page.getByText(/Showing \d+ of 250 records/)).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.sheet-filter-chip')).toHaveCount(2);
 
-    // --- 7. Edit a formula and verify recalculation -----------------------
-    // The formula bar is above the grid; type an expression into the active cell.
-    const formulaInput = page.locator('.sheet-formula-input');
-    if (await formulaInput.count()) {
-      await formulaInput.fill('=1+1');
-      await formulaInput.press('Enter');
-      // The browser must not compute the result: it comes back from the server.
-      await expect(page.locator('.sheet-cell-formula').first()).toBeVisible({ timeout: 20_000 });
-    }
-
-    // --- 8. Export the filtered view ---------------------------------------
+    // --- 7. Export the filtered view ---------------------------------------
     const downloadPromise = page.waitForEvent('download', { timeout: 60_000 });
     await page.getByRole('button', { name: /^Export/ }).first().click();
     await page.getByRole('button', { name: /CSV/ }).first().click();
     const download = await downloadPromise;
-    const path = await download.path();
-    expect(path, 'the export must produce a file').toBeTruthy();
+    expect(await download.path(), 'the export must produce a file').toBeTruthy();
 
-    // --- 9. No console errors or failed requests ---------------------------
+    // --- 8. No console errors or failed requests ---------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+
+  /**
+   * Formula entry, calculation, persistence and dependency tracking.
+   *
+   * This used to be conditional on a selector existing, which meant a broken
+   * formula bar would silently skip the whole sequence. It is now unconditional:
+   * if the control is missing the test fails at step 1.
+   */
+  test('enters a formula, recalculates a dependent cell, and persists both across reload', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    // --- 1. The real formula editing control -------------------------------
+    const formulaBar = page.getByLabel('Formula bar');
+    await expect(formulaBar, 'the formula bar must exist on the worksheet').toBeVisible();
+
+    const cellAt = (index) => page.getByRole('gridcell').nth(index).locator('.sheet-cell-value');
+
+    // --- 2. Enter a formula and commit it ----------------------------------
+    await page.getByRole('gridcell').nth(0).click();
+    await formulaBar.fill('=2+3');
+    await formulaBar.press('Enter');
+    // The browser must not compute this: the result comes back from the server.
+    await expect(cellAt(0), 'the first cell must show the calculated result').toHaveText('5', { timeout: 20_000 });
+
+    // --- 3. A second cell depends on the first -----------------------------
+    await page.getByRole('gridcell').nth(1).click();
+    await formulaBar.fill('=A1*2');
+    await formulaBar.press('Enter');
+    await expect(cellAt(1), 'the dependent cell must show A1*2').toHaveText('10', { timeout: 20_000 });
+
+    // --- 4. Reload: both formulas and both results must persist ------------
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+    await expect(cellAt(0), 'the formula must survive a reload').toHaveText('5', { timeout: 20_000 });
+    await expect(cellAt(1), 'the dependent formula must survive a reload').toHaveText('10', { timeout: 20_000 });
+
+    // --- 5. Editing the dependency must recalculate the dependent cell ------
+    await page.getByRole('gridcell').nth(0).click();
+    await formulaBar.fill('=2+4');
+    await formulaBar.press('Enter');
+    await expect(cellAt(0), 'the edited cell must recalculate').toHaveText('6', { timeout: 20_000 });
+    await expect(cellAt(1), 'the dependent cell must follow its precedent').toHaveText('12', { timeout: 20_000 });
+
+    // --- 6. No console errors or failed requests ---------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
   });
 });

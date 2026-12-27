@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
+import { describeMongo, startMongo, stopMongo } from './helpers/mongoTestServer.js';
 import ExcelJS from 'exceljs';
 import XLSX from '@e965/xlsx';
 import app from '../src/app.js';
@@ -22,9 +22,10 @@ let otherUser;
 let userCounter = 0;
 
 before(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  mongo = await startMongo();
+  await mongoose.connect(mongo.uri);
   await Promise.all([User.init(), Dataset.init(), DatasetRow.init()]);
+  console.log(`dataset.test.js using ${describeMongo(mongo)}`);
 });
 
 beforeEach(async () => {
@@ -51,7 +52,7 @@ beforeEach(async () => {
 
 after(async () => {
   if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  if (mongo) await stopMongo(mongo);
 });
 
 function authCookie(user) {

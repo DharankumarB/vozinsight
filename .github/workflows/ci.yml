@@ -22,6 +22,18 @@ jobs:
   server:
     name: Server tests (real MongoDB)
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +49,31 @@ jobs:
         run: |
           echo "mongodb-memory-server: $(node -e "console.log(require('./node_modules/mongodb-memory-server/package.json').version)")"
           ls -la ~/.cache/mongodb-binaries 2>/dev/null || echo "(cache populated at first run)"
+
+      # Fail fast and loudly if the container is not actually answering, rather
+      # than letting four suites each discover it independently.
+      - name: Verify MongoDB readiness
+        run: |
+          node -e "
+          const mongoose = require('mongoose');
+          (async () => {
+            const uri = process.env.MONGODB_TEST_URI;
+            const conn = await mongoose.createConnection(uri, { serverSelectionTimeoutMS: 3000 }).asPromise();
+            const deadline = Date.now() + 60000;
+            let lastError;
+            while (Date.now() < deadline) {
+              try {
+                await conn.db.admin().command({ ping: 1 });
+                const info = await conn.db.admin().serverInfo();
+                console.log('MongoDB ready:', info.version, 'database:', conn.name);
+                await conn.close();
+                return;
+              } catch (error) { lastError = error; await new Promise(r => setTimeout(r, 1000)); }
+            }
+            console.error('MongoDB never became ready:', lastError && lastError.message);
+            process.exit(1);
+          })();
+          "
 
       - name: Run server test suite
         id: servertests
@@ -57,6 +94,7 @@ jobs:
         env:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/vozinsight_server_tests
 
       # Job logs are not downloadable from the development sandbox, so publish
       # the detail where the API can reach it.
