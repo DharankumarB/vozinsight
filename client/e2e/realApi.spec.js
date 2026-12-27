@@ -77,6 +77,46 @@ const EXPECTED_SIDE_SETS = [
 /** The side sets the four corners must carry once the style is applied. */
 const EXPECTED_EDGE = { style: 'dashed', width: 3, color: CUSTOM_COLOUR };
 
+/**
+ * The grid draws its own 1px separator on every cell's right and bottom edge
+ * (`.sheet-cell` in styles.css), so a *cleared* edge is not `0px` on those two
+ * sides — it falls back to the separator. `top` and `left` carry no separator,
+ * so there a cleared edge really is 0px.
+ *
+ * Both facts are asserted, because together they say the cell's own border is
+ * gone rather than merely thinner, and the inline style carries no border
+ * declaration at all.
+ */
+const GRIDLINE_COLOUR = 'rgba(255, 255, 255, 0.05)';
+const SEPARATOR_SIDES = ['right', 'bottom'];
+
+/**
+ * Asserts that a cell no longer carries a border of its own.
+ *
+ * @param {import('@playwright/test').Locator} cell
+ * @param {string[]} sides
+ * @param {string} label
+ */
+async function expectCleared(cell, sides, label) {
+  const inline = (await cell.getAttribute('style')) || '';
+  expect(inline, `${label}: the cell must carry no border declaration of its own`).not.toMatch(/border/i);
+  for (const side of sides) {
+    if (SEPARATOR_SIDES.includes(side)) {
+      await expect(cell, `${label}: the ${side} edge must fall back to the grid separator`).toHaveCSS(
+        `border-${side}-width`,
+        '1px',
+        { timeout: 20_000 },
+      );
+      await expect(cell).toHaveCSS(`border-${side}-color`, GRIDLINE_COLOUR);
+      await expect(cell).toHaveCSS(`border-${side}-style`, 'solid');
+    } else {
+      await expect(cell, `${label}: the ${side} edge must be gone`).toHaveCSS(`border-${side}-width`, '0px', {
+        timeout: 20_000,
+      });
+    }
+  }
+}
+
 function formattingPath(fixture) {
   return `/datasets/${fixture.datasetId}/sheets/${fixture.sheetId}/formatting`;
 }
@@ -386,13 +426,11 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
     await dumpBlock(page, rowNumbers, 'after-clear');
 
     for (const [rowOffset, columnIndex, sides] of EDGE_SIDES) {
-      for (const side of sides) {
-        await expect(cellAt(rowOffset, columnIndex), 'clearing must remove the edge').toHaveCSS(
-          `border-${side}-width`,
-          '0px',
-          { timeout: 20_000 },
-        );
-      }
+      await expectCleared(
+        cellAt(rowOffset, columnIndex),
+        sides,
+        `clearing must remove the ${sides.join(' and ')} edge of ${rowOffset}/${columnIndex}`,
+      );
     }
 
     await page.reload();
@@ -402,13 +440,11 @@ test.describe('VozGrid worksheet — real API, real MongoDB', () => {
       'the same rows must render after the second reload',
     ).toEqual(rowNumbers);
     for (const [rowOffset, columnIndex, sides] of EDGE_SIDES) {
-      for (const side of sides) {
-        await expect(cellAt(rowOffset, columnIndex), 'the border must stay cleared after a reload').toHaveCSS(
-          `border-${side}-width`,
-          '0px',
-          { timeout: 20_000 },
-        );
-      }
+      await expectCleared(
+        cellAt(rowOffset, columnIndex),
+        sides,
+        `the ${sides.join(' and ')} edge of ${rowOffset}/${columnIndex} must stay cleared after a reload`,
+      );
     }
     const clearedReadBack = await page.request.get(rowsPath(fixture));
     expect(clearedReadBack.status()).toBe(200);

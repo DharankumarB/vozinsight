@@ -162,20 +162,25 @@ jobs:
           COMMIT_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
           JOB_ID="${{ github.job }}"
           NAME="Server tests (real MongoDB)"
+          if ! CHECK_RUNS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs"); then
+            echo "::notice title=Publish skipped::gh api could not list check runs for $COMMIT_SHA"
+            exit 0
+          fi
           # A commit can carry one check run per triggering event — a push and a
-          # pull_request both run this workflow — so the name alone is ambiguous.
-          # The check run for this job is the one whose id is this job's id, and
-          # publishing to any other would put the details on a run nobody reads.
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
-            --jq --arg name "$NAME" --arg job "$JOB_ID" \
-            '[.check_runs[] | select(.name==$name) | select((.id|tostring)==$job) | .id] | .[0]')
+          # pull_request both run this workflow — so the name alone is ambiguous. The
+          # check run for this job is the one whose id is this job's id; publishing to
+          # any other would put the details on a run nobody reads. The filter is piped to
+          # the real jq because `gh api --jq` is evaluated by gojq, which has no --arg and
+          # rejects the flag outright.
+          RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg job "$JOB_ID" \
+            '.check_runs[] | select((.id|tostring)==$job) | .id' | head -1)
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run matched job $JOB_ID; falling back to the newest \"$NAME\" run."
-            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
-              --jq --arg name "$NAME" '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
+            echo "::notice title=Publish fallback::job $JOB_ID is not among the check runs for $COMMIT_SHA; using the newest \"$NAME\" run"
+            RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg name "$NAME" \
+              '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
           fi
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $COMMIT_SHA; skipping publish."
+            echo "::notice title=Publish skipped::no check run matched \"$NAME\" for $COMMIT_SHA"
             exit 0
           fi
           {
@@ -508,20 +513,25 @@ jobs:
           COMMIT_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
           JOB_ID="${{ github.job }}"
           NAME="Browser E2E (Playwright)"
+          if ! CHECK_RUNS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs"); then
+            echo "::notice title=Publish skipped::gh api could not list check runs for $COMMIT_SHA"
+            exit 0
+          fi
           # A commit can carry one check run per triggering event — a push and a
-          # pull_request both run this workflow — so the name alone is ambiguous.
-          # The check run for this job is the one whose id is this job's id, and
-          # publishing to any other would put the details on a run nobody reads.
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
-            --jq --arg name "$NAME" --arg job "$JOB_ID" \
-            '[.check_runs[] | select(.name==$name) | select((.id|tostring)==$job) | .id] | .[0]')
+          # pull_request both run this workflow — so the name alone is ambiguous. The
+          # check run for this job is the one whose id is this job's id; publishing to
+          # any other would put the details on a run nobody reads. The filter is piped to
+          # the real jq because `gh api --jq` is evaluated by gojq, which has no --arg and
+          # rejects the flag outright.
+          RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg job "$JOB_ID" \
+            '.check_runs[] | select((.id|tostring)==$job) | .id' | head -1)
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run matched job $JOB_ID; falling back to the newest \"$NAME\" run."
-            RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs" \
-              --jq --arg name "$NAME" '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
+            echo "::notice title=Publish fallback::job $JOB_ID is not among the check runs for $COMMIT_SHA; using the newest \"$NAME\" run"
+            RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg name "$NAME" \
+              '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
           fi
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $COMMIT_SHA; skipping publish."
+            echo "::notice title=Publish skipped::no check run matched \"$NAME\" for $COMMIT_SHA"
             exit 0
           fi
           {
