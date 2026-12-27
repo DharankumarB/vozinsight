@@ -1,4 +1,12 @@
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
+
+/**
+ * Where ribbon screenshots are written. CI sets RIBBON_SHOT_DIR to an absolute
+ * path so the upload step does not depend on the test process's working
+ * directory; locally it falls back to test-results/ribbon.
+ */
+const SHOT_DIR = process.env.RIBBON_SHOT_DIR || path.join(process.cwd(), 'test-results', 'ribbon');
 
 /**
  * Real-browser acceptance for the VozGrid worksheet.
@@ -225,7 +233,7 @@ test.describe('VozGrid worksheet — real browser', () => {
       View: ['Workbook Views', 'Show', 'Freeze', 'Zoom'],
     };
 
-    await page.screenshot({ path: 'test-results/ribbon/home.png', fullPage: false });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'home.png'), fullPage: false });
 
     for (const [tabName, groups] of Object.entries(groupsByTab)) {
       await ribbonTabs.getByRole('tab', { name: tabName, exact: true }).click();
@@ -237,7 +245,7 @@ test.describe('VozGrid worksheet — real browser', () => {
       await expect(page.getByRole('grid')).toBeVisible();
       await expect(page.locator('.sheet-cell-value').first()).toBeVisible();
       const slug = tabName.toLowerCase().replace(/\s+/g, '-');
-      await page.screenshot({ path: `test-results/ribbon/${slug}.png`, fullPage: false });
+      await page.screenshot({ path: path.join(SHOT_DIR, `${slug}.png`), fullPage: false });
     }
 
     // --- 5. A working command drives real worksheet behaviour ---------------

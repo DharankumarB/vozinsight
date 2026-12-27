@@ -308,6 +308,7 @@ jobs:
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
           EXPECTED_E2E_TESTS: '3'
+          RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
       # Playwright exits 0 when it finds no tests, which would let an empty run
       # masquerade as a pass. This step refuses that.
@@ -333,15 +334,23 @@ jobs:
           echo "Browser tests executed: see above" >> "$GITHUB_STEP_SUMMARY"
 
       # Screenshots of the real rendered ribbon, one per tab, taken by the
-      # Playwright test. Uploaded so the interface can be reviewed without
-      # running the stack locally.
+      # Playwright test. The count check makes a silently missing screenshot a
+      # job failure rather than an empty artifact.
+      - name: Verify ribbon screenshots were captured
+        if: always()
+        run: |
+          count=$(find ribbon-shots -name '*.png' 2>/dev/null | wc -l)
+          echo "Ribbon screenshots captured: $count"
+          ls -la ribbon-shots 2>/dev/null || true
+          test "$count" -ge 8
+
       - name: Upload ribbon screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: vozgrid-ribbon-screenshots
-          path: client/test-results/ribbon/*.png
-          if-no-files-found: warn
+          path: ribbon-shots/*.png
+          if-no-files-found: error
           retention-days: 14
 
       - name: Summarize E2E results
