@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
+import { login, observe } from './helpers/ui.js';
 
 /**
  * Where ribbon screenshots are written. CI sets RIBBON_SHOT_DIR to an absolute
@@ -19,54 +20,6 @@ const SHOT_DIR = process.env.RIBBON_SHOT_DIR || path.join(process.cwd(), 'test-r
  *   - API on :5000, client on :5173
  *   - `server/scripts/seed-e2e.mjs` has created the E2E account and dataset
  */
-
-const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
-const PASSWORD = process.env.E2E_PASSWORD || 'E2eTestPassword!234';
-
-/**
- * Collects console errors, page errors and failed network requests.
- *
- * HTTP status is judged from the response, not from the browser's console text:
- * a 401 from /auth/me is the app probing for a session before login and is the
- * expected answer, while the console only reports "Failed to load resource"
- * without saying which URL failed.
- */
-function observe(page, problems) {
-  page.on('console', (message) => {
-    if (message.type() !== 'error') return;
-    // Network-level failures are covered by the response handler below, which
-    // knows the URL and status; the console text does not.
-    if (message.text().includes('Failed to load resource')) return;
-    problems.push(`console.error: ${message.text()}`);
-  });
-  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
-  page.on('requestfailed', (request) => {
-    // A favicon 404 is noise, not a defect.
-    if (request.url().includes('favicon')) return;
-    const failure = request.failure();
-    const errorText = failure?.errorText || '';
-    // Navigating away aborts in-flight requests: the dashboard's `/health` and
-    // `/datasets` calls are cancelled when the test moves on to the worksheet.
-    // An aborted request is not a failed resource, and counting it made this
-    // suite fail at random — the same commit passed in one run and failed in
-    // another. Everything else is still reported, with the reason.
-    if (/ERR_ABORTED|ERRCanceled|net::ERR_ABORTED/i.test(errorText)) return;
-    problems.push(`requestfailed: ${request.method()} ${request.url()} (${errorText || 'unknown reason'})`);
-  });
-  page.on('response', (response) => {
-    const url = response.url();
-    if (url.includes('/auth/me') && response.status() === 401) return;
-    if (response.status() >= 400) problems.push(`HTTP ${response.status()}: ${url}`);
-  });
-}
-
-async function login(page) {
-  await page.goto('/login');
-  await page.getByPlaceholder('you@company.com').fill(EMAIL);
-  await page.getByPlaceholder('Enter your password').fill(PASSWORD);
-  await page.getByRole('button', { name: /sign in|log in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30_000 });
-}
 
 async function openWorksheet(page) {
   await page.goto('/');
@@ -264,7 +217,7 @@ test.describe('VozGrid worksheet — real browser', () => {
 
     // --- 2. Home shows its command groups ----------------------------------
     const panel = page.getByRole('tabpanel');
-    for (const group of ['Clipboard', 'Font', 'Alignment', 'Number', 'Styles', 'Editing']) {
+    for (const group of ['Clipboard', 'Font', 'Borders', 'Alignment', 'Number', 'Appearance', 'Editing']) {
       await expect(panel.getByRole('group', { name: group, exact: true })).toBeVisible();
     }
 
@@ -360,19 +313,29 @@ test.describe('VozGrid worksheet — real browser', () => {
     await expect(ribbonTabs.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
 
     const addressOf = async () => (await page.locator('.sheet-formula-address').innerText()).trim();
-    const cellAtAddress = (address, columnIndex = 0) => {
-      const rowNumber = address.replace(/^[A-Z]+/, '');
-      return page
-        .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
-        .locator('td.sheet-cell')
-        .nth(columnIndex);
-    };
+    // A cell is located by the row number its own header renders, never by the
+    // formula bar. The formula bar reports the row's stored `rowIndex`, while
+    // the header reports the same number — but reading it off the row that was
+    // actually clicked removes any dependence on how the two are derived, so a
+    // mismatch can never make this test assert against the wrong cell.
+    const rowNumberOf = (rowLocator) => rowLocator
+      .locator('.sheet-row-header span')
+      .first()
+      .innerText()
+      .then((text) => text.trim());
+    const cellAtRow = (rowNumber, columnIndex = 0) => page
+      .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+      .locator('td.sheet-cell')
+      .nth(columnIndex);
 
     // --- 1. Select the first cell ------------------------------------------
-    await page.locator('tr.sheet-row').first().locator('td.sheet-cell').first().click();
+    const firstRow = page.locator('tr.sheet-row').first();
+    await firstRow.locator('td.sheet-cell').first().click();
     const address = await addressOf();
     expect(address, 'a cell must be selected').toMatch(/^[A-Z]+\d+$/);
-    const cell = () => cellAtAddress(address);
+    const rowNumber = await rowNumberOf(firstRow);
+    expect(rowNumber, 'the clicked row must render a row number').toMatch(/^\d+$/);
+    const cell = () => cellAtRow(rowNumber);
     // Formatting is presentation: the stored value must be untouched by every
     // step below, so it is captured before any of them run.
     const valueBefore = await cell().locator('.sheet-cell-value').innerText();
@@ -445,6 +408,149 @@ test.describe('VozGrid worksheet — real browser', () => {
     await expect(cell(), 'reset must clear bold').not.toHaveCSS('font-weight', '700', { timeout: 20_000 });
 
     // --- 10. No console errors or failed requests --------------------------
+    expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
+  });
+
+  /**
+   * Borders: drawing on a range, restyling, recolouring, clearing, undo and
+   * persistence across a reload.
+   *
+   * Every assertion observes the rendered inline style of a real cell, and the
+   * range is selected with the grid's own shift-click, so the test exercises the
+   * same path a user does. Nothing is stubbed.
+   */
+  test('draws, restyles and clears borders on a range, and they survive a reload', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheet(page);
+
+    const panel = page.getByRole('tabpanel');
+    const rowNumberOf = (rowLocator) => rowLocator
+      .locator('.sheet-row-header span')
+      .first()
+      .innerText()
+      .then((text) => text.trim());
+    const cellAt = (rowNumber, columnIndex) => page
+      .locator(`tr.sheet-row:has(.sheet-row-header span:text-is("${rowNumber}"))`)
+      .locator('td.sheet-cell')
+      .nth(columnIndex);
+
+    // --- 1. Select a 2x2 block ------------------------------------------
+    // The row numbers are read from the rows themselves, so the block is
+    // wherever the worksheet happens to start, not a hard-coded address.
+    const firstRow = page.locator('tr.sheet-row').first();
+    const secondRow = page.locator('tr.sheet-row').nth(1);
+    await firstRow.locator('td.sheet-cell').first().click();
+    // Shift-click the opposite corner: the grid must report a range, so the
+    // border commands below run against four cells, not one.
+    await secondRow.locator('td.sheet-cell').nth(2).click({ modifiers: ['Shift'] });
+    const rowNumbers = await Promise.all([firstRow, secondRow].map((row) => rowNumberOf(row)));
+    const block = [
+      [rowNumbers[0], 0], [rowNumbers[0], 2],
+      [rowNumbers[1], 0], [rowNumbers[1], 2],
+    ];
+
+    // --- 2. All Borders draws every edge of every cell -------------------
+    await panel.getByRole('button', { name: 'Borders', exact: true }).click();
+    await page.getByRole('option', { name: 'All Borders' }).click();
+    // Whether an edge exists is answered by its WIDTH: the stylesheet reset
+    // gives every cell `border-style: solid` with a width of 0, so a style
+    // assertion cannot tell "no border" from "a border".
+    for (const [rowNumber, columnIndex] of block) {
+      const cell = cellAt(rowNumber, columnIndex);
+      await expect(cell, `cell ${rowNumber}/${columnIndex} must get a top border`).toHaveCSS(
+        'border-top-width',
+        '1px',
+        { timeout: 20_000 },
+      );
+      await expect(cell).toHaveCSS('border-bottom-width', '1px');
+      await expect(cell).toHaveCSS('border-left-width', '1px');
+      await expect(cell).toHaveCSS('border-right-width', '1px');
+      await expect(cell).toHaveCSS('border-top-color', 'rgb(74, 68, 85)');
+    }
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'borders-all.png'), fullPage: false });
+
+    // --- 3. Border style -------------------------------------------------
+    await panel.getByRole('button', { name: 'Border Style', exact: true }).click();
+    await page.getByRole('option', { name: 'Dashed' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'the border style must change').toHaveCSS('border-top-style', 'dashed', {
+        timeout: 20_000,
+      });
+    }
+
+    // --- 4. Border weight ------------------------------------------------
+    await panel.getByRole('button', { name: 'Border Weight', exact: true }).click();
+    await page.getByRole('option', { name: 'Thick' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'the border weight must change').toHaveCSS(
+        'border-top-width',
+        '3px',
+        { timeout: 20_000 },
+      );
+    }
+
+    // --- 5. Border colour ------------------------------------------------
+    await panel.getByRole('button', { name: 'Border Colour', exact: true }).click();
+    const borderPicker = page.getByRole('dialog', { name: 'Border Colour picker' });
+    await expect(borderPicker).toBeVisible();
+    await borderPicker.getByRole('button', { name: 'Violet' }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'the border colour must change').toHaveCSS(
+        'border-top-color',
+        'rgb(122, 76, 255)',
+        { timeout: 20_000 },
+      );
+    }
+
+    await page.screenshot({ path: path.join(SHOT_DIR, 'borders-styled.png'), fullPage: false });
+
+    // --- 6. Clear Borders removes every edge -----------------------------
+    await panel.getByRole('button', { name: 'Clear Borders', exact: true }).click();
+    for (const [rowNumber, columnIndex] of block) {
+      await expect(cellAt(rowNumber, columnIndex), 'clearing borders must remove the top edge').toHaveCSS(
+        'border-top-width',
+        '0px',
+        { timeout: 20_000 },
+      );
+      await expect(cellAt(rowNumber, columnIndex)).toHaveCSS('border-left-width', '0px');
+    }
+
+    // --- 7. Re-apply, then reload: borders are stored beside the value ----
+    await panel.getByRole('button', { name: 'Borders', exact: true }).click();
+    await page.getByRole('option', { name: 'Outside Borders' }).click();
+    await expect(cellAt(rowNumbers[0], 0), 'an outside border must be drawn on the range edge').toHaveCSS(
+      'border-top-width',
+      '1px',
+      { timeout: 20_000 },
+    );
+    await expect(cellAt(rowNumbers[1], 2)).toHaveCSS('border-bottom-width', '1px');
+    // The interior of the range is left alone by an outside border.
+    await expect(cellAt(rowNumbers[1], 1), 'an outside border must not draw inside the range').toHaveCSS(
+      'border-top-width',
+      '0px',
+      { timeout: 20_000 },
+    );
+
+    await page.reload();
+    await page.getByRole('grid').waitFor({ timeout: 30_000 });
+    await expect(cellAt(rowNumbers[0], 0), 'the border must survive a reload').toHaveCSS('border-top-width', '1px', {
+      timeout: 20_000,
+    });
+    await expect(cellAt(rowNumbers[1], 2), 'the border must survive a reload').toHaveCSS('border-bottom-width', '1px', {
+      timeout: 20_000,
+    });
+
+    // --- 8. Reset Borders in the Appearance group -------------------------
+    await panel.getByRole('button', { name: 'Reset Borders', exact: true }).click();
+    await expect(cellAt(rowNumbers[0], 0), 'reset borders must remove the edge').toHaveCSS('border-top-width', '0px', {
+      timeout: 20_000,
+    });
+
+    // --- 9. No console errors or failed requests --------------------------
     expect(problems, `browser problems: ${problems.join('\n')}`).toEqual([]);
   });
 });

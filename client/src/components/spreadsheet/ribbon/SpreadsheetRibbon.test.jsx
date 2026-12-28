@@ -70,7 +70,7 @@ describe('SpreadsheetRibbon', () => {
 
   it('shows the Home tab command groups', () => {
     renderRibbon();
-    for (const label of ['Clipboard', 'Font', 'Alignment', 'Number', 'Styles', 'Editing']) {
+    for (const label of ['Clipboard', 'Font', 'Borders', 'Alignment', 'Number', 'Appearance', 'Editing']) {
       expect(within(panel()).getByRole('group', { name: label })).toBeTruthy();
     }
   });

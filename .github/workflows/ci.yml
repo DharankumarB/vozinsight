@@ -93,9 +93,9 @@ jobs:
           JWT_SECRET: ci-only-secret-not-a-real-credential-0000000000
           MONGODB_URI: mongodb://127.0.0.1:27017/vozinsight_unused
 
-      # Reported separately so a Phase 3.2 regression can never hide inside a
-      # larger aggregate number. Also a gate.
-      - name: Run the Phase 3.2 formatting suites
+      # Reported separately so a Phase 3.2/3.3 formatting regression can never
+      # hide inside a larger aggregate number. Also a gate.
+      - name: Run the Phase 3.3 formatting suites (includes Phase 3.2 coverage)
         id: formatting
         if: always()
         run: |
@@ -155,10 +155,33 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
-            --jq '[.check_runs[] | select(.name=="Server tests (real MongoDB)") | .id] | .[0]')
+          # On a pull_request event GITHUB_SHA is the *merge* commit, and check
+          # runs are attached to the head commit — so querying by GITHUB_SHA
+          # finds nothing and the details are silently never published. Use the
+          # head sha the event carries, and fall back to GITHUB_SHA on a push.
+          COMMIT_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+          NAME="Server tests (real MongoDB)"
+          if ! CHECK_RUNS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs"); then
+            echo "::notice title=Publish skipped::gh api could not list check runs for $COMMIT_SHA"
+            exit 0
+          fi
+          # A commit can carry one check run per triggering event — a push and a
+          # pull_request both run this workflow — so the name alone is ambiguous, and
+          # publishing to the other event's run puts the details where nobody reads
+          # them. Each check run's html_url carries the id of the run that created it,
+          # so this matches the run executing right now. The filter is piped to the real
+          # jq: `gh api --jq` takes exactly one argument, so passing --arg makes
+          # gh reject the command ("accepts 1 arg(s), received 4"), the lookup
+          # returns nothing and the step would exit 0 having published nothing.
+          RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg run "$GITHUB_RUN_ID" --arg name "$NAME" \
+            '.check_runs[] | select(.html_url | contains("/actions/runs/" + $run + "/")) | select(.name == $name) | .id' | head -1)
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "No check run found for $GITHUB_SHA; skipping publish."
+            echo "::notice title=Publish fallback::no check run belongs to run $GITHUB_RUN_ID for $COMMIT_SHA; using the newest \"$NAME\" run"
+            RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg name "$NAME" \
+              '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
+          fi
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::notice title=Publish skipped::no check run matched \"$NAME\" for $COMMIT_SHA"
             exit 0
           fi
           {
@@ -300,9 +323,13 @@ jobs:
   e2e:
     name: Browser E2E (Playwright)
     runs-on: ubuntu-latest
-    # Needed only to publish the captured screenshots back onto the branch.
+    # Nothing in this job writes to the repository: the captured screenshots are
+    # an artifact, not a commit. `checks: write` is only for the failure details,
+    # which are written onto this job's own check run because job logs and
+    # artifacts are not downloadable from every environment.
     permissions:
-      contents: write
+      contents: read
+      checks: write
     services:
       mongo:
         image: mongo:7.0
@@ -321,6 +348,9 @@ jobs:
       VITE_API_URL: http://localhost:5000/api
       E2E_EMAIL: e2e@example.test
       E2E_PASSWORD: E2eTestPassword!234
+      # How many browser tests this suite must run. At job level because the
+      # guard step reads it, not only the step that runs Playwright.
+      EXPECTED_E2E_TESTS: '7'
     steps:
       - uses: actions/checkout@v4
 
@@ -370,7 +400,6 @@ jobs:
         working-directory: client
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
-          EXPECTED_E2E_TESTS: '4'
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
 
       # CI job logs are not downloadable from every environment, so surface the
@@ -389,12 +418,16 @@ jobs:
             for (const spec of node.specs||[]) {
               let msg='';
               for (const t of spec.tests||[]) for (const res of t.results||[]) if (res.error && res.error.message) msg = res.error.message;
-              out.push(spec.title+' :: '+msg.split('\n').slice(0,6).join(' | '));
+              // Twenty lines: an assertion failure names the locator, the
+              // expected value and the received value, and the received value
+              // is the only line that says what actually happened. Six lines
+              // cut it off, which is what made the earlier failures unreadable.
+              out.push(spec.title+' :: '+msg.split('\n').slice(0,20).join(' | '));
             }
             for (const c of node.suites||[]) walk(c);
           };
           for (const su of r.suites||[]) walk(su);
-          console.log('::error title=Browser test failure::'+out.join(' /// ').slice(0,1700));
+          console.log('::error title=Browser test failure::'+out.join(' /// ').slice(0,9000));
           "
 
       # Two ways a browser run can look green while proving nothing: Playwright
@@ -448,24 +481,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # The acceptance report shows these screenshots, and artifact downloads
-      # are not reachable from every environment, so publish them onto the
-      # branch. The step is idempotent: an identical render produces no new
-      # commit, and the message carries [skip ci] so it cannot loop.
-      - name: Publish ribbon screenshots to the branch
-        if: success() && github.event_name == 'push'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p docs/phase3.1-screenshots
-          cp ribbon-shots/*.png docs/phase3.1-screenshots/
-          git add docs/phase3.1-screenshots
-          if git diff --cached --quiet; then
-            echo "Screenshots unchanged; nothing to publish."
-            exit 0
-          fi
-          git commit -m "docs: publish Phase 3.1 ribbon screenshots [skip ci]"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+      # There is deliberately no step that commits these screenshots back onto
+      # the branch. Doing so pushed a `docs: publish ... [skip ci]` commit, and a
+      # commit that skips CI carries no check runs at all — so the moment that
+      # commit became the PR head, the pull request showed no verification for
+      # its own head commit and reported UNSTABLE. The screenshots stay an
+      # artifact; `docs/phase3.1-screenshots/` holds the copies committed with
+      # the acceptance report.
 
       - name: Summarize E2E results
         if: always()
@@ -476,6 +498,57 @@ jobs:
             tail -30 /tmp/e2e.log || echo "(no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Job logs and artifacts are not downloadable from every environment, so
+      # the failing spec titles and their assertion messages are published to
+      # the check run, where they can be read from the API.
+      - name: Publish browser failures to the check run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # See the server job: on a pull_request event GITHUB_SHA is the merge
+          # commit, which carries no check runs, so the query below would find
+          # nothing and the details would never be published.
+          COMMIT_SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+          NAME="Browser E2E (Playwright)"
+          if ! CHECK_RUNS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/check-runs"); then
+            echo "::notice title=Publish skipped::gh api could not list check runs for $COMMIT_SHA"
+            exit 0
+          fi
+          # A commit can carry one check run per triggering event — a push and a
+          # pull_request both run this workflow — so the name alone is ambiguous, and
+          # publishing to the other event's run puts the details where nobody reads
+          # them. Each check run's html_url carries the id of the run that created it,
+          # so this matches the run executing right now. The filter is piped to the real
+          # jq: `gh api --jq` takes exactly one argument, so passing --arg makes
+          # gh reject the command ("accepts 1 arg(s), received 4"), the lookup
+          # returns nothing and the step would exit 0 having published nothing.
+          RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg run "$GITHUB_RUN_ID" --arg name "$NAME" \
+            '.check_runs[] | select(.html_url | contains("/actions/runs/" + $run + "/")) | select(.name == $name) | .id' | head -1)
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::notice title=Publish fallback::no check run belongs to run $GITHUB_RUN_ID for $COMMIT_SHA; using the newest \"$NAME\" run"
+            RUN_ID=$(printf '%s' "$CHECK_RUNS" | jq -r --arg name "$NAME" \
+              '[.check_runs[] | select(.name==$name) | .id] | .[-1]')
+          fi
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::notice title=Publish skipped::no check run matched \"$NAME\" for $COMMIT_SHA"
+            exit 0
+          fi
+          {
+            echo "DIAGNOSTICS (cell inline + computed style, dumped by the test)"
+            grep -E "DIAG" /tmp/e2e.log | head -80 || true
+            echo
+            echo "FAILURES"
+            grep -E -A14 "✘|Error:|expect\(" /tmp/e2e.log | head -200 || true
+            echo
+            echo "TAIL OF PLAYWRIGHT LOG"
+            tail -40 /tmp/e2e.log || true
+          } > /tmp/e2e-published.txt
+          jq -Rs '{output:{title:"Browser E2E details", summary:.}}' /tmp/e2e-published.txt > /tmp/e2e-payload.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input /tmp/e2e-payload.json > /dev/null
+          echo "published browser details to check run $RUN_ID"
 
       - name: Upload Playwright report
         if: always()

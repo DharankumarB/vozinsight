@@ -30,19 +30,84 @@ export const FONT_SIZES = Object.freeze([8, 9, 10, 11, 12, 14, 16, 18, 24]);
  * ribbon, and a custom `<input type="color">` covers anything else.
  */
 export const PALETTE = Object.freeze([
-  { value: '#e8e8f0', label: 'Default text' },
-  { value: '#e8b64c', label: 'Gold' },
-  { value: '#7a4cff', label: 'Violet' },
-  { value: '#19c8ee', label: 'Cyan' },
-  { value: '#3ddc97', label: 'Green' },
-  { value: '#ff7a7a', label: 'Red' },
-  { value: '#ff9f43', label: 'Orange' },
+  // Neutral ramp, light to dark.
   { value: '#ffffff', label: 'White' },
+  { value: '#f4f4f7', label: 'Paper' },
+  { value: '#e7e5ec', label: 'Ash' },
+  { value: '#d6d3dd', label: 'Pewter' },
+  { value: '#b9b4c2', label: 'Stone' },
+  { value: '#8b8697', label: 'Slate' },
+  { value: '#5c5669', label: 'Graphite' },
+  { value: '#3f3a4a', label: 'Charcoal' },
   { value: '#0d0d17', label: 'Ink' },
-  { value: '#1f2b4d', label: 'Deep navy' },
+  // Interface violet ramp.
+  { value: '#efe4ff', label: 'Lavender mist' },
+  { value: '#d8c2ff', label: 'Lavender' },
+  { value: '#b48cff', label: 'Wisteria' },
+  { value: '#7a4cff', label: 'Violet' },
   { value: '#2a1b4d', label: 'Deep violet' },
+  // Restrained status tints.
+  { value: '#ffe9c7', label: 'Cream' },
+  { value: '#ffd28a', label: 'Amber' },
+  { value: '#e8b64c', label: 'Gold' },
+  { value: '#c98f2b', label: 'Ochre' },
+  { value: '#d8f5e6', label: 'Mint' },
+  { value: '#9fe3c4', label: 'Seafoam' },
+  { value: '#3ddc97', label: 'Green' },
+  { value: '#1f8f63', label: 'Forest' },
+  { value: '#ffe0e6', label: 'Blush' },
+  { value: '#ffb3c1', label: 'Rose' },
+  { value: '#ff7a7a', label: 'Red' },
+  { value: '#c94a4a', label: 'Brick' },
+  { value: '#19c8ee', label: 'Cyan' },
+  { value: '#1f2b4d', label: 'Deep navy' },
   { value: '#123a2a', label: 'Deep green' },
 ]);
+
+/**
+ * Swatches for borders.
+ *
+ * Borders sit on top of the fill, so they need to read as lines rather than as
+ * blocks: the ramp is darker and includes the ink and white endpoints.
+ */
+export const BORDER_PALETTE = Object.freeze([
+  { value: '#000000', label: 'Black' },
+  { value: '#4a4455', label: 'Graphite' },
+  { value: '#6b6478', label: 'Slate' },
+  { value: '#9a93a6', label: 'Stone' },
+  { value: '#c9c4d2', label: 'Ash' },
+  { value: '#ffffff', label: 'White' },
+  { value: '#7a4cff', label: 'Violet' },
+  { value: '#b48cff', label: 'Wisteria' },
+  { value: '#3ddc97', label: 'Green' },
+  { value: '#e8b64c', label: 'Gold' },
+  { value: '#ff7a7a', label: 'Red' },
+  { value: '#1f6feb', label: 'Blue' },
+]);
+
+/**
+ * Fill presets offered by the appearance commands.
+ *
+ * `colour: null` means "no fill stored" (the sheet default), never a guessed
+ * value, so clearing a fill removes the property instead of painting white.
+ */
+export const FILL_PRESETS = Object.freeze([
+  { id: 'home.appearance.preset.none', label: 'No Fill', colour: null },
+  { id: 'home.appearance.preset.violet', label: 'Violet', colour: '#7a4cff' },
+  { id: 'home.appearance.preset.lavender', label: 'Lavender', colour: '#efe4ff' },
+  { id: 'home.appearance.preset.gold', label: 'Gold', colour: '#e8b64c' },
+  { id: 'home.appearance.preset.mint', label: 'Mint', colour: '#d8f5e6' },
+  { id: 'home.appearance.preset.rose', label: 'Rose', colour: '#ffb3c1' },
+]);
+
+/** Which edges a border can be drawn on. */
+export const BORDER_SIDES = Object.freeze(['top', 'bottom', 'left', 'right']);
+
+/** Border line styles. Mirrors `BORDER_STYLES` in the server's cellFormat. */
+export const BORDER_STYLES = Object.freeze(['solid', 'dashed', 'dotted']);
+
+/** Border thicknesses in pixels. Mirrors the server's `BORDER_WIDTHS`. */
+export const BORDER_WIDTHS = Object.freeze([1, 2, 3]);
 
 /** Properties this phase understands. Mirrors the server's STYLE_KEYS. */
 export const STYLE_KEYS = Object.freeze([
@@ -54,6 +119,7 @@ export const STYLE_KEYS = Object.freeze([
   'strike',
   'fontColor',
   'fillColor',
+  'borders',
 ]);
 
 /** A patch that clears every style property, returning a cell to its default. */
@@ -66,6 +132,7 @@ export const RESET_STYLE_PATCH = Object.freeze({
   strike: false,
   fontColor: null,
   fillColor: null,
+  borders: null,
 });
 
 /** Folds a patch into an existing style, dropping properties set back to default. */
@@ -73,10 +140,57 @@ export function mergeStyle(existing, patch = {}) {
   const merged = { ...(existing || {}) };
   for (const [key, value] of Object.entries(patch)) {
     if (!STYLE_KEYS.includes(key)) continue;
-    if (value === null || value === undefined || value === false) delete merged[key];
-    else merged[key] = value;
+    if (value === null || value === undefined || value === false) {
+      delete merged[key];
+      continue;
+    }
+    if (key === 'borders') {
+      merged.borders = mergeBorders(merged.borders, value);
+      if (Object.keys(merged.borders).length === 0) delete merged.borders;
+      continue;
+    }
+    merged[key] = value;
   }
   return merged;
+}
+
+/**
+ * Merges a border patch into an existing border map, side by side.
+ *
+ * A border is nested three levels deep (`borders.<side>.<property>`), so a
+ * shallow spread would replace the whole edge map and silently delete the
+ * other three sides whenever one property changed. Each side is merged on its
+ * own, and a `null` side removes that edge only. Mirrors `applyStylePatch` in
+ * the server, so an optimistic update in the browser matches what is stored.
+ *
+ * @param {object|null|undefined} existing
+ * @param {object} patch  e.g. `{ top: { color: '#ff7a7a' }, left: null }`
+ * @returns {object}
+ */
+export function mergeBorders(existing, patch = {}) {
+  const merged = {};
+  if (existing && typeof existing === 'object') {
+    for (const side of BORDER_SIDES) {
+      const edge = existing[side];
+      if (!edge || typeof edge !== 'object') continue;
+      merged[side] = { ...edge };
+    }
+  }
+  for (const [side, value] of Object.entries(patch || {})) {
+    if (!BORDER_SIDES.includes(side)) continue;
+    if (value === null || value === undefined) {
+      delete merged[side];
+      continue;
+    }
+    if (typeof value !== 'object') continue;
+    merged[side] = { ...(merged[side] || {}), ...value };
+  }
+  return merged;
+}
+
+/** `top` -> `Top`, for the `borderTop` CSS property. */
+function capitalise(value) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 /** True when a cell carries no formatting at all. */
@@ -131,6 +245,17 @@ export function styleToCss(style) {
   else if (style.strike) css.textDecoration = 'line-through';
   if (style.fontColor) css.color = style.fontColor;
   if (style.fillColor) css.backgroundColor = style.fillColor;
+  for (const side of BORDER_SIDES) {
+    const edge = style.borders?.[side];
+    if (!edge || typeof edge !== 'object') continue;
+    // A side with no style is not drawn: ExcelJS treats it the same way, so a
+    // hand-edited document cannot put a line on screen that is absent in the
+    // export.
+    if (!BORDER_STYLES.includes(edge.style)) continue;
+    const width = BORDER_WIDTHS.includes(edge.width) ? edge.width : 1;
+    const colour = edge.color || '#9a93a6';
+    css[`border${capitalise(side)}`] = `${width}px ${edge.style} ${colour}`;
+  }
   if (Object.keys(css).length === 0) return undefined;
   cssCache.set(style, css);
   return css;
@@ -209,6 +334,20 @@ export function selectionStyle(selection, rows, columns) {
 export function replaceStylePatch(style = {}) {
   const patch = {};
   for (const key of STYLE_KEYS) {
+    if (key === 'borders') {
+      // Borders nest one level deeper than every other property, and the server
+      // *merges* a border map rather than replacing it. Expanding the map into
+      // an explicit entry per side — `null` for a side the source does not
+      // carry — turns the merge into an exact replacement, so pasting a cell
+      // with one border over a cell with four leaves exactly one.
+      const borders = style.borders;
+      patch.borders = {};
+      for (const side of BORDER_SIDES) {
+        const edge = borders && typeof borders === 'object' ? borders[side] : null;
+        patch.borders[side] = edge && typeof edge === 'object' ? { ...edge } : null;
+      }
+      continue;
+    }
     patch[key] = style[key] === undefined ? null : style[key];
   }
   return patch;
@@ -269,4 +408,193 @@ export function buildPasteFormattingUpdates(selection, styleMatrix, rows, column
     }
   }
   return updates;
+}
+
+/**
+ * Border commands, as stable ids with the edges they draw.
+ *
+ * `all` draws every edge of every cell. `outside` draws only the edges of the
+ * range's outer rectangle. `inside` draws only the edges between two cells of
+ * the range. `top`, `bottom`, `left` and `right` draw that edge of the range's
+ * outer rectangle, which is what Excel's per-edge buttons do. `none` removes
+ * every edge instead of drawing one.
+ */
+export const BORDER_COMMANDS = Object.freeze([
+  { id: 'home.borders.all', label: 'All Borders', sides: 'all', clears: false },
+  { id: 'home.borders.outside', label: 'Outside Borders', sides: 'outside', clears: false },
+  { id: 'home.borders.inside', label: 'Inside Borders', sides: 'inside', clears: false },
+  { id: 'home.borders.top', label: 'Top Border', sides: 'top', clears: false },
+  { id: 'home.borders.bottom', label: 'Bottom Border', sides: 'bottom', clears: false },
+  { id: 'home.borders.left', label: 'Left Border', sides: 'left', clears: false },
+  { id: 'home.borders.right', label: 'Right Border', sides: 'right', clears: false },
+  { id: 'home.borders.none', label: 'No Borders', sides: null, clears: true },
+]);
+
+/** Border thickness and style labels for the ribbon dropdown. */
+export const BORDER_THICKNESS = Object.freeze([
+  { value: 1, label: 'Thin' },
+  { value: 2, label: 'Medium' },
+  { value: 3, label: 'Thick' },
+]);
+
+export const BORDER_STYLES_UI = Object.freeze([
+  { value: 'solid', label: 'Solid' },
+  { value: 'dashed', label: 'Dashed' },
+  { value: 'dotted', label: 'Dotted' },
+]);
+
+/**
+ * The edges a cell of a range should carry for a border command.
+ *
+ * @param {string|null} kind  One of `all`, `outside`, `inside`, `top`, `bottom`,
+ *   `left`, `right`, or `null` for "clear".
+ * @param {object} position  `{ firstRow, lastRow, firstColumn, lastColumn }`.
+ * @returns {Array<string>} side names.
+ */
+export function borderSidesForCell(kind, position) {
+  const { firstRow, lastRow, firstColumn, lastColumn } = position;
+  switch (kind) {
+    case 'all':
+      return ['top', 'bottom', 'left', 'right'];
+    case 'outside':
+      return [
+        ...(firstRow ? ['top'] : []),
+        ...(lastRow ? ['bottom'] : []),
+        ...(firstColumn ? ['left'] : []),
+        ...(lastColumn ? ['right'] : []),
+      ];
+    case 'inside':
+      return [
+        ...(lastRow ? [] : ['bottom']),
+        ...(lastColumn ? [] : ['right']),
+      ];
+    case 'top':
+      return firstRow ? ['top'] : [];
+    case 'bottom':
+      return lastRow ? ['bottom'] : [];
+    case 'left':
+      return firstColumn ? ['left'] : [];
+    case 'right':
+      return lastColumn ? ['right'] : [];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The border patch that removes every edge.
+ *
+ * Sending `null` per side rather than `{ borders: null }` keeps the command
+ * from disturbing an unrelated property; the server drops the empty map.
+ */
+export const RESET_BORDERS_PATCH = Object.freeze({
+  borders: Object.freeze({ top: null, bottom: null, left: null, right: null }),
+});
+
+/**
+ * Builds the per-cell border updates for a selection and a border command.
+ *
+ * A border command is position-dependent — an "outside" border only draws on
+ * the range's outer edges — so each cell gets its own patch rather than one
+ * shared one. Cells whose command draws nothing are skipped, which keeps the
+ * request small on a large range.
+ *
+ * @param {object} selection  { startRow, startColumn, endRow, endColumn }
+ * @param {Array<object>} rows
+ * @param {Array<string>} columns
+ * @param {string|null} kind  A `BORDER_COMMANDS` side spec, or null to clear.
+ * @param {object} definition  `{ style, width, color }` for the edges drawn.
+ * @returns {Array<object>}
+ */
+export function buildBorderUpdates(selection, rows, columns, kind, definition = {}) {
+  const updates = [];
+  if (!selection) return updates;
+  for (let rowIndex = selection.startRow; rowIndex <= selection.endRow; rowIndex += 1) {
+    const row = rows[rowIndex];
+    if (!row) continue;
+    for (let columnIndex = selection.startColumn; columnIndex <= selection.endColumn; columnIndex += 1) {
+      const column = columns[columnIndex];
+      if (!column) continue;
+      const sides = kind
+        ? borderSidesForCell(kind, {
+          firstRow: rowIndex === selection.startRow,
+          lastRow: rowIndex === selection.endRow,
+          firstColumn: columnIndex === selection.startColumn,
+          lastColumn: columnIndex === selection.endColumn,
+        })
+        : BORDER_SIDES;
+      const borders = {};
+      for (const side of sides) {
+        borders[side] = kind ? { ...definition } : null;
+      }
+      if (Object.keys(borders).length === 0) continue;
+      updates.push({
+        rowId: row.id,
+        rowIndex: row.rowIndex,
+        column,
+        columnIndex,
+        style: { borders },
+      });
+    }
+  }
+  return updates;
+}
+
+/**
+ * Whether every cell in a selection carries the same value for a border side
+ * and property. Used for the ribbon's pressed state.
+ *
+ * @returns {boolean}
+ */
+export function allCellsHaveBorder(selection, rows, columns, side, property) {
+  if (!selection) return false;
+  for (let rowIndex = selection.startRow; rowIndex <= selection.endRow; rowIndex += 1) {
+    const row = rows[rowIndex];
+    if (!row) continue;
+    for (let columnIndex = selection.startColumn; columnIndex <= selection.endColumn; columnIndex += 1) {
+      const column = columns[columnIndex];
+      if (!column) continue;
+      if (!row.formatting?.[column]?.borders?.[side]?.[property]) return false;
+    }
+  }
+  return true;
+}
+
+/** The border map of the cell under the end of a selection, or `{}`. */
+export function selectionBorders(selection, rows, columns) {
+  const style = selectionStyle(selection, rows, columns);
+  const borders = style?.borders;
+  if (!borders || typeof borders !== 'object') return {};
+  return borders;
+}
+
+/**
+ * The border of the active cell that the ribbon preview should show.
+ *
+ * A selection can carry four different edges, so the preview summarises: the
+ * most common style and colour across the sides present. `null` when the cell
+ * has no border at all, which is what the "No Borders" swatch shows.
+ *
+ * @returns {{style: string, width: number, color: string}|null}
+ */
+export function previewBorder(borders) {
+  if (!borders || typeof borders !== 'object') return null;
+  const counts = new Map();
+  for (const side of BORDER_SIDES) {
+    const edge = borders[side];
+    if (!edge || typeof edge !== 'object' || !BORDER_STYLES.includes(edge.style)) continue;
+    const key = `${edge.style}|${edge.color || ''}|${edge.width || 1}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  if (counts.size === 0) return null;
+  let best = null;
+  let bestCount = 0;
+  for (const [key, count] of counts.entries()) {
+    if (count > bestCount) {
+      best = key;
+      bestCount = count;
+    }
+  }
+  const [style, color, width] = best.split('|');
+  return { style, width: Number(width) || 1, color: color || '#9a93a6' };
 }

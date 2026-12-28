@@ -62,11 +62,41 @@ export const cellsSchema = z.object({
  * here only guarantees the envelope is well formed, so the service owns the
  * meaning of every property and the two can never disagree.
  */
+/**
+ * One edge of a cell border.
+ *
+ * `null` means "remove this edge"; an object carries any subset of style, width
+ * and colour. Unknown properties are rejected here as well as in
+ * `parseCellStyle`, so a typo cannot be silently stored.
+ */
+const borderSideSchema = z.union([
+  z.null(),
+  z.object({
+    style: z.string().max(16),
+    width: z.number().finite(),
+    color: z.string().max(64),
+  }).partial().strict(),
+]);
+
+/** The four edges of a cell border, each optional. */
+const bordersSchema = z.record(z.string(), borderSideSchema);
+
 export const formattingSchema = z.object({
   updates: z.array(z.object({
     rowId: z.string().trim().min(1).max(50),
     column: z.string().trim().min(1).max(200),
-    style: z.record(z.string(), z.union([z.string().max(64), z.number().finite(), z.boolean(), z.null()])),
+    // A border is the one nested property, so the value union has to admit an
+    // object of sides as well as the flat scalars. Without this the request is
+    // rejected with a 400 before the service ever sees it — which is exactly
+    // what happened when borders were added, and why the browser suite caught
+    // it while the service-level tests did not.
+    style: z.record(z.string(), z.union([
+      z.string().max(64),
+      z.number().finite(),
+      z.boolean(),
+      z.null(),
+      bordersSchema,
+    ])),
   }).strict()).min(1).max(2000),
 }).strict();
 

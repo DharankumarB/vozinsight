@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { iconFor } from './ribbonIcons.js';
-import { resolveDisabled, resolveDisabledReason } from './ribbonConfig.js';
+import { resolveDisabled, resolveDisabledReason, resolveSelected } from './ribbonConfig.js';
 
 /**
  * A dropdown ribbon command (font family, number format, function library…).
@@ -18,6 +18,9 @@ export default function RibbonDropdown({ command, context, onCommand }) {
   const options = command.optionsFromContext
     ? command.optionsFromContext(context || {})
     : (command.options || []);
+  // The value currently in effect, when the command reports one. A border style
+  // or weight dropdown shows which one the active cell already carries.
+  const current = resolveSelected(command, context);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -83,7 +86,10 @@ export default function RibbonDropdown({ command, context, onCommand }) {
                       className="ribbon-dropdown-option"
                       onClick={() => choose(child.value)}
                     >
-                      <span>{child.label}</span>
+                      {child.swatch && (
+                      <span className="ribbon-dropdown-swatch" style={{ background: child.swatch }} aria-hidden="true" />
+                    )}
+                    <span>{child.label}</span>
                       {child.description && <small>{child.description}</small>}
                     </button>
                   ))}
@@ -95,13 +101,16 @@ export default function RibbonDropdown({ command, context, onCommand }) {
                 type="button"
                 key={option.value}
                 role="option"
-                aria-selected={false}
+                aria-selected={String(option.value) === String(current)}
                 aria-disabled={option.disabled || undefined}
                 disabled={option.disabled}
                 title={option.disabled ? option.disabledReason || 'Not available yet' : option.description}
-                className="ribbon-dropdown-option"
+                className={`ribbon-dropdown-option${option.swatch ? ' ribbon-dropdown-option--swatch' : ''}`}
                 onClick={() => { if (!option.disabled) choose(option.value); }}
               >
+                {option.swatch && (
+                  <span className="ribbon-dropdown-swatch" style={{ background: option.swatch }} aria-hidden="true" />
+                )}
                 <span>{option.label}</span>
                 {option.description && <small>{option.description}</small>}
               </button>

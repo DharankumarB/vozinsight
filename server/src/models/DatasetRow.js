@@ -25,6 +25,9 @@ const datasetRowSchema = new mongoose.Schema({
   // Cell formatting keyed by column name, e.g.
   // { Premium: { bold: true, fillColor: "#1f6feb" } }.
   //
+  // A cell's borders nest one level deeper, one entry per edge:
+  // { Premium: { borders: { top: { style: "solid", color: "#1f6feb", width: 1 } } } }.
+  //
   // Presentation, not data: it is kept beside `formulas` rather than inside
   // `rowData` so a style can never overwrite or be mistaken for an imported
   // value. Keyed by the row's own `_id` plus the column name, both of which are

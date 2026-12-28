@@ -161,10 +161,11 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
         const style = row.formatting?.[column];
         if (!style) return;
         const mapped = styleToXlsx(style);
-        if (!mapped.font && !mapped.fill) return;
+        if (!mapped.font && !mapped.fill && !mapped.border) return;
         const target = added.getCell(index + 1);
         if (mapped.font) target.font = mapped.font;
         if (mapped.fill) target.fill = mapped.fill;
+        if (mapped.border) target.border = mapped.border;
       });
       added.commit();
       processed += 1;

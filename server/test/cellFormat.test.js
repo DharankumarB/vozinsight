@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ALLOWED_FONT_FAMILIES,
+  BORDER_SIDES,
+  BORDER_STYLES,
+  BORDER_WIDTHS,
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
   STYLE_KEYS,
@@ -30,6 +33,7 @@ describe('cell formatting', () => {
       strike: true,
       fontColor: '#1f6feb',
       fillColor: '#123456',
+      borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } },
     });
     assert.deepEqual(parsed.set, {
       fontFamily: 'consolas',
@@ -40,6 +44,7 @@ describe('cell formatting', () => {
       strike: true,
       fontColor: '#1f6feb',
       fillColor: '#123456',
+      borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } },
     });
     assert.deepEqual(parsed.remove, []);
   });
@@ -157,7 +162,7 @@ describe('cell formatting', () => {
   });
 
   it('does not claim support for properties ExcelJS would not receive', () => {
-    // Alignment, borders and number formats are out of scope for this phase.
+    // Alignment and number formats are out of scope for this phase.
     const mapped = styleToXlsx({ bold: true });
     assert.deepEqual(Object.keys(mapped.font).sort(), ['bold']);
     assert.equal(mapped.fill, undefined);
@@ -169,7 +174,142 @@ describe('cell formatting', () => {
 
   it('keeps the property list closed and documented', () => {
     assert.deepEqual([...STYLE_KEYS].sort(), [
-      'bold', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'italic', 'strike', 'underline',
+      'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'italic', 'strike',
+      'underline',
     ]);
+    assert.deepEqual([...BORDER_SIDES], ['top', 'bottom', 'left', 'right']);
+    assert.deepEqual([...BORDER_STYLES], ['solid', 'dashed', 'dotted']);
+    assert.deepEqual([...BORDER_WIDTHS], [1, 2, 3]);
+  });
+
+  describe('borders', () => {
+    it('accepts every side, style and width', () => {
+      const parsed = parseCellStyle({
+        borders: {
+          top: { style: 'solid', color: '#1f6feb', width: 1 },
+          bottom: { style: 'dashed', color: '#e8b64c', width: 2 },
+          left: { style: 'dotted', color: '#3ddc97', width: 3 },
+          right: { style: 'solid', color: '#ff7a7a', width: 2 },
+        },
+      });
+      assert.deepEqual(parsed.set.borders, {
+        top: { style: 'solid', color: '#1f6feb', width: 1 },
+        bottom: { style: 'dashed', color: '#e8b64c', width: 2 },
+        left: { style: 'dotted', color: '#3ddc97', width: 3 },
+        right: { style: 'solid', color: '#ff7a7a', width: 2 },
+      });
+      assert.deepEqual(parsed.remove, []);
+    });
+
+    it('lowercases border colours like every other colour', () => {
+      const parsed = parseCellStyle({ borders: { top: { color: '#ABCDEF' } } });
+      assert.equal(parsed.set.borders.top.color, '#abcdef');
+    });
+
+    it('rejects an unknown side instead of ignoring it', () => {
+      assert.throws(() => parseCellStyle({ borders: { diagonal: { style: 'solid' } } }), /Unknown border side/);
+    });
+
+    it('rejects an unsupported style, width and colour', () => {
+      assert.throws(() => parseCellStyle({ borders: { top: { style: 'wavy' } } }), /Border style must be one of/);
+      assert.throws(() => parseCellStyle({ borders: { top: { width: 5 } } }), /Border width must be one of/);
+      assert.throws(() => parseCellStyle({ borders: { top: { width: 1.5 } } }), /Border width must be one of/);
+      assert.throws(() => parseCellStyle({ borders: { top: { color: 'red' } } }), /Border colour must be a six-digit/);
+    });
+
+    it('rejects an unknown property inside a side', () => {
+      assert.throws(() => parseCellStyle({ borders: { top: { radius: 4 } } }), /Unsupported border property/);
+    });
+
+    it('treats null on one side as a removal of that side only', () => {
+      const parsed = parseCellStyle({ borders: { top: null, bottom: { style: 'solid' } } });
+      assert.deepEqual(parsed.remove, ['borders.top']);
+      assert.deepEqual(parsed.set.borders, { bottom: { style: 'solid' } });
+    });
+
+    it('treats null on borders as a removal of every side', () => {
+      const parsed = parseCellStyle({ borders: null });
+      assert.deepEqual(parsed.remove, ['borders']);
+      assert.deepEqual(parsed.set, {});
+    });
+
+    it('merges one side without disturbing the other three', () => {
+      const existing = {
+        bold: true,
+        borders: {
+          top: { style: 'solid', color: '#1f6feb', width: 1 },
+          bottom: { style: 'solid', color: '#1f6feb', width: 1 },
+        },
+      };
+      const merged = applyStylePatch(existing, parseCellStyle({ borders: { top: { color: '#ff7a7a' } } }));
+
+      assert.deepEqual(merged.borders, {
+        top: { style: 'solid', color: '#ff7a7a', width: 1 },
+        bottom: { style: 'solid', color: '#1f6feb', width: 1 },
+      });
+      assert.equal(merged.bold, true, 'an unrelated property survives');
+    });
+
+    it('does not mutate the stored style it was given', () => {
+      const existing = { borders: { top: { style: 'solid', color: '#1f6feb', width: 1 } } };
+      applyStylePatch(existing, parseCellStyle({ borders: { top: { color: '#ff7a7a' } } }));
+      assert.equal(existing.borders.top.color, '#1f6feb');
+    });
+
+    it('removes a side without removing the rest of the borders', () => {
+      const existing = { borders: { top: { style: 'solid' }, bottom: { style: 'dashed' } } };
+      const merged = applyStylePatch(existing, parseCellStyle({ borders: { top: null } }));
+      assert.deepEqual(merged.borders, { bottom: { style: 'dashed' } });
+    });
+
+    it('drops an empty borders object instead of storing nothing', () => {
+      const existing = { borders: { top: { style: 'solid' } } };
+      const merged = applyStylePatch(existing, parseCellStyle({ borders: { top: null } }));
+      assert.deepEqual(merged, {});
+    });
+
+    it('keeps an unreadable stored side from discarding the readable ones', () => {
+      const clean = sanitizeStoredStyle({
+        borders: {
+          top: { style: 'solid', color: '#1f6feb', width: 1 },
+          bottom: { style: 'wavy', color: '#e8b64c' },
+        },
+      });
+      assert.deepEqual(clean.borders, { top: { style: 'solid', color: '#1f6feb', width: 1 } });
+    });
+
+    it('maps borders onto the ExcelJS border shape', () => {
+      const mapped = styleToXlsx({
+        borders: {
+          top: { style: 'solid', color: '#1f6feb', width: 1 },
+          bottom: { style: 'solid', color: '#e8b64c', width: 3 },
+          left: { style: 'dashed', color: '#3ddc97', width: 2 },
+          right: { style: 'dotted', color: '#ff7a7a', width: 1 },
+        },
+      });
+      assert.deepEqual(mapped.border, {
+        top: { style: 'thin', color: { argb: 'FF1F6FEB' } },
+        bottom: { style: 'thick', color: { argb: 'FFE8B64C' } },
+        left: { style: 'mediumDashed', color: { argb: 'FF3DDC97' } },
+        right: { style: 'dotted', color: { argb: 'FFFF7A7A' } },
+      });
+    });
+
+    it('writes no border for a side that carries no definition', () => {
+      const mapped = styleToXlsx({ borders: { top: { style: 'solid' } } });
+      assert.deepEqual(Object.keys(mapped.border), ['top']);
+      assert.equal(mapped.border.top.color, undefined, 'no colour means no argb');
+    });
+
+    it('never writes an unsupported border style into the workbook', () => {
+      // A hand-edited document: the stored value is unusable and is dropped.
+      const mapped = styleToXlsx({ borders: { top: { style: 'wavy', color: '#1f6feb' } } });
+      assert.equal(mapped.border, undefined);
+    });
+
+    it('keeps a border that has only a colour by defaulting the style', () => {
+      const mapped = styleToXlsx({ borders: { top: { color: '#1f6feb' } } });
+      assert.equal(mapped.border.top.style, 'thin');
+    });
   });
 });
