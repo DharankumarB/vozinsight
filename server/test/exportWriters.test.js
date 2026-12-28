@@ -100,3 +100,111 @@ test('writes a professional PDF export with a valid document structure', async (
     assert.ok(buffer.length > 1000);
   });
 });
+
+
+test('writes merged rectangles, column widths and row heights into the workbook', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    const rows = [];
+    for (let index = 0; index < 6; index += 1) {
+      rows.push({ index, name: `name-${index}`, amount: String(index), recorded: '', active: 'true' });
+    }
+    await writeXlsxExport({
+      filePath,
+      columns: ['name', 'amount', 'recorded', 'active'],
+      columnTypes,
+      rows: rowsOf(rows),
+      meta: {
+        sheetLayout: {
+          merges: [
+            { startRow: 0, endRow: 1, startColumn: 'name', endColumn: 'amount' },
+            { startRow: 3, endRow: 3, startColumn: 'amount', endColumn: 'recorded' },
+          ],
+          columnWidths: { name: 210, amount: 70 },
+          rowHeights: { 0: 40, 1: 56 },
+        },
+      },
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    const sheet = workbook.getWorksheet('Data');
+    // Header occupies row 1, so a merge anchored on rowIndex 0 starts at row 2.
+    assert.deepEqual(sheet.model.merges, ['A2:B3', 'B5:C5']);
+    assert.equal(sheet.getColumn(1).width, 30);
+    assert.equal(sheet.getColumn(2).width, 10);
+    assert.equal(sheet.getRow(2).height, 30);
+    assert.equal(sheet.getRow(3).height, 42);
+    // The anchor's value is what the rectangle displays.
+    assert.equal(sheet.getCell('A2').value, 'name-0');
+  });
+});
+
+test('writes alignment, wrapping and indentation into the workbook', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    const formatting = {
+      0: { name: { horizontalAlign: 'center', verticalAlign: 'middle', wrap: 'wrap', indent: 2 } },
+      1: { name: { horizontalAlign: 'right', verticalAlign: 'bottom' } },
+    };
+    async function* formatted() {
+      let index = 0;
+      for (const row of [{ name: 'North', amount: '1', recorded: '', active: 'true' }, { name: 'South', amount: '2', recorded: '', active: 'false' }]) {
+        yield { id: String(index), rowIndex: index, rowData: row, formulas: {}, formatting: formatting[index] };
+        index += 1;
+      }
+    }
+    await writeXlsxExport({
+      filePath,
+      columns: ['name', 'amount', 'recorded', 'active'],
+      columnTypes,
+      rows: formatted(),
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    const sheet = workbook.getWorksheet('Data');
+    assert.deepEqual(sheet.getCell('A2').alignment, {
+      horizontal: 'center',
+      vertical: 'middle',
+      wrapText: true,
+      indent: 2,
+    });
+    assert.deepEqual(sheet.getCell('A3').alignment, { horizontal: 'right', vertical: 'bottom' });
+    // An unformatted cell carries no alignment at all.
+    assert.equal(sheet.getCell('B2').alignment, undefined);
+  });
+});
+
+test('skips a merge whose columns are not part of the export', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    await writeXlsxExport({
+      filePath,
+      columns: ['name', 'amount'],
+      columnTypes,
+      rows: rowsOf([{ index: 0, name: 'North', amount: '1', recorded: '', active: 'true' }]),
+      meta: {
+        sheetLayout: {
+          merges: [{ startRow: 0, endRow: 0, startColumn: 'recorded', endColumn: 'active' }],
+        },
+      },
+    });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    assert.deepEqual(workbook.getWorksheet('Data').model.merges, []);
+  });
+});
+
+test('writes no merges when the worksheet has none', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    await writeXlsxExport({
+      filePath,
+      columns: ['name'],
+      columnTypes,
+      rows: rowsOf([{ index: 0, name: 'North', amount: '1', recorded: '', active: 'true' }]),
+      meta: { sheetLayout: {} },
+    });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    assert.deepEqual(workbook.getWorksheet('Data').model.merges, []);
+    assert.equal(workbook.getWorksheet('Data').getCell('A2').value, 'North');
+  });
+});

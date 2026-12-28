@@ -4,6 +4,11 @@ import DatasetRow from '../models/DatasetRow.js';
 import DatasetSheet from '../models/DatasetSheet.js';
 import { MAX_CSV_ROWS } from '../utils/dataset.constants.js';
 import { applyStylePatch, isEmptyStyle, parseCellStyle, sanitizeStoredStyle } from './cellFormat.js';
+import {
+  affectedCells,
+  parseMergeRanges,
+  sameMergeRange,
+} from './cellMerge.js';
 import { normalizeColumnType } from './filterEngine.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
@@ -147,6 +152,14 @@ export function sheetPublicView(sheet) {
     rowHeights: sheet.rowHeights || {},
     hiddenColumns: Array.isArray(sheet.hiddenColumns) ? sheet.hiddenColumns : [],
     hiddenRows: Array.isArray(sheet.hiddenRows) ? sheet.hiddenRows : [],
+    mergedRanges: Array.isArray(sheet.mergedRanges)
+      ? sheet.mergedRanges.map((range) => ({
+        startRow: Number(range.startRow),
+        endRow: Number(range.endRow),
+        startColumn: String(range.startColumn),
+        endColumn: String(range.endColumn),
+      }))
+      : [],
     frozenRows: Number(sheet.frozenRows || 0),
     frozenColumns: Number(sheet.frozenColumns || 0),
   };
@@ -318,6 +331,78 @@ export async function updateSheetLayout({ ownerId, datasetId, sheetId, layout = 
   await DatasetSheet.updateOne({ _id: sheet._id }, { $set: patch });
   const updated = await getSheet({ ownerId, datasetId, sheetId });
   return sheetPublicView(updated);
+}
+
+/**
+ * Replaces the worksheet's merged rectangles.
+ *
+ * The caller sends the complete list it wants to end up with, so merging and
+ * unmerging are the same operation and an undo is just the previous list. That
+ * keeps this endpoint idempotent: applying it twice changes nothing.
+ *
+ * Nothing is ever deleted. The cells a merge covers keep their values and their
+ * formulas; the merge only hides them, and unmerging shows them again. What the
+ * merge *will* hide is reported as `affected`, and the request is refused with a
+ * 409 until the caller confirms it — so the editor can show the user which
+ * values a merge is about to stop displaying before anything is written.
+ *
+ * @param {object} options
+ * @param {object} options.ranges full replacement list
+ * @param {boolean} [options.confirm] set once the user has seen `affected`
+ * @returns {Promise<{ sheet: object, affected: Array<object> }>}
+ */
+export async function updateSheetMerges({ ownerId, datasetId, sheetId, ranges = [], confirm = false }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const existing = Array.isArray(sheet.mergedRanges) ? sheet.mergedRanges : [];
+  const parsed = parseMergeRanges(ranges, {
+    columns: sheet.columns || [],
+    rowCount: Number(sheet.rowCount || 0),
+  });
+
+  // Only ranges the user is adding for the first time can hide something new.
+  // Re-sending a range that is already merged would otherwise re-prompt on every
+  // save, including the save that unmerges a different range.
+  const added = parsed.filter((range) => !existing.some((current) => sameMergeRange(current, range)));
+  let affected = [];
+  if (added.length > 0) {
+    const rowIndexes = [...new Set(added.flatMap((range) => {
+      const rows = [];
+      for (let row = range.startRow; row <= range.endRow; row += 1) rows.push(row);
+      return rows;
+    }))];
+    const documents = await DatasetRow.find({
+      datasetId: sheet.datasetId,
+      rowIndex: { $in: rowIndexes },
+      ...sheetFilterFor(sheet),
+    })
+      .select('rowIndex rowData formulas')
+      .lean();
+    const rowsByIndex = new Map(documents.map((document) => [Number(document.rowIndex), document]));
+    for (const range of added) {
+      affected.push(...affectedCells(range, {
+        columns: sheet.columns || [],
+        rowCount: Number(sheet.rowCount || 0),
+      }, rowsByIndex));
+    }
+  }
+
+  if (affected.length > 0 && !confirm) {
+    const error = requestError(
+      `Merging would hide ${affected.length} ${affected.length === 1 ? 'cell' : 'cells'} that hold data. Confirm to continue; nothing is deleted.`,
+      409,
+    );
+    // The error handler serialises `details`, so the editor receives the exact
+    // cells a merge would hide and can show them before retrying with confirm.
+    error.details = { conflict: true, affected };
+    throw error;
+  }
+
+  await DatasetSheet.updateOne(
+    { _id: sheet._id },
+    { $set: { mergedRanges: parsed.map((range) => ({ ...range })) } },
+  );
+  const updated = await getSheet({ ownerId, datasetId, sheetId });
+  return { sheet: sheetPublicView(updated), affected };
 }
 
 export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = [] }) {

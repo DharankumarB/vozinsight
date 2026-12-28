@@ -28,14 +28,27 @@ import {
   updateSheetCells,
   updateSheetFormatting,
   updateSheetLayout,
+  updateSheetMerges,
 } from '../services/spreadsheetApi.js';
 import { buildFindMatches, buildReplaceUpdates, inferColumnType } from '../components/spreadsheet/spreadsheetEngine.js';
 import SpreadsheetGrid from '../components/spreadsheet/SpreadsheetGrid.jsx';
 import SpreadsheetRibbon from '../components/spreadsheet/ribbon/SpreadsheetRibbon.jsx';
 import useRibbonCommands from '../components/spreadsheet/ribbon/useRibbonCommands.js';
 import { BORDER_COMMANDS, FILL_PRESETS } from '../components/spreadsheet/ribbon/ribbonConfig.js';
+import {
+  buildMergeLookup,
+  isSingleCellRange,
+  overlappingRanges,
+  sameMergeRange,
+  selectionMergeRange,
+} from '../components/spreadsheet/cellMerge.js';
+import {
+  autoFitColumnWidth,
+  buildRowHeightUpdates,
+} from '../components/spreadsheet/autoFit.js';
 import { formulaInsertText, pushRecentFunction } from '../components/spreadsheet/ribbon/formulaFunctions.js';
 import {
+  INDENT_MAX,
   RESET_BORDERS_PATCH,
   RESET_STYLE_PATCH,
   allCellsHave,
@@ -196,6 +209,13 @@ export default function Spreadsheet() {
   const [matches, setMatches] = useState([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const [sheetDialog, setSheetDialog] = useState(null);
+  /**
+   * A merge the server refused because it would hide cells that hold data.
+   *
+   * The dialog lists exactly which values the merge stops displaying, and says
+   * plainly that they are kept — a merge hides cells, it never deletes them.
+   */
+  const [mergeConflict, setMergeConflict] = useState(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [rowsVersion, setRowsVersion] = useState(0);
   // Filtering and sorting run on the server over every matching record, never
@@ -776,6 +796,95 @@ export default function Spreadsheet() {
     if (updates.length > 0) commitFormatting(updates);
   }, [gridSelection, visibleRows, visibleColumns, borderPreview, commitFormatting]);
 
+  /**
+   * Writes a complete list of merged rectangles to the worksheet.
+   *
+   * The list is the whole desired state, so merging and unmerging are the same
+   * call and an undo is simply the previous list.
+   */
+  const applyMerges = useCallback(async (ranges, { confirm = false } = {}) => {
+    if (!activeSheetId) return;
+    try {
+      const result = await updateSheetMerges(datasetId, activeSheetId, ranges, { confirm });
+      setSheets((current) => current.map((sheet) => (sheet.id === activeSheetId ? result.sheet : sheet)));
+      setMergeConflict(null);
+      if (result.affected?.length) {
+        setNotice(`Merged. ${result.affected.length} ${result.affected.length === 1 ? 'cell' : 'cells'} are hidden by the merge and will reappear when it is removed.`);
+      }
+    } catch (requestError) {
+      const details = requestError.response?.data?.details;
+      if (requestError.response?.status === 409 && details?.affected?.length) {
+        // Nothing was written. Show the user what the merge would hide.
+        setMergeConflict({ ranges, affected: details.affected });
+        return;
+      }
+      setError(requestError.response?.data?.message || 'Could not update the merged cells.');
+    }
+  }, [datasetId, activeSheetId]);
+
+  /**
+   * Merges the current selection.
+   *
+   * `mode` is `merge`, `merge-centre`, `merge-across` or `unmerge`. A merge never
+   * deletes anything: the cells it covers keep their values and formulas and are
+   * hidden instead, so unmerging restores them exactly.
+   */
+  const mergeSelection = useCallback((mode) => {
+    const existing = activeSheet?.mergedRanges || [];
+    const range = selectionMergeRange(gridSelection, visibleRows, visibleColumns);
+    if (mode === 'unmerge') {
+      const next = existing.filter((current) => !range || !overlappingRanges([current], range, columns).length);
+      if (next.length === existing.length) {
+        setNotice('There is no merged range in the selection to remove.');
+        return;
+      }
+      applyMerges(next);
+      return;
+    }
+    if (!range) return;
+    if (isSingleCellRange(range)) {
+      setNotice('Select at least two cells to merge.');
+      return;
+    }
+    const overlapping = overlappingRanges(existing, range, columns);
+    const next = [...existing.filter((current) => !overlapping.includes(current)), range];
+    if (mode === 'merge-centre') {
+      setSelectionFormat({ horizontalAlign: 'center' });
+    }
+    applyMerges(next);
+  }, [activeSheet, gridSelection, visibleRows, visibleColumns, columns, applyMerges, setSelectionFormat]);
+
+  /** Auto-fits the height of every row in the selection. */
+  const autoFitRows = useCallback(() => {
+    const targets = visibleRows.slice(gridSelection.startRow, gridSelection.endRow + 1);
+    const widths = {};
+    for (const column of visibleColumns) widths[column] = Number(activeSheet?.columnWidths?.[column]) || 150;
+    const updates = buildRowHeightUpdates(targets, visibleColumns, widths, activeSheet?.rowHeights || {}, formulaValues);
+    if (Object.keys(updates).length === 0) {
+      setNotice('The selected rows are already tall enough.');
+      return;
+    }
+    handleLayoutChange({ rowHeights: { ...(activeSheet?.rowHeights || {}), ...updates } });
+  }, [visibleRows, visibleColumns, gridSelection, activeSheet, formulaValues, handleLayoutChange]);
+
+  /** Auto-fits the width of every column in the selection. */
+  const autoFitColumns = useCallback(() => {
+    const targets = visibleColumns.slice(gridSelection.startColumn, gridSelection.endColumn + 1);
+    const widths = { ...(activeSheet?.columnWidths || {}) };
+    for (const column of targets) widths[column] = autoFitColumnWidth(column, visibleRows, formulaValues);
+    handleLayoutChange({ columnWidths: widths });
+  }, [visibleColumns, visibleRows, gridSelection, activeSheet, formulaValues, handleLayoutChange]);
+
+  const increaseIndent = useCallback(() => {
+    const current = selectionStyleOf(gridSelection, visibleRows, visibleColumns)?.indent || 0;
+    setSelectionFormat({ indent: Math.min(INDENT_MAX, current + 1) });
+  }, [gridSelection, visibleRows, visibleColumns, setSelectionFormat]);
+
+  const decreaseIndent = useCallback(() => {
+    const current = selectionStyleOf(gridSelection, visibleRows, visibleColumns)?.indent || 0;
+    setSelectionFormat({ indent: Math.max(0, current - 1) });
+  }, [gridSelection, visibleRows, visibleColumns, setSelectionFormat]);
+
   // Every ribbon command maps onto an existing capability of the page. Nothing
   // here re-implements filtering, sorting, clipboard or formula logic.
   const ribbonHandlers = {
@@ -806,6 +915,17 @@ export default function Spreadsheet() {
     'home.borders.style': (value) => setBorderProperty('style', value),
     'home.borders.width': (value) => setBorderProperty('width', value),
     'home.borders.clear': () => setSelectionFormat(RESET_BORDERS_PATCH),
+    'home.alignment.horizontal': (value) => setSelectionFormat({ horizontalAlign: value }),
+    'home.alignment.vertical': (value) => setSelectionFormat({ verticalAlign: value }),
+    'home.alignment.wrap': (value) => setSelectionFormat({ wrap: value }),
+    'home.alignment.indent-increase': () => increaseIndent(),
+    'home.alignment.indent-decrease': () => decreaseIndent(),
+    'home.alignment.merge': () => mergeSelection('merge'),
+    'home.alignment.merge-centre': () => mergeSelection('merge-centre'),
+    'home.alignment.merge-across': () => mergeSelection('merge-across'),
+    'home.alignment.unmerge': () => mergeSelection('unmerge'),
+    'home.alignment.autofit-rows': () => autoFitRows(),
+    'home.alignment.autofit-columns': () => autoFitColumns(),
     'home.appearance.preset': (value) => {
       const preset = FILL_PRESETS.find((entry) => entry.id === value);
       if (preset) setSelectionFormat({ fillColor: preset.colour });
@@ -990,6 +1110,7 @@ export default function Spreadsheet() {
         onColumnFilter={(column) => setFilterColumn((current) => (current === column ? '' : column))}
         onFormatToggle={toggleSelectionFormat}
         onFormatCommit={commitFormatting}
+        merges={activeSheet?.mergedRanges || []}
       />
       </>
       )}
@@ -1075,6 +1196,58 @@ export default function Spreadsheet() {
           onSubmit={handleSheetDialogSubmit}
         />
       )}
+
+      {mergeConflict && (
+        <MergeConflictDialog
+          conflict={mergeConflict}
+          onConfirm={() => applyMerges(mergeConflict.ranges, { confirm: true })}
+          onCancel={() => setMergeConflict(null)}
+        />
+      )}
     </section>
+  );
+}
+
+
+/**
+ * Confirms a merge that would hide cells holding data.
+ *
+ * A merge in VozGrid never deletes anything: the covered cells keep their values
+ * and formulas and are hidden by the rectangle. This dialog says so, and lists
+ * every cell that will stop being displayed, so the user decides with the facts
+ * in front of them rather than after the fact.
+ */
+function MergeConflictDialog({ conflict, onConfirm, onCancel }) {
+  const affected = conflict?.affected || [];
+  return (
+    <div className="sheet-dialog-backdrop" role="presentation" onClick={onCancel}>
+      <div
+        className="sheet-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="merge-conflict-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id="merge-conflict-title">Merge cells</h2>
+        <p>
+          This merge covers {affected.length} {affected.length === 1 ? 'cell' : 'cells'} that
+          {' '}{affected.length === 1 ? 'holds' : 'hold'} data. The values stay in the worksheet and
+          are hidden by the merge — they reappear when the merge is removed. Nothing is deleted.
+        </p>
+        <ul className="merge-conflict-list">
+          {affected.slice(0, 20).map((cell) => (
+            <li key={`${cell.rowIndex}:${cell.column}`}>
+              <strong>{cell.column} {cell.rowIndex + 1}</strong>
+              <span>{cell.formula ? `Formula ${cell.formula}` : String(cell.value ?? '')}</span>
+            </li>
+          ))}
+          {affected.length > 20 && <li className="merge-conflict-more">and {affected.length - 20} more</li>}
+        </ul>
+        <div className="sheet-dialog-actions">
+          <button type="button" className="secondary-button" onClick={onCancel}>Cancel</button>
+          <button type="button" className="primary-button" onClick={onConfirm}>Merge and hide these cells</button>
+        </div>
+      </div>
+    </div>
   );
 }

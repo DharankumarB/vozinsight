@@ -69,10 +69,6 @@ const FUNCTIONAL_COMMANDS = [
 /** Commands that exist in the design but are not built yet. */
 const PLANNED_COMMANDS = [
   'home.clipboard.format-painter',
-  'home.alignment.horizontal',
-  'home.alignment.vertical',
-  'home.alignment.wrap',
-  'home.alignment.merge',
   'home.number.format',
   'home.number.currency',
   'home.number.percentage',

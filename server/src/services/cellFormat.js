@@ -26,7 +26,43 @@ export const STYLE_KEYS = Object.freeze([
   'fontColor',
   'fillColor',
   'borders',
+  'horizontalAlign',
+  'verticalAlign',
+  'wrap',
+  'indent',
 ]);
+
+/**
+ * Text alignment.
+ *
+ * Horizontal alignment follows the browser's own CSS keywords so a value is
+ * never re-interpreted between the editor, the XLSX writer and a screenshot.
+ * `justify` is accepted but only stretches a line that wraps; on a single line
+ * it renders exactly like `left`, which is what CSS and Excel both do.
+ */
+export const HORIZONTAL_ALIGNMENTS = Object.freeze(['left', 'center', 'right', 'justify']);
+
+/** Vertical alignment inside a cell, which matters once a row is taller than its text. */
+export const VERTICAL_ALIGNMENTS = Object.freeze(['top', 'middle', 'bottom']);
+
+/**
+ * How a value that is wider than its column is drawn.
+ *
+ *  - `wrap`     the text breaks onto more lines and the row grows to fit;
+ *  - `clip`     the text is cut at the cell edge and the neighbour is not drawn over;
+ *  - `overflow` the text spills into empty neighbours, and only into empty ones.
+ *
+ * The default, when no `wrap` value is stored, is `clip`: a value never paints
+ * over a cell that holds data, which is the invariant the grid must keep.
+ */
+export const WRAP_MODES = Object.freeze(['wrap', 'clip', 'overflow']);
+export const WRAP_DEFAULT = 'clip';
+
+/** Indentation, in character steps. One step is 8px in the grid and one level in XLSX. */
+export const INDENT_MIN = 0;
+export const INDENT_MAX = 10;
+/** Pixels of left padding added per indent step, matching the grid's rendering. */
+export const INDENT_STEP_PX = 8;
 
 /**
  * Borders, by side.
@@ -174,6 +210,37 @@ export function parseCellStyle(raw) {
           sides[side] = parseBorderSide(sideValue);
         }
         if (Object.keys(sides).length > 0) set.borders = sides;
+        break;
+      }
+      case 'horizontalAlign': {
+        if (typeof value !== 'string' || !HORIZONTAL_ALIGNMENTS.includes(value)) {
+          fail(`Horizontal alignment must be one of ${HORIZONTAL_ALIGNMENTS.join(', ')}.`);
+        }
+        set.horizontalAlign = value;
+        break;
+      }
+      case 'verticalAlign': {
+        if (typeof value !== 'string' || !VERTICAL_ALIGNMENTS.includes(value)) {
+          fail(`Vertical alignment must be one of ${VERTICAL_ALIGNMENTS.join(', ')}.`);
+        }
+        set.verticalAlign = value;
+        break;
+      }
+      case 'wrap': {
+        if (typeof value !== 'string' || !WRAP_MODES.includes(value)) {
+          fail(`Wrap mode must be one of ${WRAP_MODES.join(', ')}.`);
+        }
+        set.wrap = value;
+        break;
+      }
+      case 'indent': {
+        const steps = Number(value);
+        if (!Number.isInteger(steps) || steps < INDENT_MIN || steps > INDENT_MAX) {
+          fail(`Indent must be a whole number of steps between ${INDENT_MIN} and ${INDENT_MAX}.`);
+        }
+        // Zero indentation is the default, so it is removed rather than stored.
+        if (steps === 0) remove.push('indent');
+        else set.indent = steps;
         break;
       }
       case 'bold':
@@ -419,5 +486,36 @@ export function styleToXlsx(style) {
     const border = styleToXlsxBorder(safe.borders);
     if (Object.keys(border).length > 0) result.border = border;
   }
+  const alignment = styleToXlsxAlignment(safe);
+  if (Object.keys(alignment).length > 0) result.alignment = alignment;
   return result;
+}
+
+/**
+ * Maps alignment, wrapping and indentation onto an ExcelJS `alignment` object.
+ *
+ * ExcelJS has no `clip` or `overflow` concept of its own: a cell either wraps or
+ * it does not, and an unwrapped cell spills into its neighbours exactly as Excel
+ * does. `clip` is therefore written as unwrapped, which is the closest honest
+ * match — the grid draws a clipped cell as unwrapped text cut at the border, and
+ * ExcelJS cannot express the clipping itself. That difference is documented in
+ * docs/phase3.4-alignment-merging.md.
+ *
+ * @param {object} style sanitised style
+ * @returns {object} alignment properties, empty when the cell has none
+ */
+export function styleToXlsxAlignment(style) {
+  const alignment = {};
+  if (HORIZONTAL_ALIGNMENTS.includes(style.horizontalAlign)) {
+    alignment.horizontal = style.horizontalAlign;
+  }
+  if (VERTICAL_ALIGNMENTS.includes(style.verticalAlign)) {
+    alignment.vertical = style.verticalAlign;
+  }
+  if (style.wrap === 'wrap') alignment.wrapText = true;
+  // An explicit indent of one step or more; ExcelJS takes a number of levels.
+  if (Number.isInteger(style.indent) && style.indent >= 1 && style.indent <= INDENT_MAX) {
+    alignment.indent = style.indent;
+  }
+  return alignment;
 }

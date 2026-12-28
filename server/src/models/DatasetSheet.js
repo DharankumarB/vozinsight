@@ -56,6 +56,25 @@ const datasetSheetSchema = new mongoose.Schema({
     type: [Number],
     default: [],
   },
+  /**
+   * Merged rectangles, addressed by the row's immutable `rowIndex` and by
+   * column name — the same two identifiers `rowHeights`, `hiddenRows`,
+   * `hiddenColumns` and `formatting` already use.
+   *
+   * Kept on the worksheet and never on a row, because a merge spans several
+   * rows: storing it on one of them would make it move with that row's data
+   * while the others stayed behind. Presentation, not data — no value and no
+   * formula is ever written here.
+   */
+  mergedRanges: {
+    type: [{
+      startRow: { type: Number, required: true, min: 0 },
+      endRow: { type: Number, required: true, min: 0 },
+      startColumn: { type: String, required: true },
+      endColumn: { type: String, required: true },
+    }],
+    default: [],
+  },
   frozenRows: {
     type: Number,
     default: 1,
