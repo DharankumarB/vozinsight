@@ -236,7 +236,7 @@ test.describe('VozGrid alignment, wrapping and merging — real API, real MongoD
       await panel.getByRole('button', { name: 'Merge cells', exact: true }).click();
     });
     expect(refused.response.status(), 'a merge that hides data must be confirmed first').toBe(409);
-    const refusedBody = await refused.json();
+    const refusedBody = await refused.response.json();
     expect(refusedBody.details.conflict).toBe(true);
     expect(refusedBody.details.affected, 'every covered cell that holds data is listed').toHaveLength(hidden.length);
 
@@ -253,7 +253,7 @@ test.describe('VozGrid alignment, wrapping and merging — real API, real MongoD
       await dialog.getByRole('button', { name: /Merge and hide these cells/ }).click();
     });
     expect(merged.response.status(), 'the confirmed merge must succeed over HTTP').toBe(200);
-    const mergedBody = await merged.json();
+    const mergedBody = await merged.response.json();
     expect(mergedBody.success).toBe(true);
     expect(mergedBody.sheet.mergedRanges, 'the worksheet records the rectangle').toHaveLength(1);
     expect(mergedBody.sheet.mergedRanges[0]).toMatchObject({
@@ -291,7 +291,7 @@ test.describe('VozGrid alignment, wrapping and merging — real API, real MongoD
       await page.getByRole('tabpanel').getByRole('button', { name: 'Unmerge cells', exact: true }).click();
     });
     expect(unmerged.response.status()).toBe(200);
-    expect((await unmerged.json()).sheet.mergedRanges, 'the rectangle is gone').toEqual([]);
+    expect((await unmerged.response.json()).sheet.mergedRanges, 'the rectangle is gone').toEqual([]);
     await expect(page.locator('td.sheet-cell[data-merge="merged"]')).toHaveCount(0);
     // The values the merge hid are drawn again.
     for (const [position, cell] of hidden.entries()) {
