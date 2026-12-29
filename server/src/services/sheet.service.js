@@ -186,7 +186,27 @@ export async function listSheets({ ownerId, datasetId }) {
   const sheets = await DatasetSheet.find({ datasetId: dataset._id, ownerId })
     .sort({ position: 1, _id: 1 })
     .lean();
-  const ordered = [defaultSheet, ...sheets.filter((sheet) => String(sheet._id) !== String(defaultSheet._id))];
+  // Order by the persisted `position`, which is what worksheet reordering writes.
+  //
+  // This used to pin the default sheet to the front unconditionally. That was
+  // harmless while nothing could change a position, but it made reordering
+  // impossible to observe: a user could drag the second tab to the front and the
+  // list would still return the default first, so the workbook would appear to
+  // ignore them. The default sheet is still preferred when two sheets share a
+  // position, which preserves the old behaviour for any dataset created before
+  // reordering existed.
+  const defaultId = String(defaultSheet._id);
+  const ordered = [...sheets].sort((left, right) => {
+    const leftPosition = Number(left.position);
+    const rightPosition = Number(right.position);
+    if (Number.isFinite(leftPosition) && Number.isFinite(rightPosition) && leftPosition !== rightPosition) {
+      return leftPosition - rightPosition;
+    }
+    const leftIsDefault = String(left._id) === defaultId ? 0 : 1;
+    const rightIsDefault = String(right._id) === defaultId ? 0 : 1;
+    if (leftIsDefault !== rightIsDefault) return leftIsDefault - rightIsDefault;
+    return String(left._id).localeCompare(String(right._id));
+  });
   return { dataset: { id: String(dataset._id), name: dataset.name, columns: dataset.columns, rowCount: dataset.rowCount }, sheets: ordered.map(sheetPublicView) };
 }
 

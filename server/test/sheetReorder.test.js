@@ -12,7 +12,7 @@ import mongoose from 'mongoose';
 
 import Dataset from '../src/models/Dataset.js';
 import DatasetSheet from '../src/models/DatasetSheet.js';
-import { reorderSheets } from '../src/services/sheet.service.js';
+import { listSheets, reorderSheets } from '../src/services/sheet.service.js';
 import { installFakeModels } from './helpers/fakeModels.js';
 
 const ownerId = new mongoose.Types.ObjectId();
@@ -200,6 +200,75 @@ describe('reorderSheets', () => {
         [0, 1, 2],
         'the original order is restored',
       );
+    } finally {
+      restoreBulk();
+      restoreFake();
+    }
+  });
+});
+
+describe('listSheets reflects a reorder', () => {
+  /**
+   * The bug the real-Chromium suite found.
+   *
+   * `listSheets` used to pin the default sheet to the front unconditionally. That
+   * was harmless while nothing could change a position, but it made reordering
+   * impossible to OBSERVE: the write succeeded, the positions changed, and the
+   * list still returned the default first — so the workbook appeared to ignore
+   * the user. A reorder that cannot be read back is not a reorder.
+   */
+  it('returns the sheets in the order that was persisted', async () => {
+    const restoreFake = installFakeModels(dataset, [], sheets);
+    const restoreBulk = installSheetBulkWrite();
+    try {
+      // The default sheet is sheetA (position 0). Move it to the end.
+      await reorderSheets({
+        ownerId,
+        datasetId,
+        sheetIds: [String(sheetC), String(sheetB), String(sheetA)],
+      });
+      const listed = await listSheets({ ownerId, datasetId });
+      assert.deepEqual(
+        listed.sheets.map((sheet) => sheet.id),
+        [String(sheetC), String(sheetB), String(sheetA)],
+      );
+    } finally {
+      restoreBulk();
+      restoreFake();
+    }
+  });
+
+  it('keeps the default sheet first when positions collide', async () => {
+    // Datasets created before reordering existed may have duplicate positions.
+    // The old behaviour — default first — is preserved as the tie-break, so
+    // upgrading cannot reshuffle an existing workbook.
+    const restoreFake = installFakeModels(dataset, [], sheets);
+    const restoreBulk = installSheetBulkWrite();
+    try {
+      for (const sheet of sheets) sheet.position = 0;
+      const listed = await listSheets({ ownerId, datasetId });
+      assert.equal(listed.sheets[0].id, String(sheetA), 'the default sheet stays first on a tie');
+    } finally {
+      restoreBulk();
+      restoreFake();
+    }
+  });
+
+  it('returns a deterministic order when two non-default sheets share a position', async () => {
+    const restoreFake = installFakeModels(dataset, [], sheets);
+    const restoreBulk = installSheetBulkWrite();
+    try {
+      sheets[0].position = 0; // default
+      sheets[1].position = 5;
+      sheets[2].position = 5;
+      const first = await listSheets({ ownerId, datasetId });
+      const second = await listSheets({ ownerId, datasetId });
+      assert.deepEqual(
+        first.sheets.map((sheet) => sheet.id),
+        second.sheets.map((sheet) => sheet.id),
+        'the same input must always produce the same order',
+      );
+      assert.equal(first.sheets[0].id, String(sheetA));
     } finally {
       restoreBulk();
       restoreFake();
