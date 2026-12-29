@@ -30,6 +30,7 @@ import {
   updateDatasetSheetCells,
   updateDatasetSheetFormatting,
   updateDatasetSheetLayout,
+  updateDatasetSheetMerges,
   updateSheetFilterView,
 } from '../controllers/sheet.controller.js';
 import {
@@ -157,6 +158,7 @@ router.post('/:datasetId/sheets', requireAllowedOrigin, requireAuth, createDatas
 router.patch('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, renameDatasetSheet);
 router.post('/:datasetId/sheets/:sheetId/duplicate', requireAllowedOrigin, requireAuth, duplicateDatasetSheet);
 router.patch('/:datasetId/sheets/:sheetId/layout', requireAllowedOrigin, requireAuth, updateDatasetSheetLayout);
+router.put('/:datasetId/sheets/:sheetId/merges', requireAllowedOrigin, requireAuth, updateDatasetSheetMerges);
 router.patch('/:datasetId/sheets/:sheetId/cells', requireAllowedOrigin, requireAuth, updateDatasetSheetCells);
 router.patch('/:datasetId/sheets/:sheetId/formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetFormatting);
 router.delete('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, deleteDatasetSheet);

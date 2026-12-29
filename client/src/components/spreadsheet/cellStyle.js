@@ -120,7 +120,50 @@ export const STYLE_KEYS = Object.freeze([
   'fontColor',
   'fillColor',
   'borders',
+  'horizontalAlign',
+  'verticalAlign',
+  'wrap',
+  'indent',
 ]);
+
+/**
+ * Text alignment options, mirroring the server's HORIZONTAL_ALIGNMENTS.
+ *
+ * `justify` is offered because Excel offers it, but it only has a visible effect
+ * on a wrapped line: a single line of text has nothing to stretch.
+ */
+export const HORIZONTAL_ALIGNMENTS = Object.freeze([
+  { value: 'left', label: 'Align left' },
+  { value: 'center', label: 'Align centre' },
+  { value: 'right', label: 'Align right' },
+  { value: 'justify', label: 'Justify' },
+]);
+
+/** Mirrors the server's VERTICAL_ALIGNMENTS. */
+export const VERTICAL_ALIGNMENTS = Object.freeze([
+  { value: 'top', label: 'Align top' },
+  { value: 'middle', label: 'Align middle' },
+  { value: 'bottom', label: 'Align bottom' },
+]);
+
+/**
+ * How a value wider than its column is drawn.
+ *
+ *  - `wrap`     breaks onto more lines and the row grows to fit;
+ *  - `clip`     is cut at the cell edge — the default, and the only mode that
+ *               can never paint over a neighbour;
+ *  - `overflow` spills right, but only while the neighbour is empty.
+ */
+export const WRAP_MODES = Object.freeze([
+  { value: 'wrap', label: 'Wrap text' },
+  { value: 'clip', label: 'Shrink to fit cell' },
+  { value: 'overflow', label: 'Overflow into empty cells' },
+]);
+
+/** Mirrors the server's INDENT_MAX. */
+export const INDENT_MAX = 10;
+/** Pixels of padding added per indent step. Matches the server's INDENT_STEP_PX. */
+export const INDENT_STEP_PX = 8;
 
 /** A patch that clears every style property, returning a cell to its default. */
 export const RESET_STYLE_PATCH = Object.freeze({
@@ -133,6 +176,10 @@ export const RESET_STYLE_PATCH = Object.freeze({
   fontColor: null,
   fillColor: null,
   borders: null,
+  horizontalAlign: null,
+  verticalAlign: null,
+  wrap: null,
+  indent: null,
 });
 
 /** Folds a patch into an existing style, dropping properties set back to default. */
@@ -226,11 +273,17 @@ const cssCache = new WeakMap();
  * style attribute on every unformatted cell.
  *
  * @param {object|null|undefined} style
+ * @param {{ allowOverflow?: boolean }} [options] `allowOverflow` is true only when
+ *        the cell to the right is empty, which is the one situation in which
+ *        spilling text cannot paint over someone else's data.
  * @returns {object|undefined}
  */
-export function styleToCss(style) {
+export function styleToCss(style, options = {}) {
   if (isEmptyStyle(style)) return undefined;
-  const cached = cssCache.get(style);
+  // The overflow decision depends on the neighbour, so a cell that may spill is
+  // never served from the cache: the same style is clipped in one row and
+  // allowed to spill in another.
+  const cached = options.allowOverflow ? null : cssCache.get(style);
   if (cached) return cached;
   const css = {};
   if (style.fontFamily) {
@@ -245,6 +298,30 @@ export function styleToCss(style) {
   else if (style.strike) css.textDecoration = 'line-through';
   if (style.fontColor) css.color = style.fontColor;
   if (style.fillColor) css.backgroundColor = style.fillColor;
+  // Alignment. Horizontal and vertical are independent: a cell can be centred
+  // across its width and pinned to the bottom of a tall row at the same time.
+  if (style.horizontalAlign) css.textAlign = style.horizontalAlign;
+  if (style.verticalAlign) css.verticalAlign = style.verticalAlign;
+  // Wrapping. `wrap` breaks lines and lets the row grow; `clip` and `overflow`
+  // keep the text on one line, and the difference between them is decided by the
+  // grid, which knows whether the neighbour is empty. `clip` is the default and
+  // adds nothing here because the base cell rule already clips.
+  if (style.wrap === 'wrap') {
+    css.whiteSpace = 'pre-wrap';
+    css.overflow = 'visible';
+    css.textOverflow = 'clip';
+  } else if (style.wrap === 'overflow' && options.allowOverflow) {
+    // Spilling is only ever allowed into an empty neighbour. Where the
+    // neighbour holds data the cell falls back to the base rule, which clips.
+    css.whiteSpace = 'nowrap';
+    css.overflow = 'visible';
+    css.textOverflow = 'clip';
+  }
+  // Indentation is padding, not text-indent: Excel indents every wrapped line,
+  // while CSS `text-indent` would only move the first one.
+  if (Number.isInteger(style.indent) && style.indent >= 1 && style.indent <= INDENT_MAX) {
+    css.paddingLeft = `${8 + style.indent * INDENT_STEP_PX}px`;
+  }
   for (const side of BORDER_SIDES) {
     const edge = style.borders?.[side];
     if (!edge || typeof edge !== 'object') continue;
@@ -257,8 +334,37 @@ export function styleToCss(style) {
     css[`border${capitalise(side)}`] = `${width}px ${edge.style} ${colour}`;
   }
   if (Object.keys(css).length === 0) return undefined;
-  cssCache.set(style, css);
+  if (!options.allowOverflow) cssCache.set(style, css);
   return css;
+}
+
+/**
+ * Whether a cell's text may spill into the cell on its right.
+ *
+ * Overflow is only honest when there is nothing to the right to cover: a value
+ * that would paint over a populated neighbour is clipped instead, because
+ * hiding someone's data to show your own is never acceptable.
+ *
+ * @param {object} row the row being drawn
+ * @param {string} column the column being drawn
+ * @param {string[]} columns columns in display order
+ * @param {boolean} [allowLastColumn=true] the last column has no neighbour, so it may spill
+ * @returns {boolean}
+ */
+export function canOverflow(row, column, columns, { allowLastColumn = true } = {}) {
+  const position = (columns || []).indexOf(column);
+  if (position === -1) return false;
+  if (position === columns.length - 1) return allowLastColumn;
+  const neighbour = row?.rowData?.[columns[position + 1]];
+  const neighbourFormula = row?.formulas?.[columns[position + 1]];
+  const hasValue = neighbour !== null && neighbour !== undefined && String(neighbour).trim() !== '';
+  const hasFormula = typeof neighbourFormula === 'string' && neighbourFormula.trim() !== '';
+  return !hasValue && !hasFormula;
+}
+
+/** The indentation steps stored on a style, or 0. */
+export function indentSteps(style) {
+  return Number.isInteger(style?.indent) && style.indent >= 1 ? Math.min(style.indent, INDENT_MAX) : 0;
 }
 
 /**

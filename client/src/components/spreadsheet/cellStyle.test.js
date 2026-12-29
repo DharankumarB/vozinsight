@@ -7,6 +7,7 @@ import {
   BORDER_WIDTHS,
   FILL_PRESETS,
   FONT_FAMILIES,
+  INDENT_MAX,
   FONT_SIZES,
   PALETTE,
   RESET_BORDERS_PATCH,
@@ -17,6 +18,8 @@ import {
   borderSidesForCell,
   buildBorderUpdates,
   buildFormattingUpdates,
+  canOverflow,
+  indentSteps,
   buildPasteFormattingUpdates,
   isEmptyStyle,
   mergeBorders,
@@ -54,8 +57,8 @@ const FULL = { startRow: 0, startColumn: 0, endRow: 2, endColumn: 2 };
 describe('cell formatting helpers', () => {
   it('keeps the vocabulary closed and aligned with the ribbon', () => {
     expect([...STYLE_KEYS].sort()).toEqual([
-      'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'italic', 'strike',
-      'underline',
+      'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'horizontalAlign', 'indent',
+      'italic', 'strike', 'underline', 'verticalAlign', 'wrap',
     ]);
     expect(FONT_FAMILIES.map((entry) => entry.value)).toEqual(['inter', 'calibri', 'arial', 'consolas']);
     expect(FONT_SIZES).toEqual([8, 9, 10, 11, 12, 14, 16, 18, 24]);
@@ -96,6 +99,66 @@ describe('cell formatting helpers', () => {
 
   it('ignores an unknown font family rather than writing an invalid stack', () => {
     expect(styleToCss({ fontFamily: 'comic-sans' })).toBeUndefined();
+  });
+
+  it('maps horizontal and vertical alignment onto independent CSS properties', () => {
+    for (const [value, expected] of [['left', 'left'], ['center', 'center'], ['right', 'right'], ['justify', 'justify']]) {
+      expect(styleToCss({ horizontalAlign: value }).textAlign).toBe(expected);
+    }
+    for (const [value, expected] of [['top', 'top'], ['middle', 'middle'], ['bottom', 'bottom']]) {
+      expect(styleToCss({ verticalAlign: value }).verticalAlign).toBe(expected);
+    }
+    // The two axes never interfere: a cell can be centred across and pinned down.
+    const both = styleToCss({ horizontalAlign: 'right', verticalAlign: 'bottom' });
+    expect(both.textAlign).toBe('right');
+    expect(both.verticalAlign).toBe('bottom');
+  });
+
+  it('wraps text so the row can grow, and clips by default', () => {
+    const wrapped = styleToCss({ wrap: 'wrap' });
+    expect(wrapped.whiteSpace).toBe('pre-wrap');
+    expect(wrapped.overflow).toBe('visible');
+    // `clip` is the default: nothing is added, so the base cell rule clips.
+    expect(styleToCss({ wrap: 'clip' })).toBeUndefined();
+  });
+
+  it('only spills text where the neighbour is empty', () => {
+    const style = { wrap: 'overflow' };
+    // With an empty neighbour the text is allowed to spill.
+    const spilling = styleToCss(style, { allowOverflow: true });
+    expect(spilling.whiteSpace).toBe('nowrap');
+    expect(spilling.overflow).toBe('visible');
+    // Without one it falls back to clipping rather than covering other data.
+    expect(styleToCss(style, { allowOverflow: false })).toBeUndefined();
+    expect(styleToCss(style)).toBeUndefined();
+  });
+
+  it('indents with padding so every wrapped line moves, not just the first', () => {
+    expect(styleToCss({ indent: 1 }).paddingLeft).toBe('16px');
+    expect(styleToCss({ indent: 4 }).paddingLeft).toBe('40px');
+    // Zero indentation is the default and stores nothing.
+    expect(styleToCss({ indent: 0 })).toBeUndefined();
+    expect(styleToCss({ indent: 99 })).toBeUndefined();
+  });
+
+  it('reports whether a value may spill into the cell on its right', () => {
+    const columns = ['A', 'B', 'C'];
+    const populated = { rowData: { A: 'x', B: 'y', C: '' }, formulas: {} };
+    expect(canOverflow(populated, 'A', columns)).toBe(false);
+    expect(canOverflow(populated, 'C', columns)).toBe(true);
+    const empty = { rowData: { A: 'x', B: '', C: '' }, formulas: {} };
+    expect(canOverflow(empty, 'A', columns)).toBe(true);
+    // A formula counts as data: spilling over it would hide a calculation.
+    const formulaNeighbour = { rowData: { A: 'x', B: null, C: '' }, formulas: { B: '=SUM(A1:A2)' } };
+    expect(canOverflow(formulaNeighbour, 'A', columns)).toBe(false);
+    expect(canOverflow({ rowData: {}, formulas: {} }, 'Z', columns)).toBe(false);
+  });
+
+  it('reads the indent stored on a style', () => {
+    expect(indentSteps(undefined)).toBe(0);
+    expect(indentSteps({ indent: 0 })).toBe(0);
+    expect(indentSteps({ indent: 3 })).toBe(3);
+    expect(indentSteps({ indent: 99 })).toBe(INDENT_MAX);
   });
 
   it('merges a patch without dropping properties the patch does not mention', () => {

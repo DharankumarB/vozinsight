@@ -118,6 +118,19 @@ const VERTICAL_ALIGNMENTS = [
   { value: 'bottom', label: 'Align bottom' },
 ];
 
+/**
+ * How a value wider than its column is drawn.
+ *
+ * `clip` is the default: a value is never allowed to paint over a neighbour that
+ * holds data. `overflow` spills only into empty cells, and the grid falls back to
+ * clipping where the neighbour is populated.
+ */
+const WRAP_MODES = [
+  { value: 'wrap', label: 'Wrap text' },
+  { value: 'clip', label: 'Shrink to fit cell' },
+  { value: 'overflow', label: 'Overflow into empty cells' },
+];
+
 const NUMBER_FORMATS = [
   { value: 'general', label: 'General' },
   { value: 'number', label: 'Number' },
@@ -296,22 +309,17 @@ export const RIBBON_GROUPS = Object.freeze({
       id: 'home.alignment',
       label: 'Alignment',
       commands: [
-        plannedDropdown(
-          'home.alignment.horizontal',
-          'Horizontal',
-          'align-left',
-          HORIZONTAL_ALIGNMENTS,
-          'Cell alignment is planned for a later phase',
-        ),
-        plannedDropdown(
-          'home.alignment.vertical',
-          'Vertical',
-          'align-start-vertical',
-          VERTICAL_ALIGNMENTS,
-          'Cell alignment is planned for a later phase',
-        ),
-        planned('home.alignment.wrap', 'Wrap Text', 'wrap-text', 'Cell alignment is planned for a later phase'),
-        planned('home.alignment.merge', 'Merge Cells', 'merge', 'Cell alignment is planned for a later phase'),
+        dropdown('home.alignment.horizontal', 'Horizontal', 'align-left', HORIZONTAL_ALIGNMENTS),
+        dropdown('home.alignment.vertical', 'Vertical', 'align-start-vertical', VERTICAL_ALIGNMENTS),
+        dropdown('home.alignment.wrap', 'Wrap', 'wrap-text', WRAP_MODES),
+        command('home.alignment.indent-increase', 'Increase indent', 'move-horizontal'),
+        command('home.alignment.indent-decrease', 'Decrease indent', 'move-horizontal'),
+        command('home.alignment.merge', 'Merge cells', 'merge'),
+        command('home.alignment.merge-centre', 'Merge & centre', 'align-center'),
+        command('home.alignment.merge-across', 'Merge across rows', 'merge'),
+        command('home.alignment.unmerge', 'Unmerge cells', 'split-square-horizontal'),
+        command('home.alignment.autofit-rows', 'Auto-fit row height', 'rows-3'),
+        command('home.alignment.autofit-columns', 'Auto-fit column width', 'table-2'),
       ],
     },
     {

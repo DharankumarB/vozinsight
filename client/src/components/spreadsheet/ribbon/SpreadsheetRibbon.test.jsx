@@ -110,10 +110,17 @@ describe('SpreadsheetRibbon', () => {
 
   it('leaves unsupported commands visibly disabled with a reason', () => {
     renderRibbon();
-    const merge = ribbonCommand('Merge Cells');
-    expect(isDisabled(merge)).toBe(true);
-    expect(merge.title).toContain('later phase');
-    expect(merge.getAttribute('aria-label')).toBe('Merge Cells');
+    const painter = ribbonCommand('Format Painter');
+    expect(isDisabled(painter)).toBe(true);
+    expect(painter.title).toContain('later phase');
+    expect(painter.getAttribute('aria-label')).toBe('Format Painter');
+  });
+
+  it('offers the alignment, wrapping and merge commands', () => {
+    renderRibbon();
+    for (const name of ['Horizontal', 'Vertical', 'Wrap', 'Merge cells', 'Merge & centre', 'Merge across rows', 'Unmerge cells', 'Increase indent', 'Decrease indent', 'Auto-fit row height', 'Auto-fit column width']) {
+      expect(isDisabled(ribbonCommand(name)), `${name} should be enabled`).toBe(false);
+    }
   });
 
   it('offers the formatting commands and reports their ids', () => {
@@ -181,8 +188,22 @@ describe('SpreadsheetRibbon', () => {
 
   it('never fires a command for a disabled button', () => {
     const { onCommand } = renderRibbon();
-    fireEvent.click(ribbonCommand('Merge Cells'));
+    fireEvent.click(ribbonCommand('Format Painter'));
     expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it('reports the alignment, wrapping and merge commands', () => {
+    const { onCommand } = renderRibbon();
+    fireEvent.click(ribbonCommand('Merge cells'));
+    expect(onCommand).toHaveBeenCalledWith('home.alignment.merge');
+    fireEvent.click(ribbonCommand('Auto-fit row height'));
+    expect(onCommand).toHaveBeenCalledWith('home.alignment.autofit-rows');
+    fireEvent.click(ribbonCommand('Horizontal'));
+    fireEvent.click(screen.getByRole('option', { name: 'Align centre' }));
+    expect(onCommand).toHaveBeenCalledWith('home.alignment.horizontal', 'center');
+    fireEvent.click(ribbonCommand('Wrap'));
+    fireEvent.click(screen.getByRole('option', { name: 'Wrap text' }));
+    expect(onCommand).toHaveBeenCalledWith('home.alignment.wrap', 'wrap');
   });
 
   it('navigates tabs with the arrow keys and moves focus', () => {
@@ -246,9 +267,10 @@ describe('SpreadsheetRibbon', () => {
 
   it('does not open a dropdown for a disabled command', () => {
     renderRibbon();
-    const horizontal = ribbonCommand('Horizontal');
-    expect(isDisabled(horizontal)).toBe(true);
-    fireEvent.click(horizontal);
+    openTab('Insert');
+    const table = ribbonCommand('Table');
+    expect(isDisabled(table)).toBe(true);
+    fireEvent.click(table);
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 

@@ -7,13 +7,18 @@ import {
   BORDER_WIDTHS,
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
+  HORIZONTAL_ALIGNMENTS,
+  INDENT_MAX,
   STYLE_KEYS,
   StyleError,
+  VERTICAL_ALIGNMENTS,
+  WRAP_MODES,
   applyStylePatch,
   isEmptyStyle,
   parseCellStyle,
   sanitizeStoredStyle,
   styleToXlsx,
+  styleToXlsxAlignment,
 } from '../src/services/cellFormat.js';
 
 /**
@@ -174,8 +179,8 @@ describe('cell formatting', () => {
 
   it('keeps the property list closed and documented', () => {
     assert.deepEqual([...STYLE_KEYS].sort(), [
-      'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'italic', 'strike',
-      'underline',
+      'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'horizontalAlign', 'indent',
+      'italic', 'strike', 'underline', 'verticalAlign', 'wrap',
     ]);
     assert.deepEqual([...BORDER_SIDES], ['top', 'bottom', 'left', 'right']);
     assert.deepEqual([...BORDER_STYLES], ['solid', 'dashed', 'dotted']);
@@ -311,5 +316,114 @@ describe('cell formatting', () => {
       const mapped = styleToXlsx({ borders: { top: { color: '#1f6feb' } } });
       assert.equal(mapped.border.top.style, 'thin');
     });
+  });
+});
+
+
+/**
+ * Alignment, wrapping and indentation are presentation, but they are still
+ * untrusted input: an arbitrary string in `horizontalAlign` would reach a
+ * renderer and an XLSX file, so every value is validated and the vocabulary is
+ * closed.
+ */
+describe('cell alignment, wrapping and indentation', () => {
+  it('accepts every horizontal alignment the grid draws', () => {
+    for (const value of HORIZONTAL_ALIGNMENTS) {
+      assert.deepEqual(parseCellStyle({ horizontalAlign: value }).set, { horizontalAlign: value });
+    }
+    assert.throws(() => parseCellStyle({ horizontalAlign: 'middle' }), /Horizontal alignment/);
+    assert.throws(() => parseCellStyle({ horizontalAlign: '' }), /Horizontal alignment/);
+    assert.throws(() => parseCellStyle({ horizontalAlign: 1 }), /Horizontal alignment/);
+  });
+
+  it('accepts every vertical alignment the grid draws', () => {
+    for (const value of VERTICAL_ALIGNMENTS) {
+      assert.deepEqual(parseCellStyle({ verticalAlign: value }).set, { verticalAlign: value });
+    }
+    assert.throws(() => parseCellStyle({ verticalAlign: 'left' }), /Vertical alignment/);
+  });
+
+  it('accepts every wrap mode and nothing else', () => {
+    for (const value of WRAP_MODES) {
+      assert.deepEqual(parseCellStyle({ wrap: value }).set, { wrap: value });
+    }
+    assert.throws(() => parseCellStyle({ wrap: 'nowrap' }), /Wrap mode/);
+    assert.throws(() => parseCellStyle({ wrap: true }), /Wrap mode/);
+  });
+
+  it('accepts an indent between zero and the maximum', () => {
+    assert.deepEqual(parseCellStyle({ indent: 1 }).set, { indent: 1 });
+    assert.deepEqual(parseCellStyle({ indent: INDENT_MAX }).set, { indent: INDENT_MAX });
+    assert.throws(() => parseCellStyle({ indent: INDENT_MAX + 1 }), /Indent must be/);
+    assert.throws(() => parseCellStyle({ indent: -1 }), /Indent must be/);
+    assert.throws(() => parseCellStyle({ indent: 1.5 }), /Indent must be/);
+    assert.throws(() => parseCellStyle({ indent: 'three' }), /Indent must be/);
+  });
+
+  it('stores zero indentation as no indentation at all', () => {
+    // Zero is the default, so it is removed rather than written: an untouched
+    // cell carries no formatting, which keeps documents small.
+    assert.deepEqual(parseCellStyle({ indent: 0 }), { set: {}, remove: ['indent'] });
+  });
+
+  it('removes an alignment when it is sent as null', () => {
+    assert.deepEqual(parseCellStyle({ horizontalAlign: null }), { set: {}, remove: ['horizontalAlign'] });
+    assert.deepEqual(parseCellStyle({ wrap: null }), { set: {}, remove: ['wrap'] });
+  });
+
+  it('folds an alignment patch into the formatting a cell already carries', () => {
+    const merged = applyStylePatch({ bold: true, borders: { top: { style: 'solid' } } }, parseCellStyle({ horizontalAlign: 'center' }));
+    assert.deepEqual(merged, {
+      bold: true,
+      borders: { top: { style: 'solid' } },
+      horizontalAlign: 'center',
+    });
+    // Changing the alignment never disturbs the border.
+    assert.equal(merged.borders.top.style, 'solid');
+  });
+
+  it('clears every new property when the cell is reset', () => {
+    const cleared = applyStylePatch(
+      { horizontalAlign: 'right', verticalAlign: 'bottom', wrap: 'wrap', indent: 3, bold: true },
+      parseCellStyle({ horizontalAlign: null, verticalAlign: null, wrap: null, indent: null, bold: false }),
+    );
+    assert.deepEqual(cleared, {});
+  });
+
+  it('writes alignment, wrapping and indentation into the workbook', () => {
+    assert.deepEqual(styleToXlsxAlignment({
+      horizontalAlign: 'center',
+      verticalAlign: 'middle',
+      wrap: 'wrap',
+      indent: 2,
+    }), { horizontal: 'center', vertical: 'middle', wrapText: true, indent: 2 });
+    assert.deepEqual(styleToXlsx({ horizontalAlign: 'right' }).alignment, { horizontal: 'right' });
+    assert.deepEqual(styleToXlsx({ verticalAlign: 'top' }).alignment, { vertical: 'top' });
+    // `wrap` is the only mode ExcelJS can express; clip and overflow are both
+    // "unwrapped" in a file, which is documented in the acceptance report.
+    assert.deepEqual(styleToXlsxAlignment({ wrap: 'clip' }), {});
+    assert.deepEqual(styleToXlsxAlignment({ wrap: 'overflow' }), {});
+    assert.deepEqual(styleToXlsxAlignment({}), {});
+  });
+
+  it('never writes an indent of zero into the workbook', () => {
+    assert.deepEqual(styleToXlsxAlignment({ indent: 0 }), {});
+    assert.deepEqual(styleToXlsxAlignment({ indent: -2 }), {});
+  });
+
+  it('drops a stored alignment that no longer validates', () => {
+    assert.deepEqual(sanitizeStoredStyle({ horizontalAlign: 'middle' }), {});
+    assert.deepEqual(sanitizeStoredStyle({ horizontalAlign: 'left', wrap: 'nonsense' }), { horizontalAlign: 'left' });
+    assert.deepEqual(sanitizeStoredStyle({ indent: 'three' }), {});
+  });
+
+  it('counts the new properties as formatting', () => {
+    assert.equal(isEmptyStyle({ horizontalAlign: 'left' }), false);
+    assert.equal(isEmptyStyle({ wrap: 'wrap' }), false);
+    assert.equal(isEmptyStyle({ indent: 2 }), false);
+    assert.equal(isEmptyStyle({}), true);
+    for (const key of ['horizontalAlign', 'verticalAlign', 'wrap', 'indent']) {
+      assert.equal(STYLE_KEYS.includes(key), true, `${key} should be a known style property`);
+    }
   });
 });

@@ -16,6 +16,7 @@ import {
   updateSheetCells,
   updateSheetFormatting,
   updateSheetLayout,
+  updateSheetMerges,
 } from '../services/sheet.service.js';
 
 const createSheetSchema = z.object({
@@ -273,6 +274,36 @@ export async function updateDatasetSheetLayout(request, response) {
     layout: parsed.data,
   });
   response.json({ success: true, sheet });
+}
+
+/**
+ * The merged-rectangle request.
+ *
+ * `ranges` is the complete list the worksheet should end up with, so merging and
+ * unmerging are one operation. `confirm` is set only after the caller has shown
+ * the user the `affected` cells a 409 response lists.
+ */
+const mergesSchema = z.object({
+  ranges: z.array(z.object({
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+  }).strict()).max(500),
+  confirm: z.boolean().optional(),
+}).strict();
+
+export async function updateDatasetSheetMerges(request, response) {
+  const parsed = mergesSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetMerges({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    ranges: parsed.data.ranges,
+    confirm: Boolean(parsed.data.confirm),
+  });
+  response.json({ success: true, ...result });
 }
 
 export async function updateDatasetSheetCells(request, response) {

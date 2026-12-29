@@ -250,6 +250,14 @@ export async function runExportJob(jobId) {
       generatedAt,
       title: `${context.dataset.name} — ${exportPlan.scopeLabel}`,
       subject: `VozInsight ${exportPlan.scopeLabel.toLocaleLowerCase('en-US')} export`,
+      // Worksheet presentation travels with the export so a workbook keeps the
+      // merges, column widths and row heights the user set. A merge is only
+      // written when every row it covers is present in this export.
+      sheetLayout: {
+        merges: context.sheet?.mergedRanges || [],
+        columnWidths: context.sheet?.columnWidths || {},
+        rowHeights: context.sheet?.rowHeights || {},
+      },
     };
     await FORMATS[plan.format].write({
       filePath,
@@ -330,6 +338,14 @@ export async function exportDatasetToResponse({ context, options, response }) {
       generatedAt,
       title: `${context.dataset.name} — ${exportPlan.scopeLabel}`,
       subject: `VozInsight ${exportPlan.scopeLabel.toLocaleLowerCase('en-US')} export`,
+      // Worksheet presentation travels with the export so a workbook keeps the
+      // merges, column widths and row heights the user set. A merge is only
+      // written when every row it covers is present in this export.
+      sheetLayout: {
+        merges: context.sheet?.mergedRanges || [],
+        columnWidths: context.sheet?.columnWidths || {},
+        rowHeights: context.sheet?.rowHeights || {},
+      },
     };
     await FORMATS[plan.format].write({
       filePath,

@@ -40,6 +40,23 @@ export async function updateSheetFormatting(datasetId, sheetId, updates) {
   return data;
 }
 
+/**
+ * Replaces the worksheet's merged rectangles.
+ *
+ * `ranges` is the complete list the sheet should end up with, so merging and
+ * unmerging are one call. When a new merge would hide cells that hold data the
+ * server answers 409 with `details.affected` instead of writing anything; the
+ * caller shows those cells and retries with `confirm: true`.
+ */
+export async function updateSheetMerges(datasetId, sheetId, ranges, { confirm = false } = {}) {
+  const { data } = await api.put(
+    `/datasets/${datasetId}/sheets/${sheetId}/merges`,
+    { ranges, confirm },
+    { timeout: 30000 },
+  );
+  return data;
+}
+
 /** Saved filter/sort views. Every call is scoped to one worksheet by the server. */
 export async function listFilterViews(datasetId, sheetId) {
   const { data } = await api.get(`/datasets/${datasetId}/sheets/${sheetId}/views`, { timeout: 30000 });

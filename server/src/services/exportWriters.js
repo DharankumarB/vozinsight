@@ -106,6 +106,47 @@ function excelCellValue(value, type) {
   return { value: String(value), numFmt: '@' };
 }
 
+/**
+ * Excel's column letter for a zero-based position (0 -> A, 26 -> AA).
+ *
+ * The XLSX writer addresses merged rectangles by A1-style reference, so the
+ * column index the export works with has to become a letter.
+ */
+export function columnLetter(position) {
+  let index = Number(position);
+  if (!Number.isInteger(index) || index < 0) return 'A';
+  let label = '';
+  for (index += 1; index > 0; index = Math.floor((index - 1) / 26)) {
+    label = String.fromCharCode(65 + ((index - 1) % 26)) + label;
+  }
+  return label;
+}
+
+/** Pixel width to Excel's character-width unit, clamped to what Excel accepts. */
+function excelColumnWidth(pixels) {
+  const numeric = Number(pixels);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  return Math.min(60, Math.max(8, Math.round(numeric / 7)));
+}
+
+/** Pixel height to Excel's point unit. */
+function excelRowHeight(pixels) {
+  const numeric = Number(pixels);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  return Math.min(409, Math.max(15, Math.round(numeric * 0.75)));
+}
+
+/**
+ * How many rows of a merged rectangle the streaming writer may hold open.
+ *
+ * ExcelJS's streaming writer can only merge rows that have not been committed
+ * yet, so rows belonging to a merge have to stay in memory until the merge's
+ * last row arrives. The window is the tallest merge, capped so a merge spanning
+ * a huge rectangle cannot turn a streaming export into a full in-memory one.
+ * Merges taller than the cap are skipped in the file and reported in the docs.
+ */
+const MERGE_WINDOW_CAP = 100;
+
 export async function writeXlsxExport({ filePath, columns, columnTypes, rows, onProgress, meta, formulaValues = {} }) {
   const stream = createWriteStream(filePath);
   const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
@@ -119,10 +160,38 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
   const sheet = workbook.addWorksheet('Data', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
-  sheet.columns = columns.map((column) => ({
-    header: column,
-    width: Math.min(48, Math.max(14, String(column).length + 4)),
-  }));
+  const layout = meta?.sheetLayout || {};
+  const columnWidths = layout.columnWidths && typeof layout.columnWidths === 'object' ? layout.columnWidths : {};
+  const rowHeights = layout.rowHeights && typeof layout.rowHeights === 'object' ? layout.rowHeights : {};
+  const requestedMerges = Array.isArray(layout.merges) ? layout.merges : [];
+
+  sheet.columns = columns.map((column) => {
+    const persisted = excelColumnWidth(columnWidths[column]);
+    return {
+      header: column,
+      width: persisted ?? Math.min(48, Math.max(14, String(column).length + 4)),
+    };
+  });
+
+  // A merge can only be written when every column it spans is in this export
+  // and its rectangle is small enough for the streaming window.
+  const columnIndex = new Map(columns.map((column, position) => [String(column), position]));
+  const merges = requestedMerges.filter((range) => {
+    const start = columnIndex.get(String(range.startColumn));
+    const end = columnIndex.get(String(range.endColumn));
+    if (start === undefined || end === undefined) return false;
+    return range.endRow - range.startRow + 1 <= MERGE_WINDOW_CAP;
+  });
+  const mergeWindow = merges.reduce((max, range) => Math.max(max, range.endRow - range.startRow + 1), 1);
+  // Merges waiting for their last row, keyed by the dataset rowIndex that ends them.
+  const mergesByEndRow = new Map();
+  for (const range of merges) {
+    const list = mergesByEndRow.get(range.endRow) || [];
+    list.push(range);
+    mergesByEndRow.set(range.endRow, list);
+  }
+  const exportedRowByIndex = new Map();
+  const openRows = [];
   const header = sheet.getRow(1);
   header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF173B78' } };
@@ -136,6 +205,10 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
       const cells = columns.map((column) => excelCellValue(row.rowData?.[column], columnTypes.get(column)));
       const formulaCells = columns.map((column) => row.formulas?.[column] || null);
       const added = sheet.addRow(cells.map((cell) => cell.value));
+      const exportRow = added.number;
+      if (Number.isInteger(row.rowIndex)) exportedRowByIndex.set(Number(row.rowIndex), exportRow);
+      const persistedHeight = excelRowHeight(rowHeights?.[row.rowIndex]);
+      if (persistedHeight) added.height = persistedHeight;
       cells.forEach((cell, index) => {
         if (cell.numFmt) added.getCell(index + 1).numFmt = cell.numFmt;
       });
@@ -161,16 +234,49 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
         const style = row.formatting?.[column];
         if (!style) return;
         const mapped = styleToXlsx(style);
-        if (!mapped.font && !mapped.fill && !mapped.border) return;
+        if (!mapped.font && !mapped.fill && !mapped.border && !mapped.alignment) return;
         const target = added.getCell(index + 1);
         if (mapped.font) target.font = mapped.font;
         if (mapped.fill) target.fill = mapped.fill;
         if (mapped.border) target.border = mapped.border;
+        if (mapped.alignment) target.alignment = mapped.alignment;
       });
-      added.commit();
+
+      // A merge can only be written while every row it covers is still open, so
+      // it is applied as soon as its last row arrives and rows are held back by
+      // the tallest merge's height.
+      const ending = mergesByEndRow.get(Number(row.rowIndex));
+      if (ending) {
+        for (const range of ending) {
+          const start = exportedRowByIndex.get(range.startRow);
+          const end = exportedRowByIndex.get(range.endRow);
+          const missing = [];
+          for (let index = range.startRow; index <= range.endRow; index += 1) {
+            if (!exportedRowByIndex.has(index)) missing.push(index);
+          }
+          // A filtered or sorted export may not contain every row a merge
+          // covers; such a merge is skipped rather than written in the wrong
+          // place. See docs/phase3.4-alignment-merging.md.
+          if (missing.length > 0 || !start || !end) continue;
+          const from = `${columnLetter(columnIndex.get(range.startColumn))}${start}`;
+          const to = `${columnLetter(columnIndex.get(range.endColumn))}${end}`;
+          try {
+            sheet.mergeCells(`${from}:${to}`);
+          } catch {
+            /* a rectangle the writer already holds is left as it is */
+          }
+        }
+      }
+
+      openRows.push(added);
+      while (openRows.length > mergeWindow) {
+        const release = openRows.shift();
+        release.commit();
+      }
       processed += 1;
       if (onProgress && processed % 100 === 0) onProgress(processed);
     }
+    // Anything still open is committed by the sheet itself.
     if (processed === 0) sheet.getRow(1).commit();
     await sheet.commit();
     // ExcelJS streaming writer closes the destination stream when it commits.

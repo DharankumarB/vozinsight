@@ -16,7 +16,8 @@ import {
   serializeClipboard,
   typedValue,
 } from './spreadsheetEngine.js';
-import { buildPasteFormattingUpdates, selectionStyleMatrix, styleToCss } from './cellStyle.js';
+import { buildPasteFormattingUpdates, canOverflow, selectionStyleMatrix, styleToCss } from './cellStyle.js';
+import { buildMergeLookup, mergeAt, visibleColumnSpan } from './cellMerge.js';
 
 const ROW_HEIGHT = 28;
 const ROW_HEADER_WIDTH = 52;
@@ -64,6 +65,11 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
   onFormatToggle,
   /** Persists formatting produced by a paste. */
   onFormatCommit,
+  /**
+   * Merged rectangles held on the worksheet, addressed by `rowIndex` and column
+   * name. Presentation only: a merge never changes what a cell holds.
+   */
+  merges = [],
 }, ref) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
@@ -92,7 +98,23 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
   const columnWidths = { ...(sheet?.columnWidths || {}), ...widthOverrides };
   const rowHeights = { ...(sheet?.rowHeights || {}), ...heightOverrides };
   const visibleColumns = columns.filter((column) => !hiddenColumns.includes(column));
+
   const displayRows = rows.filter((row) => !hiddenRows.includes(row.rowIndex));
+  /**
+   * Where each row sits in the drawn order, and the merge that owns each cell.
+   *
+   * Both are keyed by the row's immutable `rowIndex`, so a merge follows its rows
+   * through sorting, filtering and pagination instead of being left behind.
+   */
+  const displayPositionByRowIndex = useMemo(
+    () => new Map(displayRows.map((row, position) => [row.rowIndex, position])),
+    [displayRows],
+  );
+  const rowsByRowIndex = useMemo(
+    () => new Map(rows.map((row) => [row.rowIndex, row])),
+    [rows],
+  );
+  const mergeLookup = useMemo(() => buildMergeLookup(merges, columns), [merges, columns]);
   const columnWidth = useCallback((column) => Number(columnWidths[column] || DEFAULT_COLUMN_WIDTH), [columnWidths]);
   const rowHeight = useCallback((row) => Number(rowHeights[row?.rowIndex] || ROW_HEIGHT), [rowHeights]);
 
@@ -575,20 +597,69 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                     />
                   </th>
                   {visibleColumns.map((column, columnIndex) => {
-                    const value = row.rowData?.[column];
-                    const displayed = cellDisplayValue(row, column, formulaValues);
-                    const cellFormula = row.formulas?.[column];
-                    const selected = isCellSelected(selection, rowIndex, columnIndex);
-                    const isActive = selection.endRow === rowIndex && selection.endColumn === columnIndex;
-                    const isEditing = editing?.row === rowIndex && editing?.column === columnIndex;
+                    const merge = mergeAt(mergeLookup, row.rowIndex, column);
+                    const anchorPosition = merge ? displayPositionByRowIndex.get(merge.anchor.rowIndex) : undefined;
+                    /**
+                     * A covered cell is drawn by its anchor. The one exception is
+                     * a merge whose anchor sits above the rendered window: there
+                     * this row draws the rectangle itself, so the grid never
+                     * shows a hole where a merge is merely scrolled away. Only
+                     * the first visible column of the rectangle draws it.
+                     */
+                    if (merge?.covered) {
+                      if (anchorPosition !== undefined && anchorPosition >= visibleRange.start) return null;
+                      const drawnEarlier = visibleColumns.slice(0, columnIndex).some((candidate) => {
+                        const other = mergeAt(mergeLookup, row.rowIndex, candidate);
+                        return other && other.range === merge.range;
+                      });
+                      if (drawnEarlier) return null;
+                    }
+                    const anchorRow = merge ? rowsByRowIndex.get(merge.anchor.rowIndex) : row;
+                    const anchorColumn = merge ? merge.anchor.column : column;
+                    const anchorColumnIndex = merge ? visibleColumns.indexOf(anchorColumn) : columnIndex;
+                    /**
+                     * A merged rectangle is always addressed by its anchor, so
+                     * selecting, typing or formatting it acts on the one cell
+                     * whose value it draws — never on a covered cell.
+                     */
+                    const drawRow = anchorPosition ?? rowIndex;
+                    const drawColumnIndex = anchorColumnIndex >= 0 ? anchorColumnIndex : columnIndex;
+                    const sourceRow = anchorRow || row;
+                    const value = sourceRow?.rowData?.[anchorColumn];
+                    const displayed = cellDisplayValue(sourceRow, anchorColumn, formulaValues);
+                    const cellFormula = sourceRow?.formulas?.[anchorColumn];
+                    const selected = isCellSelected(selection, drawRow, drawColumnIndex);
+                    const isActive = selection.endRow === drawRow && selection.endColumn === drawColumnIndex;
+                    const isEditing = editing?.row === drawRow && editing?.column === drawColumnIndex;
                     const kind = typedValue(value).kind;
                     // Formatting is presentation stored beside the value; it is
                     // applied as an inline style and never changes what is stored.
-                    const cellStyle = styleToCss(row.formatting?.[column]);
+                    // A merged rectangle takes the formatting of its anchor, which
+                    // is the cell whose value it draws.
+                    const style = sourceRow?.formatting?.[anchorColumn];
+                    const cellStyle = styleToCss(style, {
+                      // Text may only spill into an empty neighbour, so a cell
+                      // that is part of a merge never spills at all.
+                      allowOverflow: style?.wrap === 'overflow' && !merge
+                        && canOverflow(sourceRow, anchorColumn, visibleColumns),
+                    });
+                    // The span is clamped to what the window can actually draw:
+                    // a merge whose anchor is scrolled above the viewport is
+                    // drawn from the first visible row, shortened by the rows
+                    // that are no longer on screen.
+                    const anchorRowIndex = merge ? merge.range.startRow : row.rowIndex;
+                    const visibleRowsBelow = displayRows.length - rowIndex;
+                    const rowSpan = merge
+                      ? Math.max(1, Math.min(merge.range.endRow - Math.max(anchorRowIndex, row.rowIndex) + 1, visibleRowsBelow))
+                      : 1;
+                    const colSpan = merge ? visibleColumnSpan(merge.range, columns, visibleColumns) : 1;
                     return (
                       <td
                         key={column}
-                        className={`sheet-cell${selected ? ' selected' : ''}${isActive ? ' active' : ''}${columnIndex < frozenColumns ? ' frozen' : ''} type-${kind}`}
+                        rowSpan={rowSpan}
+                        colSpan={colSpan}
+                        data-merge={merge ? 'merged' : undefined}
+                        className={`sheet-cell${selected ? ' selected' : ''}${isActive ? ' active' : ''}${columnIndex < frozenColumns ? ' frozen' : ''} type-${kind}${merge ? ' merged' : ''}`}
                         style={{
                           height,
                           ...(columnIndex < frozenColumns ? { left: frozenLefts[columnIndex] } : {}),
@@ -596,17 +667,19 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                         }}
                         role="gridcell"
                         aria-selected={selected}
+                        aria-colspan={colSpan > 1 ? colSpan : undefined}
+                        aria-rowspan={rowSpan > 1 ? rowSpan : undefined}
                         onMouseDown={(event) => {
                           if (event.button !== 0) return;
                           event.preventDefault();
                           scrollRef.current?.focus();
                           draggingRef.current = true;
-                          selectCell(rowIndex, columnIndex, event.shiftKey);
+                          selectCell(drawRow, drawColumnIndex, event.shiftKey);
                         }}
                         onMouseEnter={() => {
-                          if (draggingRef.current) selectCell(rowIndex, columnIndex, true);
+                          if (draggingRef.current) selectCell(drawRow, drawColumnIndex, true);
                         }}
-                        onDoubleClick={() => startEditing(rowIndex, columnIndex)}
+                        onDoubleClick={() => startEditing(drawRow, drawColumnIndex)}
                       >
                         {isEditing ? (
                           <input
