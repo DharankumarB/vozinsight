@@ -48,7 +48,7 @@ Indian grouping is the product's default, because that is what the audience writ
 | `src/components/spreadsheet/ribbon/ribbonConfig.js` | Number group enabled; Date, Time, Grouping, Custom, Clear added |
 | `src/styles.css` | dialog, preview and token-list styling |
 | `e2e/numberFormat.spec.js` | **new** — 4 real-API browser tests |
-| `.github/workflows/ci.yml` | `EXPECTED_E2E_TESTS` 9 → 13 |
+| `.github/workflows/ci.yml` | `EXPECTED_E2E_TESTS` 9 → 15 |
 
 **The client imports the server's engine through the workspace link** (`@vozinsight/server/src/services/numberFormat.js`). A number format is only correct if the screen and the file agree, and two copies of a renderer drift the first time an edge case is fixed in one of them. Sharing the engine makes "the grid shows ₹12,34,567.89 and the XLSX opens as ₹12,34,567.89" a property of the code rather than a hope.
 
@@ -145,7 +145,7 @@ Ribbon totals: **88 commands, 88 enabled, 0 planned** (was 83 / 43 / 40 at the e
 | Client — ribbon, incl. 4 new Number tests | **35** | `ribbon/SpreadsheetRibbon.test.jsx` |
 | Client — whole suite | **269** | 21 files |
 | Browser — real API, real MongoDB | **4 new** | `client/e2e/numberFormat.spec.js` |
-| Browser — whole suite | **13** | `EXPECTED_E2E_TESTS` raised 9 → 13 |
+| Browser — whole suite | **15** | `EXPECTED_E2E_TESTS` raised 9 → 15 |
 
 The server's whole-suite count is **527** with the 51 pre-existing MongoDB-dependent failures unchanged from Phase 3.4 (they are the `fastdl.mongodb.org` download failures the sandbox cannot reach; CI's real MongoDB 7.0 runs them). The five added tests are `authLoginRateLimit.test.js`, covering the login limit described in §8.1.
 
