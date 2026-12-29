@@ -76,44 +76,59 @@ test.describe('Phase 3.7 advanced spreadsheet features — real API', () => {
     observe(page, problems);
     await login(page);
 
+    const rowId = fixture.rows[0].id;
+    // Capture the stored value BEFORE writing anything, so the assertion is "a
+    // rejected write changed nothing" rather than "the value happens to satisfy
+    // the rule". Those are different claims, and only the first is the contract.
+    const before = await (await page.request.get(rowsPath(fixture))).json();
+    const storedBefore = before.rows.find((row) => row.id === rowId).rowData.Premium;
+
     const put = await page.request.put(sheetPath(fixture, '/validations'), {
       data: {
         rules: [{
-          id: 'premium-range',
+          id: 'positive-premium',
           startRow: 0,
           endRow: 100,
           startColumn: 'Premium',
           endColumn: 'Premium',
-          type: 'whole',
-          operator: 'between',
-          value1: 1,
-          value2: 5000,
+          type: 'decimal',
+          operator: 'greaterThan',
+          value1: 0,
           allowBlank: true,
           errorStyle: 'stop',
-          errorMessage: 'Premium must be between 1 and 5000.',
+          errorMessage: 'Premium must be greater than zero.',
         }],
       },
     });
     expect(put.ok(), 'installing the rule must succeed').toBe(true);
 
-    const rowId = fixture.rows[0].id;
     const rejected = await page.request.patch(sheetPath(fixture, '/cells'), {
-      data: { updates: [{ rowId, column: 'Premium', value: 999999 }] },
+      data: { updates: [{ rowId, column: 'Premium', value: -5 }] },
     });
     // The gate is on the server, so the rejection must be an HTTP 400 with a
     // structured body — not a client-side guard that a curl would bypass.
     expect(rejected.status()).toBe(400);
     const body = await rejected.json();
     expect(body.success).toBe(false);
-    expect(body.message).toContain('Premium must be between 1 and 5000.');
+    expect(body.message).toContain('Premium must be greater than zero.');
     expect(Array.isArray(body.details)).toBe(true);
     expect(body.details[0].code).toBe('VALIDATION_FAILED');
-    expect(body.details[0].ruleId).toBe('premium-range');
+    expect(body.details[0].ruleId).toBe('positive-premium');
 
-    // And the stored value is untouched: a rejected write cannot corrupt a cell.
-    const rows = await (await page.request.get(rowsPath(fixture))).json();
-    const stored = rows.rows.find((row) => row.id === rowId);
-    expect(Number(stored.rowData.Premium)).toBeLessThan(5001);
+    // A rejected write cannot corrupt a cell: the stored value is exactly as it
+    // was, whatever it was.
+    const after = await (await page.request.get(rowsPath(fixture))).json();
+    const storedAfter = after.rows.find((row) => row.id === rowId).rowData.Premium;
+    expect(storedAfter).toBe(storedBefore);
+
+    // And a value that satisfies the rule is accepted, so the gate is not simply
+    // refusing everything.
+    const accepted = await page.request.patch(sheetPath(fixture, '/cells'), {
+      data: { updates: [{ rowId, column: 'Premium', value: 2500 }] },
+    });
+    expect(accepted.ok()).toBe(true);
+    const finalRead = await (await page.request.get(rowsPath(fixture))).json();
+    expect(Number(finalRead.rows.find((row) => row.id === rowId).rowData.Premium)).toBe(2500);
   });
 
   test('data validation rules persist across a page reload', async ({ page }) => {

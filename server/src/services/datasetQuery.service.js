@@ -64,6 +64,24 @@ export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
     sheet = await DatasetSheet.findOne({ _id: sheetId, datasetId: dataset._id, ownerId }).lean();
     if (!sheet) return null;
   }
+  // When no sheet id is supplied the caller gets a synthetic default sheet, which
+  // is how the rows endpoint has always behaved. That synthetic sheet carries no
+  // worksheet metadata, so conditional formatting would silently not apply to any
+  // caller that omitted the id — the browser passes one, but a direct API client
+  // would not, and the sheet would look broken for a reason that has nothing to do
+  // with the data.
+  //
+  // The default sheet's rule arrays are loaded and attached to the context WITHOUT
+  // reassigning `sheet`, because `sheetFilterFor(sheet)` decides which rows are
+  // returned and changing that would risk the sorting, filtering and pagination
+  // this phase must not break.
+  let defaultSheetMetadata = null;
+  if (!sheet) {
+    defaultSheetMetadata = await DatasetSheet.findOne({ datasetId: dataset._id, ownerId, isDefault: true })
+      .select('conditionalFormatting')
+      .lean();
+  }
+
   const sheetFilter = sheetFilterFor(sheet);
   const columns = Array.isArray(sheet?.columns) && sheet.columns.length > 0 ? sheet.columns : dataset.columns;
   const columnDataset = { ...dataset, columns };
@@ -89,6 +107,8 @@ export async function loadQueryContext({ ownerId, datasetId, sheetId = null }) {
       hiddenRows: [],
       frozenRows: 1,
       frozenColumns: 0,
+      // Carried from the real default sheet so the overlay can be computed.
+      conditionalFormatting: defaultSheetMetadata?.conditionalFormatting || [],
     },
     sheetFilter,
     columnTypes: resolveColumnTypes(columnDataset, sampleRows),
