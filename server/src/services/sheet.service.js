@@ -16,6 +16,7 @@ import {
   validateCellWrites,
 } from './dataValidation.js';
 import { sanitizeConditionalRules } from './conditionalFormatting.js';
+import { sanitizeTables } from './spreadsheetTable.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
 const MAX_SHEET_NAME = 31;
@@ -168,6 +169,13 @@ export function sheetPublicView(sheet) {
       : [],
     frozenRows: Number(sheet.frozenRows || 0),
     frozenColumns: Number(sheet.frozenColumns || 0),
+    // Phase 3.7 worksheet metadata. Each is an optional array that defaults to
+    // empty, so a worksheet created before this phase reads back with no rules,
+    // no tables and no charts rather than failing.
+    dataValidations: Array.isArray(sheet.dataValidations) ? sheet.dataValidations : [],
+    conditionalFormatting: Array.isArray(sheet.conditionalFormatting) ? sheet.conditionalFormatting : [],
+    tables: Array.isArray(sheet.tables) ? sheet.tables : [],
+    charts: Array.isArray(sheet.charts) ? sheet.charts : [],
   };
 }
 
@@ -445,6 +453,33 @@ export async function updateSheetConditionalFormatting({ ownerId, datasetId, she
 export async function getSheetConditionalFormatting({ ownerId, datasetId, sheetId }) {
   const sheet = await getSheet({ ownerId, datasetId, sheetId });
   return { rules: sanitizeConditionalRules(sheet.conditionalFormatting || [], sheet.columns || []) };
+}
+
+/**
+ * Replaces the worksheet's table definitions.
+ *
+ * A table is a name for a region, so replacing the list replaces the definitions
+ * and touches no cell. Deleting a table is simply omitting it: the values it
+ * covered stay exactly where they were.
+ *
+ * @returns {Promise<{tables: object[]}>}
+ */
+export async function updateSheetTables({ ownerId, datasetId, sheetId, tables = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const clean = sanitizeTables(tables, sheet.columns || []);
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { tables: clean } },
+  );
+  return { tables: clean };
+}
+
+/**
+ * Reads the worksheet's table definitions.
+ */
+export async function getSheetTables({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { tables: sanitizeTables(sheet.tables || [], sheet.columns || []) };
 }
 
 export async function updateSheetValidations({ ownerId, datasetId, sheetId, rules = [] }) {

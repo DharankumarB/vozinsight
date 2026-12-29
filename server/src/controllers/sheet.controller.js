@@ -11,8 +11,10 @@ import {
   createSheet,
   deleteSheet,
   getSheetConditionalFormatting,
+  getSheetTables,
   getSheetValidations,
   updateSheetConditionalFormatting,
+  updateSheetTables,
   updateSheetValidations,
   duplicateSheet,
   listSheets,
@@ -123,6 +125,30 @@ const numberFormatSchema = z.object({
  * service decides which keys survive, so a rule cannot smuggle a layout property
  * in past the renderer.
  */
+/**
+ * Payload schema for the worksheet table endpoints.
+ *
+ * The service owns the real rules — name validity, uniqueness within the sheet,
+ * overlap, and range bounds. The schema only bounds the payload size.
+ */
+export const tablesSchema = z.object({
+  tables: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    name: z.string().trim().min(1).max(255),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    hasHeaders: z.boolean().optional(),
+    style: z.string().max(32).optional(),
+    showRowStripes: z.boolean().optional(),
+    showColumnStripes: z.boolean().optional(),
+    showFirstColumn: z.boolean().optional(),
+    showLastColumn: z.boolean().optional(),
+    autoFilter: z.boolean().optional(),
+  }).passthrough()).max(50),
+});
+
 export const conditionalFormattingSchema = z.object({
   rules: z.array(z.object({
     id: z.string().trim().min(1).max(64),
@@ -405,6 +431,27 @@ export async function updateDatasetSheetConditionalFormatting(request, response)
     datasetId: request.params.datasetId,
     sheetId: request.params.sheetId,
     rules: parsed.data.rules,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetTables(request, response) {
+  const result = await getSheetTables({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetTables(request, response) {
+  const parsed = tablesSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetTables({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    tables: parsed.data.tables,
   });
   response.json({ success: true, ...result });
 }
