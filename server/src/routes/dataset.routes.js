@@ -29,7 +29,9 @@ import {
   renameSheetFilterView,
   updateDatasetSheetCells,
   updateDatasetSheetFormatting,
+  getDatasetSheetConditionalFormatting,
   getDatasetSheetValidations,
+  updateDatasetSheetConditionalFormatting,
   updateDatasetSheetValidations,
   updateDatasetSheetLayout,
   updateDatasetSheetMerges,
@@ -165,6 +167,8 @@ router.patch('/:datasetId/sheets/:sheetId/cells', requireAllowedOrigin, requireA
 router.patch('/:datasetId/sheets/:sheetId/formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetFormatting);
 router.get('/:datasetId/sheets/:sheetId/validations', requireAuth, getDatasetSheetValidations);
 router.put('/:datasetId/sheets/:sheetId/validations', requireAllowedOrigin, requireAuth, updateDatasetSheetValidations);
+router.get('/:datasetId/sheets/:sheetId/conditional-formatting', requireAuth, getDatasetSheetConditionalFormatting);
+router.put('/:datasetId/sheets/:sheetId/conditional-formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetConditionalFormatting);
 router.delete('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, deleteDatasetSheet);
 router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
 router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);

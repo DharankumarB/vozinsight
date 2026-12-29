@@ -10,7 +10,9 @@ import {
 import {
   createSheet,
   deleteSheet,
+  getSheetConditionalFormatting,
   getSheetValidations,
+  updateSheetConditionalFormatting,
   updateSheetValidations,
   duplicateSheet,
   listSheets,
@@ -113,6 +115,35 @@ const numberFormatSchema = z.object({
  * let through, so a malformed rule can never be stored. What the schema adds is a
  * cheap first line of defence against a payload large enough to matter.
  */
+/**
+ * Payload schema for the conditional formatting endpoints.
+ *
+ * As with validation, the service does the real sanitising. The schema only
+ * bounds the payload. Note that the style is passed through as a record and the
+ * service decides which keys survive, so a rule cannot smuggle a layout property
+ * in past the renderer.
+ */
+export const conditionalFormattingSchema = z.object({
+  rules: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    type: z.enum([
+      'greaterThan', 'lessThan', 'equalTo', 'notEqualTo', 'between',
+      'duplicate', 'unique', 'textContains', 'textNotContains',
+      'beginsWith', 'endsWith', 'blank', 'nonBlank',
+    ]),
+    domain: z.enum(['number', 'day', 'text']).optional(),
+    value1: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    value2: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    priority: z.number().int().min(0).optional(),
+    stopIfTrue: z.boolean().optional(),
+    style: z.record(z.string(), z.union([z.string().max(64), z.boolean()])),
+  }).passthrough()).max(200),
+});
+
 export const validationsSchema = z.object({
   rules: z.array(z.object({
     id: z.string().trim().min(1).max(64),
@@ -353,6 +384,27 @@ export async function updateDatasetSheetMerges(request, response) {
     sheetId: request.params.sheetId,
     ranges: parsed.data.ranges,
     confirm: Boolean(parsed.data.confirm),
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetConditionalFormatting(request, response) {
+  const result = await getSheetConditionalFormatting({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetConditionalFormatting(request, response) {
+  const parsed = conditionalFormattingSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetConditionalFormatting({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    rules: parsed.data.rules,
   });
   response.json({ success: true, ...result });
 }

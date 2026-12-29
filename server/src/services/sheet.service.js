@@ -15,6 +15,7 @@ import {
   sanitizeValidationRules,
   validateCellWrites,
 } from './dataValidation.js';
+import { sanitizeConditionalRules } from './conditionalFormatting.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
 const MAX_SHEET_NAME = 31;
@@ -420,6 +421,32 @@ export async function updateSheetMerges({ ownerId, datasetId, sheetId, ranges = 
  *
  * @returns {Promise<{rules: object[], existingViolations: object[]}>}
  */
+/**
+ * Replaces the worksheet's conditional formatting rules.
+ *
+ * As with validation, the whole list is sent so the write is atomic and delete
+ * is simply absence. Every rule is sanitised first, so a rule that refers to a
+ * column which no longer exists, or carries a style property the renderer does
+ * not understand, can never be stored.
+ */
+export async function updateSheetConditionalFormatting({ ownerId, datasetId, sheetId, rules = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const clean = sanitizeConditionalRules(rules, sheet.columns || []);
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { conditionalFormatting: clean } },
+  );
+  return { rules: clean };
+}
+
+/**
+ * Reads the worksheet's conditional formatting rules.
+ */
+export async function getSheetConditionalFormatting({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { rules: sanitizeConditionalRules(sheet.conditionalFormatting || [], sheet.columns || []) };
+}
+
 export async function updateSheetValidations({ ownerId, datasetId, sheetId, rules = [] }) {
   const sheet = await getSheet({ ownerId, datasetId, sheetId });
   const columns = sheet.columns || [];

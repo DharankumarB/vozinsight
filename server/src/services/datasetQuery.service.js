@@ -12,6 +12,10 @@ import {
   toFormulaValuePayload,
 } from './formulaCalculator.js';
 import {
+  evaluateConditionalFormatting,
+  sanitizeConditionalRules,
+} from './conditionalFormatting.js';
+import {
   ADVANCED_NUMERIC_OPERATORS,
   DATE_PRESET_OPERATORS,
   createFilterPredicate,
@@ -195,7 +199,98 @@ async function fetchRowsByIds(ids) {
   return new Map(documents.map((document) => [document._id.toString(), document]));
 }
 
-function toRowPayload(document, datasetId) {
+/**
+ * Full-range value counts for the range-wide conditional rules.
+ *
+ * Duplicate and unique are properties of a range, so a page-only count would call
+ * a value unique when its twin sits on the next page. The counts are cached by
+ * `dataVersion`, which every cell write increments, so paging back and forth does
+ * not re-read the worksheet while an edit does invalidate the cache.
+ */
+const conditionalCountCache = new Map();
+const MAX_CONDITIONAL_COUNT_CACHE = 20;
+
+function conditionalCountKey(context) {
+  return `${context.dataset._id}:${context.sheet._id}:${context.dataset.dataVersion ?? 0}`;
+}
+
+async function loadConditionalCountRows({ context, rangeRules }) {
+  if (rangeRules.length === 0) return null;
+  const key = conditionalCountKey(context);
+  if (conditionalCountCache.has(key)) return conditionalCountCache.get(key);
+
+  // Only the columns a range rule actually spans are projected, so a wide
+  // worksheet does not load every column for this.
+  const sheetColumns = context.sheet.columns || [];
+  const touched = new Set();
+  for (const rule of rangeRules) {
+    const from = Math.min(sheetColumns.indexOf(rule.startColumn), sheetColumns.indexOf(rule.endColumn));
+    const to = Math.max(sheetColumns.indexOf(rule.startColumn), sheetColumns.indexOf(rule.endColumn));
+    if (from === -1 || to === -1) continue;
+    for (let index = from; index <= to; index += 1) touched.add(sheetColumns[index]);
+  }
+  if (touched.size === 0) return null;
+
+  const documents = await DatasetRow.find({ datasetId: context.dataset._id, ...context.sheetFilter })
+    .select(`rowIndex ${[...touched].join(' ')}`)
+    .lean();
+  if (conditionalCountCache.size >= MAX_CONDITIONAL_COUNT_CACHE) {
+    conditionalCountCache.delete(conditionalCountCache.keys().next().value);
+  }
+  conditionalCountCache.set(key, documents);
+  return documents;
+}
+
+/**
+ * Computes the conditional formatting overlay for a page of rows.
+ *
+ * Returns null when the worksheet has no rules, so the common case costs nothing.
+ * A rule that no longer sanitises — a stored rule whose column was renamed, say —
+ * is skipped rather than allowed to break the read: presentation must never take
+ * the worksheet down.
+ *
+ * @returns {Promise<Map<string,object>|null>} keyed `"rowIndex:column"`
+ */
+export async function computeConditionalOverlay({ context, documents }) {
+  const stored = context.sheet?.conditionalFormatting;
+  if (!Array.isArray(stored) || stored.length === 0) return null;
+
+  let rules;
+  try {
+    rules = sanitizeConditionalRules(stored, context.sheet.columns || []);
+  } catch {
+    return null;
+  }
+  if (rules.length === 0) return null;
+
+  const rangeRules = rules.filter((rule) => rule.type === 'duplicate' || rule.type === 'unique');
+  const countRows = await loadConditionalCountRows({ context, rangeRules });
+  return evaluateConditionalFormatting({
+    rules,
+    columns: context.sheet.columns || [],
+    rows: documents,
+    countRows,
+  });
+}
+
+/**
+ * Converts the overlay for one row into the `{column: style}` shape the client
+ * already uses for permanent formatting.
+ */
+function conditionalStyleFor(document, overlay) {
+  if (!overlay || overlay.size === 0) return {};
+  const style = {};
+  for (const [key, value] of overlay) {
+    const separator = key.indexOf(':');
+    if (separator === -1) continue;
+    const rowIndex = Number(key.slice(0, separator));
+    if (rowIndex !== document.rowIndex) continue;
+    style[key.slice(separator + 1)] = value;
+  }
+  return style;
+}
+
+function toRowPayload(document, datasetId, overlay = null) {
   return {
     id: document._id.toString(),
     datasetId: datasetId.toString(),
@@ -205,7 +300,14 @@ function toRowPayload(document, datasetId) {
     formulas: document.formulas || {},
     // Cell formatting is presentation and travels with the row so the grid and
     // the XLSX writer can render it. CSV never looks at it.
+    //
+    // This is the PERMANENT style the user applied, and it is never merged with
+    // the conditional overlay. The two are separate concepts and the client
+    // layers them, so a computed style can never be mistaken for a stored one.
     formatting: document.formatting || {},
+    // Computed on read from the worksheet's conditional rules. Always empty when
+    // there are no rules, so the field is safe to ignore.
+    conditionalFormatting: conditionalStyleFor(document, overlay),
   };
 }
 
@@ -332,8 +434,10 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
         .lean(),
       DatasetRow.countDocuments({ datasetId: dataset._id, ...context.sheetFilter }),
     ]);
+    // Computed after the page is fetched, and only when the worksheet has rules.
+    const conditionalOverlay = await computeConditionalOverlay({ context, documents });
     return {
-      rows: documents.map((document) => toRowPayload(document, dataset._id)),
+      rows: documents.map((document) => toRowPayload(document, dataset._id, conditionalOverlay)),
       pagination: {
         page,
         limit,
@@ -351,10 +455,15 @@ export async function queryDatasetRowsPage({ context, spec, search = '', sort = 
   const refs = await collectRowRefs({ context, spec, search, sort });
   const pageRefs = refs.slice(offset, offset + limit);
   const documents = await fetchRowsByIds(pageRefs.map((reference) => reference.id));
-  const rows = pageRefs
+  const pageDocuments = pageRefs
     .map((reference) => documents.get(reference.id))
-    .filter(Boolean)
-    .map((document) => toRowPayload(document, dataset._id));
+    .filter(Boolean);
+  // Rules are addressed by the immutable rowIndex and by column name, so they
+  // follow the data through a sort or a filter rather than being left behind on
+  // a row position. This is why the overlay is computed here, per page.
+  const conditionalOverlay = await computeConditionalOverlay({ context, documents: pageDocuments });
+  const rows = pageDocuments
+    .map((document) => toRowPayload(document, dataset._id, conditionalOverlay));
   return {
     rows,
     pagination: {
