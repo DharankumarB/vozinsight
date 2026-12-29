@@ -256,12 +256,13 @@ they need a real Chromium and are covered by `client/e2e/`.
 
 | Check | Result |
 | --- | --- |
-| Server suite, real MongoDB 7.0 | runs in CI; 52 server-side tests added by this phase (19 + 27 + 6) |
+| Server suite, real MongoDB 7.0 | **597 tests, 597 pass, 0 fail, 0 skipped** (544 before this phase) |
 | Server suite, this sandbox | 501 pass, 51 fail — the failure set is **byte-identical** to the pre-change baseline, all 51 being the MongoDB-download failures this sandbox cannot reach |
 | Client suite, this sandbox | **290 pass, 0 fail** across 22 files (275 before, 15 new) |
 | Production build | exit 0 |
-| Browser E2E, real Chromium | 19 tests (15 before, 4 new) |
+| Browser E2E, real Chromium | **19 passed, 0 failed** (15 before, 4 new) |
 | Performance guard | passes; date rendering is 2.73 µs per cell |
+| MongoDB integration (index + concurrency + deletion) | success |
 
 ### What was verified and not changed
 
