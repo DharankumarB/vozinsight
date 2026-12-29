@@ -30,7 +30,7 @@ import {
   updateSheetLayout,
   updateSheetMerges,
 } from '../services/spreadsheetApi.js';
-import { buildFindMatches, buildReplaceUpdates, inferColumnType } from '../components/spreadsheet/spreadsheetEngine.js';
+import { buildFindMatches, buildSafeReplaceUpdates, FIND_SEARCH_MODES, inferColumnType, previousMatchIndex } from '../components/spreadsheet/spreadsheetEngine.js';
 import SpreadsheetGrid from '../components/spreadsheet/SpreadsheetGrid.jsx';
 import SpreadsheetRibbon from '../components/spreadsheet/ribbon/SpreadsheetRibbon.jsx';
 import useRibbonCommands from '../components/spreadsheet/ribbon/useRibbonCommands.js';
@@ -152,10 +152,14 @@ function FindReplaceModal({
   setCaseSensitive,
   wholeCell,
   setWholeCell,
+  searchIn,
+  setSearchIn,
   matchCount,
   matchIndex,
+  skipped,
   onFind,
   onFindNext,
+  onFindPrevious,
   onReplace,
   onReplaceAll,
   onClose,
@@ -172,13 +176,35 @@ function FindReplaceModal({
           <span>Replace with</span>
           <input value={replacement} onChange={(event) => setReplacement(event.target.value)} />
         </label>
+        <label>
+          <span>Search in</span>
+          <select value={searchIn} onChange={(event) => setSearchIn(event.target.value)}>
+            {FIND_SEARCH_MODES.map((mode) => (
+              <option key={mode} value={mode}>
+                {mode === 'value' ? 'Cell values' : mode === 'formula' ? 'Formulas' : 'Displayed values'}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="sheet-modal-options">
           <label><input type="checkbox" checked={caseSensitive} onChange={(event) => setCaseSensitive(event.target.checked)} /> Match case</label>
           <label><input type="checkbox" checked={wholeCell} onChange={(event) => setWholeCell(event.target.checked)} /> Whole cell</label>
         </div>
-        <p className="sheet-modal-status">{query ? `${matchCount} match${matchCount === 1 ? '' : 'es'}${matchCount ? ` · ${matchIndex + 1}` : ''}` : 'Enter a value to search this worksheet.'}</p>
+        <p className="sheet-modal-status" role="status">
+          {query
+            ? `${matchCount} match${matchCount === 1 ? '' : 'es'}${matchCount ? ` · ${matchIndex + 1} of ${matchCount}` : ''}`
+            : 'Enter a value to search this worksheet.'}
+        </p>
+        {skipped && skipped.length > 0 ? (
+          <p className="sheet-modal-status sheet-modal-warning" role="status">
+            {`${skipped.length} cell${skipped.length === 1 ? '' : 's'} left unchanged because ${skipped.length === 1 ? 'it holds' : 'they hold'} a formula. `}
+            {skipped.slice(0, 5).map((entry) => `${entry.column} (row ${entry.rowIndex + 1})`).join(', ')}
+            {skipped.length > 5 ? `, and ${skipped.length - 5} more` : ''}
+          </p>
+        ) : null}
         <div className="sheet-modal-actions">
           <button type="button" className="secondary-button" onClick={onClose}>Close</button>
+          <button type="button" className="secondary-button" onClick={onFindPrevious} disabled={!matchCount}>Find previous</button>
           <button type="button" className="secondary-button" onClick={onFindNext} disabled={!matchCount}>Find next</button>
           <button type="button" className="secondary-button" onClick={onReplace} disabled={!matchCount}>Replace</button>
           <button type="button" className="primary-button" onClick={onReplaceAll} disabled={!matchCount}>Replace all</button>
@@ -215,6 +241,15 @@ export default function Spreadsheet() {
   const [replaceValue, setReplaceValue] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeCell, setWholeCell] = useState(false);
+  /** Where a find looks: the stored value, the formula, or the displayed text. */
+  const [searchIn, setSearchIn] = useState('value');
+  /**
+   * Cells a replace deliberately left alone because they hold a formula.
+   *
+   * Reporting these is the whole point of the fix: silently skipping them would
+   * hide the fact that the replacement was partial.
+   */
+  const [skippedReplacements, setSkippedReplacements] = useState([]);
   const [matches, setMatches] = useState([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const [sheetDialog, setSheetDialog] = useState(null);
@@ -539,8 +574,19 @@ export default function Spreadsheet() {
     handleLayoutChange({ hiddenRows });
   }
 
+  function findOptions() {
+    return {
+      caseSensitive,
+      wholeCell,
+      searchIn,
+      // A row the user has hidden is not on screen, so a match in it would jump
+      // the view to a cell that is not visible.
+      hiddenRows: new Set(activeSheet?.hiddenRows || []),
+    };
+  }
+
   function runFind(query = findQuery, index = 0, sourceRows = rowsRef.current) {
-    const found = buildFindMatches(sourceRows, columns, query, { caseSensitive, wholeCell });
+    const found = buildFindMatches(sourceRows, columns, query, findOptions());
     setMatches(found);
     setMatchIndex(Math.max(0, Math.min(index, Math.max(0, found.length - 1))));
     if (found[index]) {
@@ -555,24 +601,59 @@ export default function Spreadsheet() {
     setFocusCell({ rowId: matches[next].rowId, column: matches[next].column, nonce: Date.now() });
   }
 
+  function findPrevious() {
+    if (matches.length === 0) { runFind(); return; }
+    const previous = previousMatchIndex(matchIndex, matches.length);
+    if (previous < 0) return;
+    setMatchIndex(previous);
+    setFocusCell({ rowId: matches[previous].rowId, column: matches[previous].column, nonce: Date.now() });
+  }
+
   async function replaceCurrent() {
     const match = matches[matchIndex];
     if (!match) return;
-    const update = { rowId: match.rowId, rowIndex: match.rowIndex, column: match.column, columnIndex: match.columnIndex, value: replaceValue };
-    await commitUpdates([update]);
-    runFind(findQuery, matchIndex, applyUpdatesLocally(rowsRef.current, [update]));
+    // A cell that holds a formula is not a safe replacement target: writing its
+    // value with no formula field makes the server remove the expression. The
+    // safe builder reports those cells instead of silently destroying them.
+    const { updates, skipped } = buildSafeReplaceUpdates([match], replaceValue, {
+      searchIn,
+      query: findQuery,
+      caseSensitive,
+    });
+    setSkippedReplacements(skipped);
+    if (updates.length === 0) {
+      setNotice(skipped.length ? 'That cell holds a formula, so it was left unchanged.' : 'Nothing to replace.');
+      window.setTimeout(() => setNotice(''), 2400);
+      return;
+    }
+    await commitUpdates(updates);
+    runFind(findQuery, matchIndex, applyUpdatesLocally(rowsRef.current, updates));
   }
 
   async function replaceAll() {
     if (matches.length === 0) return;
-    const updates = buildReplaceUpdates(matches, replaceValue);
+    const { updates, skipped } = buildSafeReplaceUpdates(matches, replaceValue, {
+      searchIn,
+      query: findQuery,
+      caseSensitive,
+    });
+    setSkippedReplacements(skipped);
+    if (updates.length === 0) {
+      setNotice(skipped.length
+        ? `No cells were replaced. ${skipped.length} matched cell${skipped.length === 1 ? ' holds' : 's hold'} a formula.`
+        : 'Nothing to replace.');
+      window.setTimeout(() => setNotice(''), 3000);
+      return;
+    }
     const updatedRows = applyUpdatesLocally(rowsRef.current, updates);
     await commitUpdates(updates);
-    const found = buildFindMatches(updatedRows, columns, findQuery, { caseSensitive, wholeCell });
+    const found = buildFindMatches(updatedRows, columns, findQuery, findOptions());
     setMatches(found);
     setMatchIndex(0);
-    setNotice(`Replaced ${updates.length} cells.`);
-    window.setTimeout(() => setNotice(''), 1800);
+    setNotice(skipped.length
+      ? `Replaced ${updates.length} cell${updates.length === 1 ? '' : 's'}. ${skipped.length} left unchanged because ${skipped.length === 1 ? 'it holds' : 'they hold'} a formula.`
+      : `Replaced ${updates.length} cells.`);
+    window.setTimeout(() => setNotice(''), 3200);
   }
 
   async function handleSheetDialogSubmit(name) {
@@ -1272,9 +1353,13 @@ export default function Spreadsheet() {
           setCaseSensitive={(value) => { setCaseSensitive(value); runFind(findQuery, matchIndex); }}
           wholeCell={wholeCell}
           setWholeCell={(value) => { setWholeCell(value); runFind(findQuery, matchIndex); }}
+          searchIn={searchIn}
+          setSearchIn={(value) => { setSearchIn(value); runFind(findQuery, 0); }}
           matchCount={matches.length}
           matchIndex={matchIndex}
+          skipped={skippedReplacements}
           onFind={() => runFind(findQuery, 0)}
+          onFindPrevious={findPrevious}
           onFindNext={findNext}
           onReplace={replaceCurrent}
           onReplaceAll={replaceAll}

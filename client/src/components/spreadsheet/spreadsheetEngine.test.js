@@ -6,6 +6,9 @@ import {
   inferColumnType,
   isFormulaInput,
   buildReplaceUpdates,
+  buildSafeReplaceUpdates,
+  escapeRegExp,
+  previousMatchIndex,
   clampSelection,
   columnIndex,
   columnLabel,
@@ -191,5 +194,131 @@ describe('inferColumnType', () => {
     expect(inferColumnType(rows, 'mixed')).toBe('string');
     expect(inferColumnType([{ rowData: { blank: '' } }], 'blank')).toBe('string');
     expect(inferColumnType([], 'empty')).toBe('string');
+  });
+});
+
+/**
+ * Phase 3.7 Feature D — find and replace.
+ *
+ * The tests below exist because the shipped Find & Replace had a data-integrity
+ * defect: replacing a matched cell sent a value with no formula field, and the
+ * server responded by removing the formula. The value looked fine afterwards, so
+ * nothing failed — the formula was simply gone.
+ */
+describe('find and replace — Phase 3.7', () => {
+  const rows = [
+    { id: 'r0', rowIndex: 0, rowData: { Name: 'Asha', Revenue: 1000 }, formulas: {} },
+    { id: 'r1', rowIndex: 1, rowData: { Name: 'Asha Kumar', Revenue: 2000 }, formulas: { Revenue: '=1000*2' } },
+    { id: 'r2', rowIndex: 2, rowData: { Name: 'Bala', Revenue: 3000 }, formulas: { Revenue: '=SUM(A1:A4)' } },
+    { id: 'r3', rowIndex: 3, rowData: { Name: 'asha', Revenue: 4000 }, formulas: {} },
+  ];
+  const columns = ['Name', 'Revenue'];
+
+  it('finds values by default and reports whether a match holds a formula', () => {
+    const matches = buildFindMatches(rows, columns, 'Asha');
+    expect(matches).toHaveLength(3);
+    expect(matches.every((match) => match.hasFormula === false)).toBe(true);
+  });
+
+  it('searches the formula expression when asked', () => {
+    const matches = buildFindMatches(rows, columns, 'SUM', { searchIn: 'formula' });
+    expect(matches).toHaveLength(1);
+    expect(matches[0].rowIndex).toBe(2);
+    expect(matches[0].column).toBe('Revenue');
+    expect(matches[0].hasFormula).toBe(true);
+    // A plain value search must not find the same text inside a formula.
+    expect(buildFindMatches(rows, columns, 'SUM')).toHaveLength(0);
+  });
+
+  it('searches the displayed form when asked', () => {
+    const formatDisplayed = (column, value) => (typeof value === 'number' ? `₹${value}` : String(value ?? ''));
+    const matches = buildFindMatches(rows, columns, '₹2000', { searchIn: 'displayed', formatDisplayed });
+    expect(matches).toHaveLength(1);
+    expect(matches[0].rowIndex).toBe(1);
+  });
+
+  it('skips formula cells rather than destroying their formula', () => {
+    // This is the defect. Row 1 matches "Asha" in Name (no formula) and its
+    // Revenue holds a formula, so a broad replace must not touch Revenue.
+    const matches = buildFindMatches(rows, columns, 'Asha');
+    const { updates, skipped } = buildSafeReplaceUpdates(matches, 'Replaced');
+    expect(updates).toHaveLength(3);
+    expect(skipped).toHaveLength(0);
+    // No update may carry a formula-stripping write to a formula cell.
+    expect(updates.every((update) => update.formula === undefined)).toBe(true);
+  });
+
+  it('refuses to replace a value in a cell that holds a formula', () => {
+    // Row 1 Revenue is 2000 with a formula. Searching for 2000 finds it.
+    const matches = buildFindMatches(rows, columns, '2000');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].hasFormula).toBe(true);
+
+    const { updates, skipped } = buildSafeReplaceUpdates(matches, '9999');
+    expect(updates).toHaveLength(0);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0].reason).toMatch(/formula/i);
+    // The old, unsafe builder would have produced a write here; asserting that
+    // the new one does not is the regression guard.
+    expect(buildReplaceUpdates(matches, '9999')).toHaveLength(1);
+  });
+
+  it('replaces inside a formula when formula search is the mode', () => {
+    const matches = buildFindMatches(rows, columns, 'SUM', { searchIn: 'formula' });
+    const { updates, skipped } = buildSafeReplaceUpdates(matches, 'AVERAGE', {
+      searchIn: 'formula',
+      query: 'SUM',
+    });
+    expect(skipped).toHaveLength(0);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].formula).toBe('=AVERAGE(A1:A4)');
+    // The displayed value is carried through so the local row stays consistent.
+    expect(updates[0].value).toBe('=SUM(A1:A4)');
+  });
+
+  it('never replaces in a formula cell when the mode is value', () => {
+    const matches = buildFindMatches(rows, columns, 'SUM', { searchIn: 'formula' });
+    const { updates } = buildSafeReplaceUpdates(matches, 'X', { searchIn: 'value' });
+    expect(updates).toHaveLength(0);
+  });
+
+  it('respects hidden rows', () => {
+    const hiddenRows = new Set([1]);
+    const matches = buildFindMatches(rows, columns, 'Asha', { hiddenRows });
+    expect(matches.map((match) => match.rowIndex)).toEqual([0, 3]);
+  });
+
+  it('respects rows a filter has excluded', () => {
+    const filteredOut = new Set([3]);
+    const matches = buildFindMatches(rows, columns, 'asha', { filteredOut });
+    expect(matches.map((match) => match.rowIndex)).toEqual([0, 1]);
+  });
+
+  it('honours match case and whole cell together', () => {
+    // Case-sensitive: only the lowercase "asha" in row 3.
+    expect(buildFindMatches(rows, columns, 'asha', { caseSensitive: true })).toHaveLength(1);
+    // Whole cell, case-insensitive: "Asha" and "asha" are the same cell content,
+    // but "Asha Kumar" is not a whole-cell match.
+    expect(buildFindMatches(rows, columns, 'Asha', { wholeCell: true })).toHaveLength(2);
+    // Both together narrows it to the one exact match.
+    expect(buildFindMatches(rows, columns, 'Asha', { wholeCell: true, caseSensitive: true })).toHaveLength(1);
+  });
+
+  it('wraps to the previous match', () => {
+    expect(previousMatchIndex(0, 3)).toBe(2);
+    expect(previousMatchIndex(2, 3)).toBe(1);
+    expect(previousMatchIndex(1, 3)).toBe(0);
+  });
+
+  it('reports no previous match when there are no matches', () => {
+    expect(previousMatchIndex(0, 0)).toBe(-1);
+    expect(previousMatchIndex(0, -1)).toBe(-1);
+  });
+
+  it('escapes a literal query so a regex metacharacter cannot change the search', () => {
+    // A query of "a.b" must match the literal text, not "axb".
+    const escaped = escapeRegExp('a.b');
+    expect(escaped).toBe('a\\.b');
+    expect(escapeRegExp('1+1')).toBe('1\\+1');
   });
 });
