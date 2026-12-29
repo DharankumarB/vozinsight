@@ -367,7 +367,8 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
     const readBack = await page.request.get(rowsPath(fixture));
     expect(readBack.status(), 'the rows must be readable').toBe(200);
     const rows = await readBack.json();
-    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === rowNumber);
+    // The row header renders rowIndex + 1, so the number the grid showed is 1-based.
+    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === rowNumber - 1);
     expect(document, 'the edited row must still exist').toBeTruthy();
     expect(typeof document.rowData[AMOUNT_COLUMN]).toBe('number');
     expect(Math.abs(document.rowData[AMOUNT_COLUMN])).toBeLessThan(1e-15);
@@ -420,7 +421,7 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
     const readBack = await page.request.get(rowsPath(fixture));
     expect(readBack.status(), 'the rows must be readable').toBe(200);
     const rows = await readBack.json();
-    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === rowNumber);
+    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === rowNumber - 1);
     expect(document.rowData[RATE_COLUMN]).toBe(2.5);
   });
 });
