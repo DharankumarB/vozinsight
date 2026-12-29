@@ -26,7 +26,7 @@ Indian grouping is the product's default, because that is what the audience writ
 
 | File | Change |
 |---|---|
-| `src/services/numberFormat.js` | **new** — the format model, validator, renderer and XLSX `numFmt` mapper |
+| `src/services/numberFormat.js` | **new** — the format model, validator, renderer and XLSX `numFmt` mapper (15 locales, each carrying the label the picker shows) |
 | `src/services/cellFormat.js` | `numberFormat` added to `STYLE_KEYS`, validated in `parseCellStyle`, emitted as `numFmt` by `styleToXlsx` |
 | `src/services/exportWriters.js` | applies `numFmt` to the cell, after the value and the formula result |
 | `src/controllers/sheet.controller.js` | `numberFormatSchema` (strict) in `formattingSchema` |
@@ -40,10 +40,11 @@ Indian grouping is the product's default, because that is what the audience writ
 | File | Change |
 |---|---|
 | `src/components/spreadsheet/numberFormat.js` | **new** — the client's surface over the shared engine: presets, description, decimal steppers, patch builder, dialog validation |
+| `src/components/spreadsheet/NumberFormatDialog.jsx` | **new** — the custom-format dialog, extracted from the page so it can be rendered and tested on its own |
 | `src/components/spreadsheet/numberFormat.test.js` | **new** — 33 tests |
 | `src/components/spreadsheet/cellStyle.js` | `numberFormat` in `STYLE_KEYS` and `CLEARED_STYLE` |
 | `src/components/spreadsheet/SpreadsheetGrid.jsx` | formats the drawn string from the cell's stored format |
-| `src/pages/Spreadsheet.jsx` | Number group handlers and the custom-format dialog |
+| `src/pages/Spreadsheet.jsx` | Number group handlers; renders `NumberFormatDialog` |
 | `src/components/spreadsheet/ribbon/ribbonConfig.js` | Number group enabled; Date, Time, Grouping, Custom, Clear added |
 | `src/styles.css` | dialog, preview and token-list styling |
 | `e2e/numberFormat.spec.js` | **new** — 4 real-API browser tests |
@@ -75,9 +76,9 @@ Indian grouping is the product's default, because that is what the audience writ
 
 **Grouping.** `indian` groups 3-2-2 from the right: `12,34,567`, `1,23,456`, `1,234`, `1,00,00,000`. `western` groups by three: `1,234,567`. `none` draws no separator. The decimal point is separated before grouping and reattached after, so `12,34,567.891` is never rendered as `12,34,56,7.,891`.
 
-**Currencies.** 32 codes, each with its symbol, native position and default grouping. A currency brings its decimals with it: JPY, KRW, IDR and VND have none, so `¥1,235` is correct rather than `¥1,234.50`. A currency code outside a currency or accounting category is rejected rather than silently dropped — dropping it would leave the caller believing the symbol was applied.
+**Currencies.** 31 codes, each with its symbol, native position and default grouping. A currency brings its decimals with it: JPY, KRW, IDR and VND have none, so `¥1,235` is correct rather than `¥1,234.50`. A currency code outside a currency or accounting category is rejected rather than silently dropped — dropping it would leave the caller believing the symbol was applied.
 
-**Locales.** 16 tags. A locale supplies the default grouping (`en-US` → western, `en-IN` → indian) and the decimal and group separators; an explicit `grouping` still wins. Digit shapes are always ASCII: localising digit shapes is a rendering concern with font and directionality implications, and doing it half-way would be worse than not doing it. This is a documented limitation, not an oversight.
+**Locales.** 15 tags. A locale supplies the default grouping (`en-US` → western, `en-IN` → indian) and the decimal and group separators; an explicit `grouping` still wins. Digit shapes are always ASCII: localising digit shapes is a rendering concern with font and directionality implications, and doing it half-way would be worse than not doing it. This is a documented limitation, not an oversight.
 
 **Custom patterns.** Excel-compatible, up to four sections separated by `;` in the order positive; negative; zero; text. Conditional sections (`[>1000]`) are first-match-wins, with the first unconditional section as the fallback. Supported tokens: digit placeholders, `.`, `,`, `%`, `E+`/`E-`, the currency symbols, the date and time tokens, `[Red]` and the other seven colours, `[$-en-IN]` and the other locale tags, conditions, quoted literals and backslash escapes.
 
@@ -140,11 +141,13 @@ Ribbon totals: **88 commands, 88 enabled, 0 planned** (was 83 / 43 / 40 at the e
 | Server — export incl. 2 new | **9** | `server/test/exportWriters.test.js` |
 | Server — real MongoDB incl. 5 new | **22** | `server/test/mongoFormatting.test.js` |
 | Client — number format surface | **33** | `numberFormat.test.js` (new) |
-| Client — whole suite | **255** | 20 files |
+| Client — custom format dialog | **10** | `NumberFormatDialog.test.jsx` (new) |
+| Client — ribbon, incl. 4 new Number tests | **35** | `ribbon/SpreadsheetRibbon.test.jsx` |
+| Client — whole suite | **269** | 21 files |
 | Browser — real API, real MongoDB | **4 new** | `client/e2e/numberFormat.spec.js` |
 | Browser — whole suite | **13** | `EXPECTED_E2E_TESTS` raised 9 → 13 |
 
-The server's whole-suite count is 522 with the 51 pre-existing MongoDB-dependent failures unchanged from Phase 3.4 (they are the `fastdl.mongodb.org` download failures the sandbox cannot reach; CI's real MongoDB 7.0 runs them).
+The server's whole-suite count is **527** with the 51 pre-existing MongoDB-dependent failures unchanged from Phase 3.4 (they are the `fastdl.mongodb.org` download failures the sandbox cannot reach; CI's real MongoDB 7.0 runs them). The five added tests are `authLoginRateLimit.test.js`, covering the login limit described in §8.1.
 
 ### What the browser tests prove
 
@@ -154,6 +157,33 @@ Each drives the real frontend against the real API with **nothing intercepted, s
 2. **Percentage and explicit Indian grouping.** `0.00%` for the rate column, `12,34,567.89` for the amount column, each confirmed from its own PATCH payload.
 3. **A refused custom format.** `#,##0,` is refused in the dialog with `trailing comma` and Apply is disabled; a valid pattern re-enables it and shows `12,34,567.89` in the preview. A raw PATCH with `currency: 'XYZ'` is rejected by the real controller with **400**, and the cell keeps `1234567.89`.
 4. **Clearing.** A percentage format is applied, then cleared: the PATCH carries `numberFormat: null`, the grid returns to `1234567.89`, and the stored `numberFormat` property is gone rather than empty.
+
+---
+
+## 6.1 Two bugs the browser run exposed
+
+Both were found by the real-API suite and both are worth writing down, because
+each is a class of mistake rather than a typo.
+
+**1. The custom-format dialog threw while rendering, so it never appeared.**
+`SUPPORTED_TOKENS` is a *keyed object* of token kinds, not an array, and the
+dialog mapped it as one: `SUPPORTED_TOKENS.map is not a function`. React tore the
+component down, the browser saw no dialog, and the test reported a locator
+timeout — a symptom that names nothing. The fix is `Object.entries(...)`, and the
+dialog is now its own component with a jsdom test that renders it and asserts
+every token kind is listed. Reintroducing the bug makes all ten tests fail with
+the original `TypeError`, so the test is known to catch it.
+
+**2. The locale picker's options were blank.** Each option was rendered from
+`LOCALES[tag].label`, but a locale entry carried only its separators and its
+grouping width — there was no `label`. The select rendered, so nothing crashed;
+it simply offered fifteen empty choices. A locale now carries the label the
+picker shows, and the dialog test asserts that no option is blank.
+
+The lesson recorded for the next phase: **a vocabulary that is shared between a
+server module and a UI is a place where a shape mismatch is invisible until
+something renders it.** Both bugs were in the seam, and both are now covered by
+a test that renders the real component rather than asserting on a constant.
 
 ---
 
@@ -187,6 +217,26 @@ Documented rather than hidden. This is **not** full Excel compatibility.
 
 ---
 
+## 8.1 The login rate limit, and why CI raises it
+
+`POST /api/auth/login` is limited to **10 attempts per client IP per 15 minutes**.
+The browser acceptance suite logs in once per test, so four new tests took the
+suite from 9 logins to 13 and the last three were answered with `429` — which
+surfaced as three unrelated `worksheet.spec.js` tests failing at the login form.
+The suite had been one test away from breaking for a while.
+
+The limit is now read from `AUTH_LOGIN_RATE_LIMIT` and
+`AUTH_LOGIN_RATE_WINDOW_MS`, and **the production defaults are unchanged at 10
+and 15 minutes**. The CI browser job sets a higher ceiling for that job only. A
+malformed value falls back to the default rather than to `NaN`, which would make
+`express-rate-limit` refuse every request — a typo in a variable must not take
+login down for everyone.
+
+`server/test/authLoginRateLimit.test.js` asserts the defaults, the override, and
+the fallback, so neither the production limit nor the parsing can drift silently.
+
+---
+
 ## 9. Security review
 
 - **Closed vocabulary** — every property is validated against a list: ten categories, three grouping modes, four negative styles, three zero styles, two symbol positions, 32 currency codes, 16 locale tags. An unknown value is rejected with a named reason.
@@ -196,6 +246,7 @@ Documented rather than hidden. This is **not** full Excel compatibility.
 - **Origin** — the route carries `requireAllowedOrigin`, like every other write route.
 - **Stored values** — `sanitizeStoredNumberFormat` drops a stored format that no longer validates instead of rendering it, so a hand-edited document cannot put an unreadable format on screen or into a file. `sanitizeStoredStyle` runs it before a style is mapped to a workbook, so an invalid format never reaches an XLSX file.
 - **A format cannot alter data** — it lives in the `formatting` field, never in `rowData` or `formulas`. There is no code path from a format to a stored value.
+- **The login rate limit is unchanged in production** — `AUTH_LOGIN_RATE_LIMIT` is unset outside CI, so the default of 10 attempts per IP per 15 minutes still applies. The CI browser job raises it because that job logs in once per test; that is a test-environment ceiling, not a production one.
 - **No secrets** — no `.env` file was read, written or exposed; no credential appears in any log, test or document.
 
 ---

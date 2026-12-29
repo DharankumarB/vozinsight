@@ -339,3 +339,58 @@ describe('SpreadsheetRibbon', () => {
     expect(isSelected(screen.getByRole('tab', { name: 'Home' }))).toBe(true);
   });
 });
+
+describe('the Number group (Phase 3.5)', () => {
+  it('renders every number command as a clickable button in the Home tab', () => {
+    renderRibbon();
+    for (const label of [
+      'Number Format',
+      'Currency',
+      'Percentage',
+      'Increase Decimals',
+      'Decrease Decimals',
+      'Date',
+      'Time',
+      'Thousands Separator',
+      'Custom Format…',
+      'Clear Number Format',
+    ]) {
+      const command = ribbonCommand(label);
+      expect(isDisabled(command), `${label} must be enabled`).toBe(false);
+    }
+  });
+
+  it('dispatches the command id the page listens for', () => {
+    const { onCommand } = renderRibbon();
+    fireEvent.click(ribbonCommand('Percentage'));
+    expect(onCommand).toHaveBeenCalledWith('home.number.percentage');
+
+    fireEvent.click(ribbonCommand('Custom Format…'));
+    expect(onCommand).toHaveBeenCalledWith('home.number.custom');
+
+    fireEvent.click(ribbonCommand('Clear Number Format'));
+    expect(onCommand).toHaveBeenCalledWith('home.number.clear');
+  });
+
+  it('offers the currency and number presets the phase promises', () => {
+    const { onCommand } = renderRibbon();
+    fireEvent.click(ribbonCommand('Number Format'));
+    const menu = screen.getByRole('listbox', { name: 'Number Format' });
+    const options = within(menu).getAllByRole('option').map((option) => option.textContent.trim());
+    for (const expected of ['General', 'Number', 'Number (Indian grouping)', 'Currency (₹)', 'Currency ($)', 'Accounting (₹)', 'Percentage', 'Custom…']) {
+      expect(options, `the Number Format menu must offer ${expected}`).toContain(expected);
+    }
+    fireEvent.click(within(menu).getByRole('option', { name: 'Currency (₹)' }));
+    expect(onCommand).toHaveBeenCalledWith('home.number.format', 'currency-inr');
+  });
+
+  it('offers Indian grouping as a selectable thousands separator', () => {
+    const { onCommand } = renderRibbon();
+    fireEvent.click(ribbonCommand('Thousands Separator'));
+    const menu = screen.getByRole('listbox', { name: 'Thousands Separator' });
+    const options = within(menu).getAllByRole('option').map((option) => option.textContent.trim());
+    expect(options.some((text) => text.includes('Indian'))).toBe(true);
+    fireEvent.click(within(menu).getByRole('option', { name: /Indian/ }));
+    expect(onCommand).toHaveBeenCalledWith('home.number.grouping', 'indian');
+  });
+});

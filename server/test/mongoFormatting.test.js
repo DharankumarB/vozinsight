@@ -501,6 +501,9 @@ describe('cell formatting against real MongoDB', () => {
      */
     let ownRowCounter = 1000;
     async function ownRow(city, premium, datasetId = DATASET_A) {
+      // Default-sheet rows carry no sheetId, exactly as a real upload stores them;
+      // the sheet is resolved from the dataset. Pass a different dataset to place
+      // the row where the write under test will look for it.
       // `rowIndex` is unique per worksheet, so each owned row takes the next
       // value rather than a random one that could collide.
       const created = await DatasetRow.create({
@@ -571,7 +574,10 @@ describe('cell formatting against real MongoDB', () => {
     });
 
     it('rejects an invalid number format without writing anything', { skip: !URI }, async () => {
-      const id = await ownRow('NumberFormat C', 500);
+      // This write goes through SHEET_B, so the row it targets has to belong to
+      // that sheet: a row in another dataset is refused before the format is even
+      // parsed, which would test the wrong thing.
+      const id = await ownRow('NumberFormat C', 500, DATASET_B);
       await assert.rejects(
         () => updateSheetFormatting({
           ownerId: OWNER_B,
@@ -591,7 +597,7 @@ describe('cell formatting against real MongoDB', () => {
     });
 
     it('rejects a malformed custom pattern without writing anything', { skip: !URI }, async () => {
-      const id = await ownRow('NumberFormat D', 600);
+      const id = await ownRow('NumberFormat D', 600, DATASET_B);
       await assert.rejects(
         () => updateSheetFormatting({
           ownerId: OWNER_B,

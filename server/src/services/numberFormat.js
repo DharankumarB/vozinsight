@@ -99,28 +99,28 @@ export const CURRENCY_CODES = Object.freeze(Object.keys(CURRENCIES));
  * Regional locales.
  *
  * A locale changes the decimal separator, the grouping separator and the
- * default grouping width. It does **not** change digit shapes: this module
+ * default grouping width, and carries the label the locale picker shows. It does **not** change digit shapes: this module
  * always draws ASCII digits. That is a documented limitation, not an oversight
  * — localising digit shapes is a rendering concern with its own font and
  * directionality implications, and pretending to do it half-way would be worse
  * than not doing it.
  */
 export const LOCALES = Object.freeze({
-  'en-IN': { decimal: '.', group: ',', grouping: 'indian' },
-  'en-US': { decimal: '.', group: ',', grouping: 'western' },
-  'en-GB': { decimal: '.', group: ',', grouping: 'western' },
-  'de-DE': { decimal: ',', group: '.', grouping: 'western' },
-  'fr-FR': { decimal: ',', group: '\u202f', grouping: 'western' },
-  'es-ES': { decimal: ',', group: '.', grouping: 'western' },
-  'it-IT': { decimal: ',', group: '.', grouping: 'western' },
-  'pt-BR': { decimal: ',', group: '.', grouping: 'western' },
-  'nl-NL': { decimal: ',', group: '.', grouping: 'western' },
-  'ja-JP': { decimal: '.', group: ',', grouping: 'western' },
-  'zh-CN': { decimal: '.', group: ',', grouping: 'western' },
-  'ko-KR': { decimal: '.', group: ',', grouping: 'western' },
-  'sv-SE': { decimal: ',', group: '\u00a0', grouping: 'western' },
-  'ru-RU': { decimal: ',', group: '\u00a0', grouping: 'western' },
-  'pl-PL': { decimal: ',', group: '\u00a0', grouping: 'western' },
+  'en-IN': { label: 'English (India)', decimal: '.', group: ',', grouping: 'indian' },
+  'en-US': { label: 'English (United States)', decimal: '.', group: ',', grouping: 'western' },
+  'en-GB': { label: 'English (United Kingdom)', decimal: '.', group: ',', grouping: 'western' },
+  'de-DE': { label: 'German (Germany)', decimal: ',', group: '.', grouping: 'western' },
+  'fr-FR': { label: 'French (France)', decimal: ',', group: '\u202f', grouping: 'western' },
+  'es-ES': { label: 'Spanish (Spain)', decimal: ',', group: '.', grouping: 'western' },
+  'it-IT': { label: 'Italian (Italy)', decimal: ',', group: '.', grouping: 'western' },
+  'pt-BR': { label: 'Portuguese (Brazil)', decimal: ',', group: '.', grouping: 'western' },
+  'nl-NL': { label: 'Dutch (Netherlands)', decimal: ',', group: '.', grouping: 'western' },
+  'ja-JP': { label: 'Japanese (Japan)', decimal: '.', group: ',', grouping: 'western' },
+  'zh-CN': { label: 'Chinese (China)', decimal: '.', group: ',', grouping: 'western' },
+  'ko-KR': { label: 'Korean (Korea)', decimal: '.', group: ',', grouping: 'western' },
+  'sv-SE': { label: 'Swedish (Sweden)', decimal: ',', group: '\u00a0', grouping: 'western' },
+  'ru-RU': { label: 'Russian (Russia)', decimal: ',', group: '\u00a0', grouping: 'western' },
+  'pl-PL': { label: 'Polish (Poland)', decimal: ',', group: '\u00a0', grouping: 'western' },
 });
 
 export const LOCALE_TAGS = Object.freeze(Object.keys(LOCALES));
