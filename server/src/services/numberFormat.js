@@ -845,9 +845,10 @@ export function renderNumericPreset(value, options) {
 
   const symbol = currency ? CURRENCIES[currency]?.symbol : null;
 
-  // The value as it will be DRAWN, before any rounding: a percentage is drawn
-  // times a hundred, so it must be zero-tested on that scale.
-  const scaled = percent ? Math.abs(value) * 100 : Math.abs(value);
+  // Whether the digits this format will draw are all zeros. `displayedIsZero`
+  // applies the category's own scale (a percentage is drawn a hundred times
+  // larger) and its own rounding, so the zero style and the sign below both
+  // agree with the digits rather than with the raw input.
   const isZero = displayedIsZero(value, { decimals, percent, scientific, fractionDigits });
 
   if (isZero && zero !== 'zero') {
