@@ -131,13 +131,97 @@ const WRAP_MODES = [
   { value: 'overflow', label: 'Overflow into empty cells' },
 ];
 
+/**
+ * Number format presets, by stable id.
+ *
+ * Each entry is a complete, valid format rather than a bare category, so
+ * choosing one always produces something the server accepts. The ids are the
+ * command values the ribbon reports to the page.
+ */
 const NUMBER_FORMATS = [
   { value: 'general', label: 'General' },
   { value: 'number', label: 'Number' },
-  { value: 'currency', label: 'Currency' },
+  { value: 'number-indian', label: 'Number (Indian grouping)' },
+  { value: 'number-integer', label: 'Number, no decimals' },
+  { value: 'currency-inr', label: 'Currency (₹)' },
+  { value: 'currency-usd', label: 'Currency ($)' },
+  { value: 'currency-eur', label: 'Currency (€)' },
+  { value: 'accounting-inr', label: 'Accounting (₹)' },
   { value: 'percentage', label: 'Percentage' },
-  { value: 'date', label: 'Date' },
-  { value: 'text', label: 'Text' },
+  { value: 'date-dmy', label: 'Date (DD/MM/YYYY)' },
+  { value: 'date-mdy', label: 'Date (MM/DD/YYYY)' },
+  { value: 'date-iso', label: 'Date (YYYY-MM-DD)' },
+  { value: 'date-long', label: 'Date (31 Dec 2024)' },
+  { value: 'time-hm', label: 'Time (HH:MM)' },
+  { value: 'time-hms', label: 'Time (HH:MM:SS)' },
+  { value: 'time-ampm', label: 'Time (2:30 PM)' },
+  { value: 'scientific', label: 'Scientific' },
+  { value: 'fraction', label: 'Fraction' },
+  { value: 'custom', label: 'Custom…' },
+];
+
+/** Currency codes the selector offers, most familiar first. */
+const CURRENCY_OPTIONS = [
+  { value: 'INR', label: '₹ Indian Rupee' },
+  { value: 'USD', label: '$ US Dollar' },
+  { value: 'EUR', label: '€ Euro' },
+  { value: 'GBP', label: '£ Pound Sterling' },
+  { value: 'JPY', label: '¥ Japanese Yen' },
+  { value: 'CNY', label: '¥ Chinese Yuan' },
+  { value: 'AUD', label: 'A$ Australian Dollar' },
+  { value: 'CAD', label: 'C$ Canadian Dollar' },
+  { value: 'CHF', label: 'CHF Swiss Franc' },
+  { value: 'AED', label: 'د.إ UAE Dirham' },
+  { value: 'SAR', label: '﷼ Saudi Riyal' },
+  { value: 'SGD', label: 'S$ Singapore Dollar' },
+  { value: 'HKD', label: 'HK$ Hong Kong Dollar' },
+  { value: 'ZAR', label: 'R South African Rand' },
+  { value: 'BRL', label: 'R$ Brazilian Real' },
+  { value: 'MXN', label: 'MX$ Mexican Peso' },
+  { value: 'KRW', label: '₩ South Korean Won' },
+  { value: 'SEK', label: 'kr Swedish Krona' },
+  { value: 'NOK', label: 'kr Norwegian Krone' },
+  { value: 'DKK', label: 'kr Danish Krone' },
+  { value: 'PLN', label: 'zł Polish Zloty' },
+  { value: 'RUB', label: '₽ Russian Ruble' },
+  { value: 'TRY', label: '₺ Turkish Lira' },
+  { value: 'THB', label: '฿ Thai Baht' },
+  { value: 'MYR', label: 'RM Malaysian Ringgit' },
+  { value: 'IDR', label: 'Rp Indonesian Rupiah' },
+  { value: 'PHP', label: '₱ Philippine Peso' },
+  { value: 'VND', label: '₫ Vietnamese Dong' },
+  { value: 'ILS', label: '₪ Israeli Shekel' },
+  { value: 'TWD', label: 'NT$ New Taiwan Dollar' },
+  { value: 'NZD', label: 'NZ$ New Zealand Dollar' },
+];
+
+/** Date presets, by the Excel-compatible pattern they write into a workbook. */
+const DATE_OPTIONS = [
+  { value: 'dd/mm/yyyy', label: '31/12/2024' },
+  { value: 'mm/dd/yyyy', label: '12/31/2024' },
+  { value: 'yyyy-mm-dd', label: '2024-12-31' },
+  { value: 'dd-mmm-yyyy', label: '31-Dec-2024' },
+  { value: 'dd mmmm yyyy', label: '31 December 2024' },
+  { value: 'mmm yyyy', label: 'Dec 2024' },
+  { value: 'mmm yy', label: 'Dec 24' },
+  { value: 'dddd, dd mmmm yyyy', label: 'Tuesday, 31 December 2024' },
+];
+
+/** Time presets. */
+const TIME_OPTIONS = [
+  { value: 'hh:mm', label: '14:30' },
+  { value: 'hh:mm:ss', label: '14:30:00' },
+  { value: 'h:mm AM/PM', label: '2:30 PM' },
+  { value: 'h:mm:ss AM/PM', label: '2:30:00 PM' },
+  { value: '[h]:mm', label: 'Elapsed hours:minutes' },
+  { value: '[h]:mm:ss', label: 'Elapsed hours:minutes:seconds' },
+];
+
+/** How the integer part is grouped into thousands. */
+const GROUPING_OPTIONS = [
+  { value: 'western', label: 'Western (1,234,567)' },
+  { value: 'indian', label: 'Indian (12,34,567)' },
+  { value: 'none', label: 'No grouping (1234567)' },
 ];
 
 const MARGINS = [
@@ -326,17 +410,16 @@ export const RIBBON_GROUPS = Object.freeze({
       id: 'home.number',
       label: 'Number',
       commands: [
-        plannedDropdown(
-          'home.number.format',
-          'Number Format',
-          'hash',
-          NUMBER_FORMATS,
-          'Cell number formatting is planned for a later phase',
-        ),
-        planned('home.number.currency', 'Currency', 'dollar-sign', 'Cell number formatting is planned for a later phase'),
-        planned('home.number.percentage', 'Percentage', 'percent', 'Cell number formatting is planned for a later phase'),
-        planned('home.number.increase-decimals', 'Increase Decimals', 'hash', 'Cell number formatting is planned for a later phase'),
-        planned('home.number.decrease-decimals', 'Decrease Decimals', 'hash', 'Cell number formatting is planned for a later phase'),
+        dropdown('home.number.format', 'Number Format', 'hash', NUMBER_FORMATS),
+        dropdown('home.number.currency', 'Currency', 'dollar-sign', CURRENCY_OPTIONS),
+        command('home.number.percentage', 'Percentage', 'percent'),
+        command('home.number.increase-decimals', 'Increase Decimals', 'hash'),
+        command('home.number.decrease-decimals', 'Decrease Decimals', 'hash'),
+        dropdown('home.number.date', 'Date', 'file-text', DATE_OPTIONS),
+        dropdown('home.number.time', 'Time', 'history', TIME_OPTIONS),
+        dropdown('home.number.grouping', 'Thousands Separator', 'move-horizontal', GROUPING_OPTIONS),
+        command('home.number.custom', 'Custom Format…', 'settings-2'),
+        command('home.number.clear', 'Clear Number Format', 'eraser'),
       ],
     },
     {

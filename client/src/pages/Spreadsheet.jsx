@@ -46,6 +46,22 @@ import {
   autoFitColumnWidth,
   buildRowHeightUpdates,
 } from '../components/spreadsheet/autoFit.js';
+import {
+  NUMBER_FORMAT_PRESETS,
+  LOCALES,
+  SUPPORTED_TOKENS,
+  LOCALE_TAGS,
+  NEGATIVE_STYLES,
+  ZERO_STYLES,
+  CURRENCY_POSITIONS,
+  currencyFormat,
+  numberFormatOf,
+  numberFormatPatch,
+  previewCustomPattern,
+  sameNumberFormat,
+  stepDecimals,
+  validateCustomPattern,
+} from '../components/spreadsheet/numberFormat.js';
 import { formulaInsertText, pushRecentFunction } from '../components/spreadsheet/ribbon/formulaFunctions.js';
 import {
   INDENT_MAX,
@@ -216,6 +232,14 @@ export default function Spreadsheet() {
    * plainly that they are kept — a merge hides cells, it never deletes them.
    */
   const [mergeConflict, setMergeConflict] = useState(null);
+  /**
+   * The custom number format dialog.
+   *
+   * A custom format is the one place a user can type something the grid has to
+   * reject, so the dialog validates as they type and shows what each sample
+   * value would look like before anything is written.
+   */
+  const [numberDialog, setNumberDialog] = useState(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [rowsVersion, setRowsVersion] = useState(0);
   // Filtering and sorting run on the server over every matching record, never
@@ -885,6 +909,64 @@ export default function Spreadsheet() {
     setSelectionFormat({ indent: Math.max(0, current - 1) });
   }, [gridSelection, visibleRows, visibleColumns, setSelectionFormat]);
 
+  /**
+   * The number format the current selection carries.
+   *
+   * A range is only "formatted" when every cell in it agrees, which is the same
+   * rule the ribbon uses for every other toggle.
+   */
+  const selectionNumberFormat = useCallback(
+    () => numberFormatOf(selectionStyleOf(gridSelection, visibleRows, visibleColumns)),
+    [gridSelection, visibleRows, visibleColumns],
+  );
+
+  /** Applies a complete number format to the selection. */
+  const applyNumberFormat = useCallback((numberFormat) => {
+    const current = selectionNumberFormat();
+    if (sameNumberFormat(current, numberFormat)) return;
+    setSelectionFormat(numberFormatPatch(numberFormat));
+  }, [selectionNumberFormat, setSelectionFormat]);
+
+  /** Applies a ribbon preset by id. */
+  const applyNumberPreset = useCallback((presetId) => {
+    const preset = NUMBER_FORMAT_PRESETS.find((entry) => entry.id === presetId);
+    if (!preset) return;
+    if (preset.category === 'custom') {
+      setNumberDialog({ pattern: preset.options.pattern || '#,##0.00', negative: 'minus', zero: 'zero', locale: 'en-IN', position: 'prefix' });
+      return;
+    }
+    applyNumberFormat({ category: preset.category, ...preset.options });
+  }, [applyNumberFormat]);
+
+  /**
+   * Steps the decimal places of the selection's format.
+   *
+   * A cell with no format at all gains a Number format, because "increase
+   * decimals" on a General cell has to mean something.
+   */
+  const stepSelectionDecimals = useCallback((delta) => {
+    const next = stepDecimals(selectionNumberFormat(), delta);
+    if (!next) return;
+    applyNumberFormat(next);
+  }, [selectionNumberFormat, applyNumberFormat]);
+
+  /** Applies a currency, bringing its symbol, decimals and native grouping. */
+  const applyCurrency = useCallback((code) => {
+    const format = currencyFormat(code);
+    if (format) applyNumberFormat(format);
+  }, [applyNumberFormat]);
+
+  /** Applies a grouping mode to the selection's format. */
+  const applyGrouping = useCallback((grouping) => {
+    const current = selectionNumberFormat() || { category: 'number', decimals: 2 };
+    applyNumberFormat({ ...current, grouping });
+  }, [selectionNumberFormat, applyNumberFormat]);
+
+  /** Applies a date or time preset. */
+  const applyDateTime = useCallback((category, pattern) => {
+    applyNumberFormat({ category, pattern });
+  }, [applyNumberFormat]);
+
   // Every ribbon command maps onto an existing capability of the page. Nothing
   // here re-implements filtering, sorting, clipboard or formula logic.
   const ribbonHandlers = {
@@ -926,6 +1008,25 @@ export default function Spreadsheet() {
     'home.alignment.unmerge': () => mergeSelection('unmerge'),
     'home.alignment.autofit-rows': () => autoFitRows(),
     'home.alignment.autofit-columns': () => autoFitColumns(),
+    'home.number.format': (value) => applyNumberPreset(value),
+    'home.number.currency': (value) => applyCurrency(value),
+    'home.number.percentage': () => applyNumberFormat({ category: 'percentage', decimals: 2 }),
+    'home.number.increase-decimals': () => stepSelectionDecimals(1),
+    'home.number.decrease-decimals': () => stepSelectionDecimals(-1),
+    'home.number.date': (value) => applyDateTime('date', value),
+    'home.number.time': (value) => applyDateTime('time', value),
+    'home.number.grouping': (value) => applyGrouping(value),
+    'home.number.custom': () => {
+      const current = selectionNumberFormat();
+      setNumberDialog({
+        pattern: current?.category === 'custom' ? current.pattern : '#,##0.00',
+        negative: current?.negative || 'minus',
+        zero: current?.zero || 'zero',
+        locale: current?.locale || 'en-IN',
+        position: current?.position || 'prefix',
+      });
+    },
+    'home.number.clear': () => applyNumberFormat(null),
     'home.appearance.preset': (value) => {
       const preset = FILL_PRESETS.find((entry) => entry.id === value);
       if (preset) setSelectionFormat({ fillColor: preset.colour });
@@ -1204,6 +1305,17 @@ export default function Spreadsheet() {
           onCancel={() => setMergeConflict(null)}
         />
       )}
+
+      {numberDialog && (
+        <NumberFormatDialog
+          dialog={numberDialog}
+          onApply={(format) => {
+            applyNumberFormat(format);
+            setNumberDialog(null);
+          }}
+          onCancel={() => setNumberDialog(null)}
+        />
+      )}
     </section>
   );
 }
@@ -1246,6 +1358,163 @@ function MergeConflictDialog({ conflict, onConfirm, onCancel }) {
         <div className="sheet-dialog-actions">
           <button type="button" className="secondary-button" onClick={onCancel}>Cancel</button>
           <button type="button" className="primary-button" onClick={onConfirm}>Merge and hide these cells</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The custom number format dialog.
+ *
+ * A custom pattern is the only place in the grid where a user can type
+ * something that has to be refused, so the dialog validates on every keystroke
+ * and renders the same sample values the format will really be applied to. The
+ * Apply button is disabled while the pattern is invalid, and the reason is shown
+ * in place rather than in a toast that disappears.
+ */
+function NumberFormatDialog({ dialog, onApply, onCancel }) {
+  const [pattern, setPattern] = useState(dialog?.pattern || '#,##0.00');
+  const [negative, setNegative] = useState(dialog?.negative || 'minus');
+  const [zero, setZero] = useState(dialog?.zero || 'zero');
+  const [locale, setLocale] = useState(dialog?.locale || 'en-IN');
+  const [position, setPosition] = useState(dialog?.position || 'prefix');
+
+  const validation = useMemo(() => validateCustomPattern(pattern), [pattern]);
+  const previews = useMemo(() => previewCustomPattern(pattern), [pattern]);
+
+  const submit = useCallback(() => {
+    if (!validation.ok) return;
+    // Only the properties the user actually chose are sent: a default is a
+    // default, and writing `locale: 'en-IN'` on every custom format would make
+    // a later change to the default impossible to roll out.
+    const format = { category: 'custom', pattern: pattern.trim() };
+    if (negative && negative !== 'minus') format.negative = negative;
+    if (zero && zero !== 'zero') format.zero = zero;
+    if (locale && locale !== 'en-IN') format.locale = locale;
+    if (position && position !== 'prefix') format.position = position;
+    onApply(format);
+  }, [validation.ok, pattern, negative, zero, locale, position, onApply]);
+
+  return (
+    <div className="sheet-dialog-backdrop" role="presentation" onClick={onCancel}>
+      <div
+        className="sheet-dialog sheet-dialog-wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="number-format-title"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => { if (event.key === 'Enter') submit(); if (event.key === 'Escape') onCancel(); }}
+      >
+        <h2 id="number-format-title">Custom number format</h2>
+
+        <label className="sheet-dialog-field">
+          <span>Pattern</span>
+          <input
+            type="text"
+            className="sheet-dialog-input"
+            value={pattern}
+            onChange={(event) => setPattern(event.target.value)}
+            placeholder="#,##0.00"
+            aria-label="Custom number format pattern"
+            aria-invalid={!validation.ok}
+            autoFocus
+          />
+        </label>
+
+        <div className="sheet-dialog-row">
+          <label className="sheet-dialog-field">
+            <span>Negative</span>
+            <select
+              className="sheet-dialog-input"
+              value={negative}
+              onChange={(event) => setNegative(event.target.value)}
+              aria-label="Negative number style"
+            >
+              {NEGATIVE_STYLES.map((style) => (
+                <option key={style} value={style}>{style}</option>
+              ))}
+            </select>
+          </label>
+          <label className="sheet-dialog-field">
+            <span>Zero</span>
+            <select
+              className="sheet-dialog-input"
+              value={zero}
+              onChange={(event) => setZero(event.target.value)}
+              aria-label="Zero number style"
+            >
+              {ZERO_STYLES.map((style) => (
+                <option key={style} value={style}>{style}</option>
+              ))}
+            </select>
+          </label>
+          <label className="sheet-dialog-field">
+            <span>Locale</span>
+            <select
+              className="sheet-dialog-input"
+              value={locale}
+              onChange={(event) => setLocale(event.target.value)}
+              aria-label="Number format locale"
+            >
+              {LOCALE_TAGS.map((tag) => (
+                <option key={tag} value={tag}>{LOCALES[tag].label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="sheet-dialog-field">
+            <span>Symbol position</span>
+            <select
+              className="sheet-dialog-input"
+              value={position}
+              onChange={(event) => setPosition(event.target.value)}
+              aria-label="Currency symbol position"
+            >
+              {CURRENCY_POSITIONS.map((style) => (
+                <option key={style} value={style}>{style}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {validation.ok ? (
+          <div className="number-format-preview">
+            <span className="number-format-preview-title">Preview</span>
+            <ul className="number-format-preview-list">
+              {previews.map((entry, index) => (
+                <li key={`${entry.value}-${index}`}>
+                  <span className="number-format-preview-value">{String(entry.value)}</span>
+                  <span className="number-format-preview-result">{entry.rendered}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="sheet-dialog-error" role="alert">{validation.error}</p>
+        )}
+
+        <details className="number-format-help">
+          <summary>Tokens</summary>
+          <ul className="number-format-token-list">
+            {SUPPORTED_TOKENS.map((token) => (
+              <li key={token.token}>
+                <code>{token.token}</code>
+                <span>{token.meaning}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="number-format-help-note">
+            Sections are separated by <code>;</code> in the order positive; negative; zero; text.
+            Literal text is wrapped in quotes, and conditions use brackets such as
+            {' '}<code>[&gt;1000]</code>.
+          </p>
+        </details>
+
+        <div className="sheet-dialog-actions">
+          <button type="button" className="secondary-button" onClick={onCancel}>Cancel</button>
+          <button type="button" className="primary-button" onClick={submit} disabled={!validation.ok}>
+            Apply
+          </button>
         </div>
       </div>
     </div>

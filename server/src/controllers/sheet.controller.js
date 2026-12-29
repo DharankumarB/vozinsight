@@ -82,6 +82,27 @@ const borderSideSchema = z.union([
 /** The four edges of a cell border, each optional. */
 const bordersSchema = z.record(z.string(), borderSideSchema);
 
+/**
+ * One number format.
+ *
+ * The envelope only guarantees the shape — a small object of scalars. Whether a
+ * category, currency, grouping mode, negative style, zero style, symbol position
+ * or locale actually exists is `parseNumberFormat`'s decision, because that is
+ * the module which also has to render the format and map it into a workbook. A
+ * second list here would drift from the first.
+ */
+const numberFormatSchema = z.object({
+  category: z.string().max(32),
+  decimals: z.number().finite().optional(),
+  grouping: z.string().max(16).optional(),
+  negative: z.string().max(16).optional(),
+  zero: z.string().max(16).optional(),
+  position: z.string().max(16).optional(),
+  currency: z.string().max(16).optional(),
+  locale: z.string().max(32).optional(),
+  pattern: z.string().max(120).optional(),
+}).partial().strict();
+
 export const formattingSchema = z.object({
   updates: z.array(z.object({
     rowId: z.string().trim().min(1).max(50),
@@ -97,6 +118,7 @@ export const formattingSchema = z.object({
       z.boolean(),
       z.null(),
       bordersSchema,
+      numberFormatSchema,
     ])),
   }).strict()).min(1).max(2000),
 }).strict();

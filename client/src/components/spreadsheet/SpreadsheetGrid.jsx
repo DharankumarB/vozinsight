@@ -18,6 +18,7 @@ import {
 } from './spreadsheetEngine.js';
 import { buildPasteFormattingUpdates, canOverflow, selectionStyleMatrix, styleToCss } from './cellStyle.js';
 import { buildMergeLookup, mergeAt, visibleColumnSpan } from './cellMerge.js';
+import { displayFormatted, numberFormatOf } from './numberFormat.js';
 
 const ROW_HEIGHT = 28;
 const ROW_HEADER_WIDTH = 52;
@@ -626,8 +627,22 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                     const drawColumnIndex = anchorColumnIndex >= 0 ? anchorColumnIndex : columnIndex;
                     const sourceRow = anchorRow || row;
                     const value = sourceRow?.rowData?.[anchorColumn];
-                    const displayed = cellDisplayValue(sourceRow, anchorColumn, formulaValues);
                     const cellFormula = sourceRow?.formulas?.[anchorColumn];
+                    /**
+                     * The number format is presentation stored beside the value,
+                     * so it changes the string that is drawn and never the number
+                     * that is stored, sorted, filtered or calculated with.
+                     */
+                    const cellNumberFormat = numberFormatOf(sourceRow?.formatting?.[anchorColumn]);
+                    // The raw value is formatted, not the already-stringified
+                    // display: a Date stays a Date and a number keeps its exact
+                    // double on the way into the formatter.
+                    const rawValue = cellFormula
+                      ? formulaValues?.[sourceRow?.id]?.[anchorColumn]
+                      : sourceRow?.rowData?.[anchorColumn];
+                    const displayed = cellNumberFormat
+                      ? displayFormatted(rawValue, cellNumberFormat)
+                      : cellDisplayValue(sourceRow, anchorColumn, formulaValues);
                     const selected = isCellSelected(selection, drawRow, drawColumnIndex);
                     const isActive = selection.endRow === drawRow && selection.endColumn === drawColumnIndex;
                     const isEditing = editing?.row === drawRow && editing?.column === drawColumnIndex;

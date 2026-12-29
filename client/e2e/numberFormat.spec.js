@@ -1,0 +1,292 @@
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { test, expect } from '@playwright/test';
+
+import {
+  cellAtRow,
+  login,
+  observe,
+  openWorksheetById,
+  rowNumberOf,
+} from './helpers/ui.js';
+
+/**
+ * Phase 3.5 acceptance against the real stack.
+ *
+ * The number format phase changes what a cell *draws* and nothing else, so this
+ * suite proves exactly that separation in three places at once:
+ *
+ * 1. the grid renders the formatted string (`₹12,34,567.89`);
+ * 2. the stored value is untouched — the request carries the format and the
+ *    `GET /rows` document still returns the same number;
+ * 3. a format the server refuses is refused with a named reason, and the cell
+ *    keeps its old value.
+ *
+ * Isolation and prerequisites match `realApi.spec.js`: every test seeds its own
+ * throwaway dataset and removes it again, and CI provides the API, the client
+ * and a real MongoDB.
+ */
+
+const execFileAsync = promisify(execFile);
+
+const API = process.env.E2E_API_URL || 'http://localhost:5000';
+const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
+const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
+const FIXTURE_SCRIPT = path.join(SPEC_DIR, '..', '..', 'server', 'scripts', 'seed-realapi-fixture.mjs');
+
+/** The fixture's numeric columns, in the order the worksheet renders them. */
+const COLUMNS = ['City', 'Premium', 'Rate', 'PolicyDate'];
+const AMOUNT_COLUMN = 'Premium';
+
+/** What the fixture's first row stores, and what each format must draw. */
+const STORED_AMOUNT = 1234567.89;
+
+function formattingPath(fixture) {
+  return `/datasets/${fixture.datasetId}/sheets/${fixture.sheetId}/formatting`;
+}
+
+function rowsPath(fixture) {
+  return `${API}/api/datasets/${fixture.datasetId}/rows?limit=50&sheetId=${fixture.sheetId}`;
+}
+
+async function runFixtureScript(args) {
+  const { stdout } = await execFileAsync('node', [FIXTURE_SCRIPT, ...args], {
+    env: { ...process.env, E2E_EMAIL: EMAIL },
+    timeout: 120_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const lines = stdout.trim().split('\n').filter(Boolean);
+  const last = lines[lines.length - 1];
+  try {
+    return JSON.parse(last);
+  } catch (error) {
+    throw new Error(`The fixture script did not print JSON. stdout was: ${stdout.slice(0, 800)}`, { cause: error });
+  }
+}
+
+async function seedFixture() {
+  const fixture = await runFixtureScript(['seed']);
+  expect(fixture.datasetId, 'the fixture script must report a dataset id').toMatch(/^[a-f0-9]{24}$/);
+  expect(fixture.sheetId, 'the fixture script must report a sheet id').toMatch(/^[a-f0-9]{24}$/);
+  expect(fixture.rows?.length ?? 0, 'the fixture must carry rows to format').toBeGreaterThan(2);
+  return fixture;
+}
+
+/**
+ * Captures the real formatting PATCH that `action` triggers.
+ *
+ * Both waiters are registered before the action runs, and the payload is read
+ * off the response's own request so a second unrelated write cannot replace it.
+ */
+async function captureFormattingPatch(page, fixture, action) {
+  const marker = formattingPath(fixture);
+  const requestPromise = page.waitForRequest(
+    (request) => request.method() === 'PATCH' && request.url().includes(marker),
+  );
+  const responsePromise = page.waitForResponse(
+    (response) => response.request().method() === 'PATCH' && response.url().includes(marker),
+  );
+  await action();
+  const [request, response] = await Promise.all([requestPromise, responsePromise]);
+  return { request, response, payload: response.request().postDataJSON() };
+}
+
+/** The address of the first rendered cell in a column. */
+async function selectFirstCellInColumn(page, columnName) {
+  const headers = page.locator('thead .sheet-col-name');
+  const count = await headers.count();
+  let index = -1;
+  for (let position = 0; position < count; position += 1) {
+    if ((await headers.nth(position).innerText()).trim() === columnName) {
+      index = position;
+      break;
+    }
+  }
+  expect(index, `the fixture must render the ${columnName} column`).toBeGreaterThanOrEqual(0);
+  const rows = page.locator('tr.sheet-row');
+  const rowNumber = await rowNumberOf(rows.nth(0));
+  await cellAtRow(page, rowNumber, index).click();
+  return { columnIndex: index, rowNumber };
+}
+
+/** The rendered text of the first cell of a column. */
+async function textOfFirstCell(page, columnName) {
+  const headers = page.locator('thead .sheet-col-name');
+  const count = await headers.count();
+  let index = -1;
+  for (let position = 0; position < count; position += 1) {
+    if ((await headers.nth(position).innerText()).trim() === columnName) {
+      index = position;
+      break;
+    }
+  }
+  expect(index, `the fixture must render the ${columnName} column`).toBeGreaterThanOrEqual(0);
+  const rows = page.locator('tr.sheet-row');
+  const rowNumber = await rowNumberOf(rows.nth(0));
+  return (await cellAtRow(page, rowNumber, index).innerText()).trim();
+}
+
+test.describe('VozGrid worksheet — number formats against the real API', () => {
+  let fixture = null;
+
+  test.beforeEach(async () => {
+    fixture = await seedFixture();
+  });
+
+  test.afterEach(async () => {
+    if (!fixture) return;
+    await runFixtureScript(['purge', fixture.datasetId]);
+    fixture = null;
+  });
+
+  test('draws a currency in Indian grouping, persists the format and leaves the stored number alone', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    const panel = page.getByRole('tabpanel');
+    // The unformatted value is the fixture's number, drawn plainly.
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe(String(STORED_AMOUNT));
+
+    await selectFirstCellInColumn(page, AMOUNT_COLUMN);
+
+    // --- Apply the INR currency preset ------------------------------------
+    const write = await captureFormattingPatch(page, fixture, async () => {
+      await panel.getByRole('button', { name: 'Number Format', exact: true }).click();
+      await page.getByRole('option', { name: 'Currency (₹)', exact: true }).click();
+    });
+
+    expect(write.response.status(), 'the formatting write must succeed over HTTP').toBe(200);
+    const updates = write.payload?.updates;
+    expect(Array.isArray(updates) && updates.length, 'the payload must carry updates').toBeGreaterThan(0);
+    const numberFormat = updates[0]?.style?.numberFormat;
+    expect(numberFormat?.category, 'the patch must carry a number format').toBe('currency');
+    expect(numberFormat?.currency).toBe('INR');
+    expect(numberFormat?.decimals).toBe(2);
+
+    // --- The grid draws the formatted string -------------------------------
+    await expect
+      .poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 })
+      .toBe('₹12,34,567.89');
+
+    // --- The stored value is untouched -------------------------------------
+    const rows = await (await fetch(rowsPath(fixture))).json();
+    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === 0);
+    expect(document, 'the stored row must still exist').toBeTruthy();
+    expect(document.rowData[AMOUNT_COLUMN], 'the number must not be converted into text').toBe(STORED_AMOUNT);
+    expect(document.formatting?.[AMOUNT_COLUMN]?.numberFormat?.category, 'the format is stored beside the value').toBe('currency');
+  });
+
+  test('applies a percentage and an Indian-grouped number format to a decimal column', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    const panel = page.getByRole('tabpanel');
+    await expect.poll(() => textOfFirstCell(page, 'Rate'), { timeout: 30_000 }).toBe('0');
+
+    await selectFirstCellInColumn(page, 'Rate');
+    const percentage = await captureFormattingPatch(page, fixture, async () => {
+      await panel.getByRole('button', { name: 'Percentage', exact: true }).click();
+    });
+    expect(percentage.response.status(), 'the percentage write must succeed').toBe(200);
+    expect(percentage.payload?.updates?.[0]?.style?.numberFormat?.category).toBe('percentage');
+
+    await expect.poll(() => textOfFirstCell(page, 'Rate'), { timeout: 30_000 }).toBe('0.00%');
+
+    // A number format with explicit Indian grouping is the other way to reach
+    // the 3-2-2 rule, and it is checked here against a large value.
+    await selectFirstCellInColumn(page, AMOUNT_COLUMN);
+    const grouped = await captureFormattingPatch(page, fixture, async () => {
+      await panel.getByRole('button', { name: 'Number Format', exact: true }).click();
+      await page.getByRole('option', { name: 'Number (Indian grouping)', exact: true }).click();
+    });
+    expect(grouped.response.status(), 'the grouped write must succeed').toBe(200);
+    expect(grouped.payload?.updates?.[0]?.style?.numberFormat?.grouping).toBe('indian');
+
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe('12,34,567.89');
+  });
+
+  test('refuses an invalid custom format with a named reason and keeps the stored value', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    await selectFirstCellInColumn(page, AMOUNT_COLUMN);
+
+    // The custom-format dialog validates as the user types, so the Apply button
+    // stays disabled while the pattern is refused — the browser never sends a
+    // request it already knows the server would reject.
+    await page.getByRole('tabpanel').getByRole('button', { name: 'Custom Format…', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Custom number format' });
+    const input = dialog.getByRole('textbox', { name: 'Custom number format pattern' });
+    await input.fill('#,##0,');
+
+    await expect(dialog.getByRole('alert'), 'the dialog must explain the refusal').toContainText(/trailing comma/);
+    await expect(dialog.getByRole('button', { name: 'Apply', exact: true }), 'Apply must be disabled').toBeDisabled();
+
+    // A valid pattern re-enables it and shows a preview.
+    await input.fill('#,##0.00');
+    await expect(dialog.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+    await expect(dialog.locator('.number-format-preview-list li').first()).toContainText('12,34,567.89');
+
+    // A request that *is* sent with a bad format is rejected by the server, and
+    // the cell keeps what it had.
+    const rejected = await page.request.patch(`${API}/api/datasets/${fixture.datasetId}/sheets/${fixture.sheetId}/formatting`, {
+      data: {
+        updates: [{
+          rowId: fixture.rows[0].id,
+          column: AMOUNT_COLUMN,
+          style: { numberFormat: { category: 'currency', currency: 'XYZ' } },
+        }],
+      },
+      headers: { 'content-type': 'application/json' },
+    });
+    expect(rejected.status(), 'the server must refuse an unknown currency').toBe(400);
+    const body = await rejected.json();
+    expect(JSON.stringify(body), 'the refusal must name the problem').toMatch(/currency/i);
+
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe(String(STORED_AMOUNT));
+  });
+
+  test('clears a number format back to the plain stored value', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    const panel = page.getByRole('tabpanel');
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe(String(STORED_AMOUNT));
+
+    await selectFirstCellInColumn(page, AMOUNT_COLUMN);
+    const applied = await captureFormattingPatch(page, fixture, async () => {
+      await panel.getByRole('button', { name: 'Percentage', exact: true }).click();
+    });
+    expect(applied.response.status()).toBe(200);
+    // The percentage multiplies by 100 and keeps the default Indian grouping,
+    // so the large amount is grouped 3-2-2 as well.
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe('12,34,56,789.00%');
+
+    const cleared = await captureFormattingPatch(page, fixture, async () => {
+      await panel.getByRole('button', { name: 'Clear Number Format', exact: true }).click();
+    });
+    expect(cleared.response.status(), 'the clear must succeed').toBe(200);
+    // Clearing removes the property rather than storing `general`.
+    expect(cleared.payload?.updates?.[0]?.style?.numberFormat).toBeNull();
+
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe(String(STORED_AMOUNT));
+
+    const rows = await (await fetch(rowsPath(fixture))).json();
+    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === 0);
+    expect(document.formatting?.[AMOUNT_COLUMN]?.numberFormat, 'the stored format must be gone').toBeUndefined();
+  });
+});

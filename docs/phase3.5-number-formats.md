@@ -1,0 +1,207 @@
+# Phase 3.5 — Number Formats & Custom Number Formatting
+
+**VozGrid / VozInsight — VozLook Studios**
+
+| | |
+|---|---|
+| Branch | `arena/403fd204-vozinsight` |
+| Base | `main` at `045810c` (Phase 3.4 merged; tree byte-identical at branch point) |
+| PR | opened from this branch, **not merged automatically** |
+
+> **Branch note.** The brief asked for `feature/vozgrid-phase-3-5-number-formats`. This session is pinned to its own branch and cannot create or push another, so the work is on `arena/403fd204-vozinsight`. The tree started byte-identical to `main`, so the PR is exactly the Phase 3.5 delta and nothing else.
+
+---
+
+## 1. What this phase is
+
+A number format changes **what a cell draws and nothing else**. The stored number, the formula and the type are untouched. Sorting, filtering, finding and calculating all still see `1234567.89`, never `"₹12,34,567.89"`.
+
+Indian grouping is the product's default, because that is what the audience writes: `₹12,34,567.89`, not `₹1,234,567.89`.
+
+---
+
+## 2. Files changed
+
+**Server**
+
+| File | Change |
+|---|---|
+| `src/services/numberFormat.js` | **new** — the format model, validator, renderer and XLSX `numFmt` mapper |
+| `src/services/cellFormat.js` | `numberFormat` added to `STYLE_KEYS`, validated in `parseCellStyle`, emitted as `numFmt` by `styleToXlsx` |
+| `src/services/exportWriters.js` | applies `numFmt` to the cell, after the value and the formula result |
+| `src/controllers/sheet.controller.js` | `numberFormatSchema` (strict) in `formattingSchema` |
+| `test/numberFormat.test.js` | **new** — 24 tests |
+| `test/exportWriters.test.js` | +2 tests: a format becomes a `numFmt`, an invalid stored format is dropped |
+| `test/cellFormat.test.js` | closed-vocabulary list updated |
+| `test/mongoFormatting.test.js` | +5 real-MongoDB tests |
+
+**Client**
+
+| File | Change |
+|---|---|
+| `src/components/spreadsheet/numberFormat.js` | **new** — the client's surface over the shared engine: presets, description, decimal steppers, patch builder, dialog validation |
+| `src/components/spreadsheet/numberFormat.test.js` | **new** — 33 tests |
+| `src/components/spreadsheet/cellStyle.js` | `numberFormat` in `STYLE_KEYS` and `CLEARED_STYLE` |
+| `src/components/spreadsheet/SpreadsheetGrid.jsx` | formats the drawn string from the cell's stored format |
+| `src/pages/Spreadsheet.jsx` | Number group handlers and the custom-format dialog |
+| `src/components/spreadsheet/ribbon/ribbonConfig.js` | Number group enabled; Date, Time, Grouping, Custom, Clear added |
+| `src/styles.css` | dialog, preview and token-list styling |
+| `e2e/numberFormat.spec.js` | **new** — 4 real-API browser tests |
+| `.github/workflows/ci.yml` | `EXPECTED_E2E_TESTS` 9 → 13 |
+
+**The client imports the server's engine through the workspace link** (`@vozinsight/server/src/services/numberFormat.js`). A number format is only correct if the screen and the file agree, and two copies of a renderer drift the first time an edge case is fixed in one of them. Sharing the engine makes "the grid shows ₹12,34,567.89 and the XLSX opens as ₹12,34,567.89" a property of the code rather than a hope.
+
+---
+
+## 3. The format model
+
+```js
+{
+  category: 'currency',      // one of ten categories, always required
+  currency: 'INR',           // currency | accounting only
+  decimals: 2,               // 0–15
+  grouping: 'indian',        // indian | western | none
+  locale: 'en-IN',           // one of 16 tags; en-IN is the default
+  pattern: '#,##0.00',       // custom, and the date/time/scientific/fraction presets
+  negative: 'minus',         // minus | paren | red | redparen
+  zero: 'zero',              // zero | dash | blank
+  position: 'prefix'         // prefix | suffix
+}
+```
+
+**Categories.** `general`, `number`, `currency`, `accounting`, `percentage`, `date`, `time`, `scientific`, `fraction`, `custom`.
+
+**General removes the format.** `{ category: 'general' }` is not stored: `parseNumberFormat` returns `{ remove: ['numberFormat'] }`, the same rule every other style property follows. A cleared cell is genuinely unformatted, not a cell carrying an empty format object.
+
+**Grouping.** `indian` groups 3-2-2 from the right: `12,34,567`, `1,23,456`, `1,234`, `1,00,00,000`. `western` groups by three: `1,234,567`. `none` draws no separator. The decimal point is separated before grouping and reattached after, so `12,34,567.891` is never rendered as `12,34,56,7.,891`.
+
+**Currencies.** 32 codes, each with its symbol, native position and default grouping. A currency brings its decimals with it: JPY, KRW, IDR and VND have none, so `¥1,235` is correct rather than `¥1,234.50`. A currency code outside a currency or accounting category is rejected rather than silently dropped — dropping it would leave the caller believing the symbol was applied.
+
+**Locales.** 16 tags. A locale supplies the default grouping (`en-US` → western, `en-IN` → indian) and the decimal and group separators; an explicit `grouping` still wins. Digit shapes are always ASCII: localising digit shapes is a rendering concern with font and directionality implications, and doing it half-way would be worse than not doing it. This is a documented limitation, not an oversight.
+
+**Custom patterns.** Excel-compatible, up to four sections separated by `;` in the order positive; negative; zero; text. Conditional sections (`[>1000]`) are first-match-wins, with the first unconditional section as the fallback. Supported tokens: digit placeholders, `.`, `,`, `%`, `E+`/`E-`, the currency symbols, the date and time tokens, `[Red]` and the other seven colours, `[$-en-IN]` and the other locale tags, conditions, quoted literals and backslash escapes.
+
+A negative section draws the **absolute** value, so the `-` in `-#,##0` is a literal and is never doubled. `m`/`mm` is genuinely ambiguous between month and minutes, so it is resolved from its neighbours — an `m` after an hour, or before a second, is minutes — never by ordered string replacement.
+
+**Rejected by name**, with the reason carried to the user: a trailing comma (scaling by thousands silently changes the number shown), `*` (repeat-to-fill), `_` (width placeholders), `@` (covered by the fourth section), `General` inside a custom pattern, an unsupported bracket such as `[Foo]`, more than four sections, an unterminated quote, a scaling suffix, an unknown currency, and any property the category does not support.
+
+---
+
+## 4. Presentation never becomes data
+
+```
+DatasetRow
+  rowData      { Premium: 1234567.89, PolicyDate: "2024-12-31" }   ← untouched
+  formulas     { Premium: "=A1*B1" }                               ← untouched
+  formatting   { Premium: { numberFormat: { category:'currency', currency:'INR', decimals:2 } } }
+```
+
+The grid draws `displayFormatted(value, format)`; it never writes the formatted string back. A format cannot change a value, a type, a sort key or a formula result.
+
+| Operation | Sees |
+|---|---|
+| Render | the formatted string |
+| Sort | the number |
+| Filter | the number (or the date) |
+| Find & replace | the number |
+| Formula | the number |
+| `GET /rows` | the number |
+| XLSX cell value | the number, with `numFmt` alongside |
+
+### The export
+
+`styleToXlsx` emits `numFmt` for a formatted cell and nothing for an unformatted one, so a format written on one cell never leaks to its neighbours. A user's `numFmt` wins over the type default ExcelJS derives from the value, and it is applied **after** the value and after a formula result is assigned, because assigning either can reset the cell's style. The number written is the stored number: a format never changes a value, only how it is drawn.
+
+`General` and `Text` map to no `numFmt` — they add nothing to a workbook.
+
+---
+
+## 5. UI
+
+The Number group's commands are enabled: **Number Format**, **Currency**, **Percentage**, **Increase Decimals**, **Decrease Decimals**, **Date**, **Time**, **Thousands Separator**, **Custom Format…** and **Clear Number Format**.
+
+- The **Number Format** dropdown carries 19 presets, including the three the phase exists for: `Currency (₹)`, `Number (Indian grouping)` and `Accounting (₹)`.
+- **Currency** offers 31 codes by symbol and name, most familiar first.
+- **Increase/Decrease Decimals** step within 0–15 and clamp rather than wrap. A General cell gains a Number format, because "increase decimals" on an unformatted cell has to mean something.
+- **Thousands Separator** changes grouping on the selection's existing format.
+- **Clear Number Format** writes `numberFormat: null`, which removes the property.
+- **Custom Format…** opens a dialog that validates on every keystroke, renders the same four sample values the format will really be applied to (a large number, a negative number, a zero and a piece of text), lists every supported token, and keeps Apply disabled while the pattern is refused — so the browser never sends a request it already knows the server would reject.
+
+Ribbon totals: **88 commands, 88 enabled, 0 planned** (was 83 / 43 / 40 at the end of Phase 3.4; the five Number commands that were planned are now enabled, and five new ones were added).
+
+---
+
+## 6. Test results
+
+| Suite | Tests | Where |
+|---|---|---|
+| Server — number formats | **24** | `server/test/numberFormat.test.js` (new) |
+| Server — formatting | **46** | `server/test/cellFormat.test.js` |
+| Server — export incl. 2 new | **9** | `server/test/exportWriters.test.js` |
+| Server — real MongoDB incl. 5 new | **22** | `server/test/mongoFormatting.test.js` |
+| Client — number format surface | **33** | `numberFormat.test.js` (new) |
+| Client — whole suite | **255** | 20 files |
+| Browser — real API, real MongoDB | **4 new** | `client/e2e/numberFormat.spec.js` |
+| Browser — whole suite | **13** | `EXPECTED_E2E_TESTS` raised 9 → 13 |
+
+The server's whole-suite count is 522 with the 51 pre-existing MongoDB-dependent failures unchanged from Phase 3.4 (they are the `fastdl.mongodb.org` download failures the sandbox cannot reach; CI's real MongoDB 7.0 runs them).
+
+### What the browser tests prove
+
+Each drives the real frontend against the real API with **nothing intercepted, stubbed or fulfilled by Playwright**, and every assertion is made twice: on the rendered string and on the document MongoDB returned through `GET /datasets/:id/rows`.
+
+1. **Currency in Indian grouping.** The cell draws `₹12,34,567.89`; the PATCH carries `{ category: 'currency', currency: 'INR', decimals: 2 }`; `rowData.Premium` is still `1234567.89` — the number was never converted into text.
+2. **Percentage and explicit Indian grouping.** `0.00%` for the rate column, `12,34,567.89` for the amount column, each confirmed from its own PATCH payload.
+3. **A refused custom format.** `#,##0,` is refused in the dialog with `trailing comma` and Apply is disabled; a valid pattern re-enables it and shows `12,34,567.89` in the preview. A raw PATCH with `currency: 'XYZ'` is rejected by the real controller with **400**, and the cell keeps `1234567.89`.
+4. **Clearing.** A percentage format is applied, then cleared: the PATCH carries `numberFormat: null`, the grid returns to `1234567.89`, and the stored `numberFormat` property is gone rather than empty.
+
+---
+
+## 7. Performance
+
+A number format is parsed when a document is read and rendered once per drawn cell.
+
+- **Rendering** is O(cells in the viewport), the same as before — a formatted cell runs one extra function call.
+- **Parsing** happens in `styleToXlsx` per cell per export, once per formatted cell, not once per row.
+- **Grouping** walks the integer part once and never builds an intermediate array of the whole number.
+- **Writes** are unchanged: one row-document write per affected row, one field path per cell (`formatting.<column>`), which is what keeps two concurrent writes to different cells of the same row both surviving.
+
+No new index, no new collection, no new route. `numberFormat` is a property of the existing `formatting` Mixed field, so the storage cost is one small object per formatted cell.
+
+---
+
+## 8. Known limitations
+
+Documented rather than hidden. This is **not** full Excel compatibility.
+
+1. **Digit shapes are ASCII in every locale.** The separators, grouping widths and default grouping are localised; the digits themselves are not. Localising digit shapes is a font and directionality concern that a data grid should not half-do.
+2. **`@` is not supported.** Text is drawn by the fourth section instead, which is what `@` is for in Excel.
+3. **`*` (repeat-to-fill) and `_` (width placeholders) are not supported.** Both are printer-era artefacts with no meaning on a screen.
+4. **Scaling by a trailing comma is refused.** `#,##0,` silently changes the number being shown, and a grid that does that without saying so is worse than one that says no.
+5. **Colour tokens are validated but not drawn.** `[Red]` is accepted and written to the workbook's `numFmt`; the grid does not colour the text, because text colour is a cell style (`fontColor`) and the two must not fight. This is deliberate: a format should not silently override a style.
+6. **A currency outside a currency or accounting category is rejected**, not ignored. Ignoring it would leave the caller believing the symbol was applied.
+7. **A currency category with no code** is accepted, draws a plain number and maps to no `numFmt`: there is no symbol to invent, and guessing one would put a currency the user never chose in a file.
+8. **The custom dialog's preview uses four fixed sample values** — a large positive number, a negative number, a zero and a piece of text. They cover the four section rules, but they are not the user's own data.
+9. **XLSX merged rectangles show only the top-left value**, as in Phase 3.4; a number format on a covered cell is not written.
+10. **CSV stays values-only.** A number format is presentation; a CSV has no presentation. The value exported is the stored number.
+
+---
+
+## 9. Security review
+
+- **Closed vocabulary** — every property is validated against a list: ten categories, three grouping modes, four negative styles, three zero styles, two symbol positions, 32 currency codes, 16 locale tags. An unknown value is rejected with a named reason.
+- **Strict schemas** — `numberFormatSchema` is `.strict()`, so an unrecognised key is refused at the controller. `parseNumberFormat` independently rejects unknown properties, so the service is safe even if a future caller bypasses the controller.
+- **Bounded input** — decimals 0–15, fraction denominators at most three digits, custom patterns at most 120 characters and four sections, locale tags at most 32 characters.
+- **Ownership** — the write path is `updateSheetFormatting`, which resolves the sheet through `getSheet` requiring `{ _id, datasetId, ownerId }`. A user cannot format another user's worksheet.
+- **Origin** — the route carries `requireAllowedOrigin`, like every other write route.
+- **Stored values** — `sanitizeStoredNumberFormat` drops a stored format that no longer validates instead of rendering it, so a hand-edited document cannot put an unreadable format on screen or into a file. `sanitizeStoredStyle` runs it before a style is mapped to a workbook, so an invalid format never reaches an XLSX file.
+- **A format cannot alter data** — it lives in the `formatting` field, never in `rowData` or `formulas`. There is no code path from a format to a stored value.
+- **No secrets** — no `.env` file was read, written or exposed; no credential appears in any log, test or document.
+
+---
+
+## 10. Merge recommendation
+
+**Recommend merging after review.** The client and the server share one renderer, the storage invariant is asserted against real MongoDB, and the browser tests prove that a format changes what is drawn and nothing else.
+
+No automatic merge has been performed.

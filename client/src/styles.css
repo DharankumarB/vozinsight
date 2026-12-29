@@ -1246,3 +1246,30 @@ body.sheet-resizing { user-select: none; cursor: col-resize; }
   border-color: var(--accent, #7c5cff);
   color: var(--accent, #7c5cff);
 }
+
+/* --- Number format dialog (Phase 3.5) ---------------------------------- */
+
+.sheet-dialog.sheet-dialog-wide { width: min(660px, 100%); }
+.sheet-dialog-field { display: flex; flex-direction: column; gap: 6px; }
+.sheet-dialog-field > span { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.sheet-dialog-input { width: 100%; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: 7px; background: rgba(15, 23, 42, .55); color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.sheet-dialog-input[aria-invalid='true'] { border-color: rgba(248, 113, 113, .7); }
+.sheet-dialog-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.sheet-dialog-error { margin: 0; padding: 8px 10px; border: 1px solid rgba(248, 113, 113, .45); border-radius: 7px; background: rgba(248, 113, 113, .1); color: rgb(248, 113, 113); font-size: 12px; line-height: 1.45; }
+.number-format-preview { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: rgba(15, 23, 42, .4); }
+.number-format-preview-title { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.number-format-preview-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.number-format-preview-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.number-format-preview-value { color: var(--text-muted); }
+.number-format-preview-result { color: var(--text-primary); text-align: right; font-weight: 600; }
+.number-format-help { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.number-format-help summary { cursor: pointer; color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.number-format-token-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
+.number-format-token-list li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; font-size: 12px; }
+.number-format-token-list code { color: rgb(147, 197, 253); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.number-format-token-list span { color: var(--text-secondary); }
+.number-format-help-note { margin: 0; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+@media (max-width: 640px) {
+  .sheet-dialog-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .number-format-token-list { grid-template-columns: minmax(0, 1fr); }
+}

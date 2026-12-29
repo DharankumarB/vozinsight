@@ -69,11 +69,6 @@ const FUNCTIONAL_COMMANDS = [
 /** Commands that exist in the design but are not built yet. */
 const PLANNED_COMMANDS = [
   'home.clipboard.format-painter',
-  'home.number.format',
-  'home.number.currency',
-  'home.number.percentage',
-  'home.number.increase-decimals',
-  'home.number.decrease-decimals',
   'home.styles.conditional',
   'home.styles.cell-styles',
   'insert.tables.table',

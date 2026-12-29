@@ -35,6 +35,17 @@ const FIXTURE_NAME = 'E2E Real API Borders';
 const SHEET_NAME = 'Borders';
 
 const COLUMNS = ['City', 'Status', 'Premium', 'PolicyDate'];
+
+/**
+ * The number-format fixture's own columns.
+ *
+ * `Premium` is the large amount the currency and grouping presets are checked
+ * against; `PolicyDate` is the date column; `Rate` is a small decimal that
+ * percentage and fraction formats are checked against. Keeping them separate
+ * from the border fixture's data means a change to one suite's fixture cannot
+ * silently change what the other suite asserts.
+ */
+const FORMAT_COLUMNS = ['City', 'Premium', 'Rate', 'PolicyDate'];
 const CITIES = ['Chennai', 'Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad'];
 const STATUSES = ['Active', 'Lapsed', 'Pending'];
 const ROW_COUNT = 12;
@@ -78,6 +89,7 @@ async function seed() {
       { name: 'Status', type: 'string' },
       { name: 'Premium', type: 'number' },
       { name: 'PolicyDate', type: 'date' },
+      { name: 'Rate', type: 'number' },
     ],
     status: 'ready',
   });
@@ -103,7 +115,10 @@ async function seed() {
       rowData: {
         City: CITIES[index % CITIES.length],
         Status: STATUSES[index % STATUSES.length],
-        Premium: 1000 + (index % 50) * 100,
+        Premium: 1234567.89 + (index % 50) * 100,
+        // A small decimal, so a percentage or a fraction format has something
+        // meaningful to show.
+        Rate: (index % 20) / 100,
         PolicyDate: new Date(start + (index % 365) * 86400000).toISOString().slice(0, 10),
       },
     });
@@ -115,6 +130,7 @@ async function seed() {
     datasetId: String(dataset._id),
     sheetId: String(sheet._id),
     columns: COLUMNS,
+    formatColumns: FORMAT_COLUMNS,
     purged: removed,
     rowCount: created.length,
     rows: created.map((row) => ({ id: String(row._id), rowIndex: row.rowIndex })),

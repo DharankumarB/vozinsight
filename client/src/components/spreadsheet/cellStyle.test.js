@@ -58,7 +58,7 @@ describe('cell formatting helpers', () => {
   it('keeps the vocabulary closed and aligned with the ribbon', () => {
     expect([...STYLE_KEYS].sort()).toEqual([
       'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'horizontalAlign', 'indent',
-      'italic', 'strike', 'underline', 'verticalAlign', 'wrap',
+      'italic', 'numberFormat', 'strike', 'underline', 'verticalAlign', 'wrap',
     ]);
     expect(FONT_FAMILIES.map((entry) => entry.value)).toEqual(['inter', 'calibri', 'arial', 'consolas']);
     expect(FONT_SIZES).toEqual([8, 9, 10, 11, 12, 14, 16, 18, 24]);

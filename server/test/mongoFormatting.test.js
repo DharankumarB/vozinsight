@@ -473,4 +473,121 @@ describe('cell formatting against real MongoDB', () => {
       });
     });
   });
+  describe('number formats against real MongoDB', () => {
+    it('persists a number format beside the value and the formula', { skip: !URI }, async () => {
+      const id = await rowIdFor('Chennai');
+      await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=2000*3' } } });
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { numberFormat: { category: 'currency', currency: 'INR', decimals: 2 } },
+        }],
+      });
+      const stored = await DatasetRow.findById(id).lean();
+      // The format is presentation stored beside the value: the number and the
+      // formula are byte-identical afterwards.
+      assert.deepEqual(stored.rowData, { City: 'Chennai', Premium: 2000 });
+      assert.deepEqual(stored.formulas, { Premium: '=2000*3' });
+      assert.deepEqual(stored.formatting.Premium.numberFormat, {
+        category: 'currency',
+        currency: 'INR',
+        decimals: 2,
+      });
+    });
+
+    it('keeps a number format on the right row after a sort', { skip: !URI }, async () => {
+      const id = await rowIdFor('Indore');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { numberFormat: { category: 'number', decimals: 0, grouping: 'indian' } },
+        }],
+      });
+      const context = await contextFor();
+      const sorted = await queryDatasetRowsPage({
+        context,
+        spec: spec('', context.columnTypes),
+        sort: [{ column: 'Premium', direction: 'desc' }],
+        page: 1,
+        limit: 200,
+      });
+      const formatted = sorted.rows.find((row) => row.rowData.City === 'Indore');
+      assert.ok(formatted, 'the sorted page must contain the formatted row');
+      assert.deepEqual(formatted.formatting.Premium.numberFormat, {
+        category: 'number',
+        decimals: 0,
+        grouping: 'indian',
+      });
+    });
+
+    it('rejects an invalid number format without writing anything', { skip: !URI }, async () => {
+      const id = await rowIdFor('Bhopal', DATASET_B);
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: OWNER_B,
+          datasetId: DATASET_B,
+          sheetId: SHEET_B,
+          updates: [{
+            rowId: id,
+            column: 'Premium',
+            style: { numberFormat: { category: 'currency', currency: 'XYZ' } },
+          }],
+        }),
+        /Unknown currency/,
+      );
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('rejects a malformed custom pattern without writing anything', { skip: !URI }, async () => {
+      const id = await rowIdFor('Nagpur', DATASET_B);
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: OWNER_B,
+          datasetId: DATASET_B,
+          sheetId: SHEET_B,
+          updates: [{
+            rowId: id,
+            column: 'Premium',
+            style: { numberFormat: { category: 'custom', pattern: '#,##0,' } },
+          }],
+        }),
+        /trailing comma/,
+      );
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('removes a number format when General is applied', { skip: !URI }, async () => {
+      const id = await rowIdFor('Chennai');
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { numberFormat: { category: 'currency', currency: 'USD', decimals: 2 } },
+        }],
+      });
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat: { category: 'general' } } }],
+      });
+      const stored = await DatasetRow.findById(id).lean();
+      // General means "no format", so the property is gone rather than stored
+      // as an empty object that would make the cell look formatted.
+      assert.equal(stored.formatting?.Premium?.numberFormat, undefined);
+    });
+  });
 });
