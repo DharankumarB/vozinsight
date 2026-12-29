@@ -57,12 +57,16 @@ async function seedFixture() {
  * test of anything — the interesting case is two sheets exchanging places, and
  * the dangerous case is a partial list silently dropping one of them.
  */
-async function createSecondSheet(page) {
-  const response = await page.request.post(`${API}/api/datasets/${fixture.datasetId}/sheets`, {
+async function createSecondSheet(page, datasetId) {
+  // The dataset id is passed in rather than read from the suite's `fixture`
+  // variable: that variable is declared inside the describe block, so a
+  // module-level helper cannot see it.
+  const response = await page.request.post(`${API}/api/datasets/${datasetId}/sheets`, {
     data: { name: 'Phase 3.7 Second' },
   });
   expect(response.ok(), 'creating a second worksheet must succeed').toBe(true);
   const body = await response.json();
+  expect(body.sheet.id).toMatch(/^[a-f0-9]{24}$/);
   return body.sheet.id;
 }
 
@@ -334,7 +338,7 @@ test.describe('Phase 3.7 advanced spreadsheet features — real API', () => {
 
   test('worksheets can be reordered and the order persists', async ({ page }) => {
     await login(page);
-    await createSecondSheet(page);
+    await createSecondSheet(page, fixture.datasetId);
 
     const sheetsBefore = await (await page.request.get(`${API}/api/datasets/${fixture.datasetId}/sheets`)).json();
     const ids = sheetsBefore.sheets.map((sheet) => sheet.id);
@@ -353,7 +357,7 @@ test.describe('Phase 3.7 advanced spreadsheet features — real API', () => {
 
   test('a partial reorder is refused rather than dropping worksheets', async ({ page }) => {
     await login(page);
-    await createSecondSheet(page);
+    await createSecondSheet(page, fixture.datasetId);
     const sheets = await (await page.request.get(`${API}/api/datasets/${fixture.datasetId}/sheets`)).json();
     const ids = sheets.sheets.map((sheet) => sheet.id);
     expect(ids.length).toBeGreaterThan(1);
