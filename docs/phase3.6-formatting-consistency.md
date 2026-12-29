@@ -162,7 +162,44 @@ inverse is a *replace* patch rather than a copy of the old object.
 
 ## 9. Performance
 
-Measured at 1,000 / 5,000 / 10,000 / 20,000 rows. See §12 for the numbers.
+Measured at 1,000 / 5,000 / 10,000 / 20,000 rows with
+`server/test/performance.phase36.bench.mjs`.
+
+The measurement found one real defect and nothing else worth changing.
+
+**Date rendering was ~100x slower than number rendering.** `renderDateTime`
+constructed four `Intl.DateTimeFormat` instances *per cell*. Constructing one
+resolves locale data; formatting a date with one does not. Measured at
+**271.8 µs per date cell** against **2.5 µs** for a currency cell. At 20,000
+rows with one date column that is 5.4 seconds of pure JavaScript before the
+browser paints anything.
+
+The formatters are now built once and only when a pattern actually asks for a
+month or weekday name, and the tokeniser is memoised per pattern. Date
+rendering is now **2.73 µs per cell** — a 99x improvement, with every output
+string unchanged.
+
+Everything else measured as already fast and was left alone:
+
+| Operation | Cost | Verdict |
+| --- | --- | --- |
+| Applying a format to a cell | ~1.3 µs | fine |
+| Reading a stored format back | ~0.08 µs | fine |
+| Sanitising a stored style | ~0.4 µs | fine |
+| Sorting by a typed value | 2.6 ms at 20,000 rows | fine |
+| Filtering by typed values | 1.1 ms at 20,000 rows | fine |
+| CSV export | 103 ms at 20,000 rows | fine |
+| XLSX export | 810 ms at 20,000 rows | fine |
+
+No excessive database writes were found: a formatting write is one `$set` per
+changed cell path, grouped into one document write per row, so two concurrent
+requests formatting different cells of the same row both survive. No duplicate
+processing was found: the number format is sanitised once per render, not once
+per property.
+
+The performance guard in `phase36FormattingConsistency.test.js` fails if a date
+cell ever becomes an order of magnitude more expensive than a number cell
+again, so the defect cannot return silently.
 
 ## 10. Security and data integrity
 
@@ -178,15 +215,67 @@ See the test files named in each section and the suite summary in §13.
 
 ## 12. Performance measurements
 
-See §12.1.
+All figures are milliseconds, measured on this machine with
+`node server/test/performance.phase36.bench.mjs`. Two runs agreed to within
+noise.
 
-### 12.1 Results
+| Rows | Cells | Render (3 formatted cols) | Apply format | Read format | Sanitise style | Sort | Filter | XLSX export | CSV export |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 6,000 | 17 | 29 | 3.8 | 10 | 0.2 | 0.2 | 148 | 12 |
+| 5,000 | 30,000 | 43 | 51 | 3.7 | 12 | 0.4 | 0.4 | 279 | 33 |
+| 10,000 | 60,000 | 54 | 72 | 4.7 | 22 | 0.8 | 0.6 | 414 | 56 |
+| 20,000 | 120,000 | 131 | 138 | 10 | 47 | 2.6 | 1.1 | 810 | 103 |
 
-(measured — see the table below)
+Render time before the `Intl.DateTimeFormat` fix, for comparison:
+
+| Rows | Render before | Render after | Speed-up |
+| --- | --- | --- | --- |
+| 1,000 | 313.9 ms | 17 ms | 18x |
+| 5,000 | 1,463.2 ms | 43 ms | 34x |
+| 10,000 | 3,299.2 ms | 54 ms | 61x |
+| 20,000 | 5,691.4 ms | 131 ms | 43x |
+
+The work is linear in cell count, as it must be: there is no per-cell
+super-linear step left. Browser rendering and scrolling are not measured here —
+they need a real Chromium and are covered by `client/e2e/`.
 
 ## 13. Verification summary
 
-(filled in at the end of the phase)
+### Tests added by this phase
+
+| Suite | Tests | Runs |
+| --- | --- | --- |
+| `server/test/xlsxNumberFormat.test.js` | 19 | every CI job |
+| `server/test/phase36FormattingConsistency.test.js` | 27 | every CI job |
+| `server/test/mongoFormatting.test.js` (added) | 6 | real MongoDB 7.0 |
+| `client/src/components/spreadsheet/phase36Formatting.test.js` | 15 | client job |
+| `client/e2e/formattingPersistence.spec.js` | 4 | real Chromium |
+| **Total** | **71** | |
+
+### Results
+
+| Check | Result |
+| --- | --- |
+| Server suite, real MongoDB 7.0 | runs in CI; 52 server-side tests added by this phase (19 + 27 + 6) |
+| Server suite, this sandbox | 501 pass, 51 fail — the failure set is **byte-identical** to the pre-change baseline, all 51 being the MongoDB-download failures this sandbox cannot reach |
+| Client suite, this sandbox | **290 pass, 0 fail** across 22 files (275 before, 15 new) |
+| Production build | exit 0 |
+| Browser E2E, real Chromium | 19 tests (15 before, 4 new) |
+| Performance guard | passes; date rendering is 2.73 µs per cell |
+
+### What was verified and not changed
+
+The audit confirmed these were already correct, and they are now pinned by
+tests rather than assumed:
+
+- one shared renderer, so the grid and the dialog cannot disagree;
+- a format never reaches `rowData`, a formula expression, or a formula result;
+- sorting and filtering read typed values, never drawn strings;
+- `applyStylePatch` mutates nothing and returns a new object;
+- an invalid format is rejected at write and dropped on read;
+- the production login limit is unchanged at 10 requests per 15 minutes;
+- no `.env` file is tracked, read or written;
+- no GridCraft file, code, dependency or integration exists.
 
 ---
 
