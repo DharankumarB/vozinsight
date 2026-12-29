@@ -10,9 +10,11 @@ import {
 import {
   createSheet,
   deleteSheet,
+  getSheetCharts,
   getSheetConditionalFormatting,
   getSheetTables,
   getSheetValidations,
+  updateSheetCharts,
   updateSheetConditionalFormatting,
   updateSheetTables,
   updateSheetValidations,
@@ -131,6 +133,32 @@ const numberFormatSchema = z.object({
  * The service owns the real rules — name validity, uniqueness within the sheet,
  * overlap, and range bounds. The schema only bounds the payload size.
  */
+/**
+ * Payload schema for the worksheet chart endpoints.
+ *
+ * The service owns the real rules: the chart type, that the category and series
+ * columns are inside the chart's own range, and that a series is not its own
+ * category. The schema only bounds the payload.
+ */
+export const chartsSchema = z.object({
+  charts: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    type: z.enum(['column', 'bar', 'line', 'pie', 'area', 'scatter']),
+    title: z.string().max(120).optional(),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    categoryColumn: z.string().trim().min(1).max(200),
+    valueColumns: z.array(z.string().trim().min(1).max(200)).min(1).max(10),
+    showLegend: z.boolean().optional(),
+    width: z.number().int().optional(),
+    height: z.number().int().optional(),
+    anchorRow: z.number().int().min(0).optional(),
+    anchorColumn: z.number().int().min(0).optional(),
+  }).passthrough()).max(30),
+});
+
 export const tablesSchema = z.object({
   tables: z.array(z.object({
     id: z.string().trim().min(1).max(64),
@@ -431,6 +459,27 @@ export async function updateDatasetSheetConditionalFormatting(request, response)
     datasetId: request.params.datasetId,
     sheetId: request.params.sheetId,
     rules: parsed.data.rules,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetCharts(request, response) {
+  const result = await getSheetCharts({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetCharts(request, response) {
+  const parsed = chartsSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetCharts({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    charts: parsed.data.charts,
   });
   response.json({ success: true, ...result });
 }

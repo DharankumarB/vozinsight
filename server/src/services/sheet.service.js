@@ -16,6 +16,7 @@ import {
   validateCellWrites,
 } from './dataValidation.js';
 import { sanitizeConditionalRules } from './conditionalFormatting.js';
+import { sanitizeCharts } from './worksheetChart.js';
 import { sanitizeTables } from './spreadsheetTable.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
@@ -480,6 +481,31 @@ export async function updateSheetTables({ ownerId, datasetId, sheetId, tables = 
 export async function getSheetTables({ ownerId, datasetId, sheetId }) {
   const sheet = await getSheet({ ownerId, datasetId, sheetId });
   return { tables: sanitizeTables(sheet.tables || [], sheet.columns || []) };
+}
+
+/**
+ * Replaces the worksheet's chart definitions.
+ *
+ * A chart stores a definition — which range, which series, what title — and no
+ * data. Replacing the list therefore touches no cell, and deleting a chart
+ * deletes the definition and never the values it read.
+ */
+export async function updateSheetCharts({ ownerId, datasetId, sheetId, charts = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const clean = sanitizeCharts(charts, sheet.columns || []);
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { charts: clean } },
+  );
+  return { charts: clean };
+}
+
+/**
+ * Reads the worksheet's chart definitions.
+ */
+export async function getSheetCharts({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { charts: sanitizeCharts(sheet.charts || [], sheet.columns || []) };
 }
 
 export async function updateSheetValidations({ ownerId, datasetId, sheetId, rules = [] }) {

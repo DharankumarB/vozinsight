@@ -30,8 +30,10 @@ import {
   updateDatasetSheetCells,
   updateDatasetSheetFormatting,
   getDatasetSheetConditionalFormatting,
+  getDatasetSheetCharts,
   getDatasetSheetTables,
   getDatasetSheetValidations,
+  updateDatasetSheetCharts,
   updateDatasetSheetConditionalFormatting,
   updateDatasetSheetTables,
   updateDatasetSheetValidations,
@@ -173,6 +175,8 @@ router.get('/:datasetId/sheets/:sheetId/conditional-formatting', requireAuth, ge
 router.put('/:datasetId/sheets/:sheetId/conditional-formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetConditionalFormatting);
 router.get('/:datasetId/sheets/:sheetId/tables', requireAuth, getDatasetSheetTables);
 router.put('/:datasetId/sheets/:sheetId/tables', requireAllowedOrigin, requireAuth, updateDatasetSheetTables);
+router.get('/:datasetId/sheets/:sheetId/charts', requireAuth, getDatasetSheetCharts);
+router.put('/:datasetId/sheets/:sheetId/charts', requireAllowedOrigin, requireAuth, updateDatasetSheetCharts);
 router.delete('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, deleteDatasetSheet);
 router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
 router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);
