@@ -1,4 +1,5 @@
 import { normalizeDateValue } from './filterEngine.js';
+import { ruleError } from './ruleError.js';
 
 /**
  * Conditional formatting rules (Phase 3.7, Feature B).
@@ -215,29 +216,29 @@ export function sanitizeConditionalStyle(style) {
  * @returns {object}
  */
 export function sanitizeConditionalRule(rule, columns = [], priority = 1) {
-  if (!isPlainObject(rule)) throw new Error('A conditional formatting rule must be an object.');
+  if (!isPlainObject(rule)) throw ruleError('A conditional formatting rule must be an object.');
   const id = typeof rule.id === 'string' && rule.id.trim() !== '' ? rule.id.trim() : null;
-  if (!id) throw new Error('A conditional formatting rule needs an id.');
-  if (id.length > 64) throw new Error('A conditional formatting rule id may be at most 64 characters.');
+  if (!id) throw ruleError('A conditional formatting rule needs an id.');
+  if (id.length > 64) throw ruleError('A conditional formatting rule id may be at most 64 characters.');
 
   if (!CONDITIONAL_RULE_TYPES.includes(rule.type)) {
-    throw new Error(`Conditional formatting type must be one of: ${CONDITIONAL_RULE_TYPES.join(', ')}.`);
+    throw ruleError(`Conditional formatting type must be one of: ${CONDITIONAL_RULE_TYPES.join(', ')}.`);
   }
 
   const startRow = Number(rule.startRow);
   const endRow = Number(rule.endRow);
   if (!Number.isInteger(startRow) || !Number.isInteger(endRow) || startRow < 0 || endRow < startRow) {
-    throw new Error('A conditional formatting rule needs a valid row range.');
+    throw ruleError('A conditional formatting rule needs a valid row range.');
   }
   if (typeof rule.startColumn !== 'string' || typeof rule.endColumn !== 'string') {
-    throw new Error('A conditional formatting rule needs a column range.');
+    throw ruleError('A conditional formatting rule needs a column range.');
   }
   const from = columns.indexOf(rule.startColumn);
   const to = columns.indexOf(rule.endColumn);
-  if (from === -1 || to === -1) throw new Error('A conditional formatting rule refers to a column that is not in this sheet.');
-  if (from > to) throw new Error('A conditional formatting rule start column must not come after its end column.');
+  if (from === -1 || to === -1) throw ruleError('A conditional formatting rule refers to a column that is not in this sheet.');
+  if (from > to) throw ruleError('A conditional formatting rule start column must not come after its end column.');
   if ((endRow - startRow + 1) * (to - from + 1) > MAX_CONDITIONAL_RANGE_CELLS) {
-    throw new Error(`A conditional formatting rule may cover at most ${MAX_CONDITIONAL_RANGE_CELLS} cells.`);
+    throw ruleError(`A conditional formatting rule may cover at most ${MAX_CONDITIONAL_RANGE_CELLS} cells.`);
   }
 
   const clean = {
@@ -254,7 +255,7 @@ export function sanitizeConditionalRule(rule, columns = [], priority = 1) {
 
   if (COMPARISON_RULE_TYPES.includes(rule.type)) {
     if (!['number', 'day', 'text'].includes(rule.domain)) {
-      throw new Error('A comparison rule needs a domain of number, day or text.');
+      throw ruleError('A comparison rule needs a domain of number, day or text.');
     }
     clean.domain = rule.domain;
     clean.value1 = rule.value1 ?? null;
@@ -264,7 +265,7 @@ export function sanitizeConditionalRule(rule, columns = [], priority = 1) {
   }
 
   if (Object.keys(clean.style).length === 0) {
-    throw new Error('A conditional formatting rule needs at least one style property to apply.');
+    throw ruleError('A conditional formatting rule needs at least one style property to apply.');
   }
   return clean;
 }
@@ -277,15 +278,15 @@ export function sanitizeConditionalRule(rule, columns = [], priority = 1) {
  */
 export function sanitizeConditionalRules(rules, columns = []) {
   if (rules === null || rules === undefined) return [];
-  if (!Array.isArray(rules)) throw new Error('Conditional formatting rules must be a list.');
+  if (!Array.isArray(rules)) throw ruleError('Conditional formatting rules must be a list.');
   if (rules.length > MAX_CONDITIONAL_RULES) {
-    throw new Error(`At most ${MAX_CONDITIONAL_RULES} conditional formatting rules may be defined on one worksheet.`);
+    throw ruleError(`At most ${MAX_CONDITIONAL_RULES} conditional formatting rules may be defined on one worksheet.`);
   }
   const seen = new Set();
   const clean = [];
   rules.forEach((rule, index) => {
     const normalised = sanitizeConditionalRule(rule, columns, index + 1);
-    if (seen.has(normalised.id)) throw new Error(`A conditional formatting rule with the id "${normalised.id}" already exists.`);
+    if (seen.has(normalised.id)) throw ruleError(`A conditional formatting rule with the id "${normalised.id}" already exists.`);
     seen.add(normalised.id);
     clean.push(normalised);
   });

@@ -21,6 +21,8 @@
  * plainly that the reference itself does not resolve.
  */
 
+import { ruleError } from './ruleError.js';
+
 export const TABLE_STYLE_PRESETS = Object.freeze([
   'none',
   'light1',
@@ -114,29 +116,29 @@ export function tableRangesOverlap(a, b, columns = []) {
  * @returns {object}
  */
 export function sanitizeTable(table, columns = [], existing = []) {
-  if (!isPlainObject(table)) throw new Error('A table must be an object.');
+  if (!isPlainObject(table)) throw ruleError('A table must be an object.');
 
   const id = typeof table.id === 'string' && table.id.trim() !== '' ? table.id.trim() : null;
-  if (!id) throw new Error('A table needs an id.');
-  if (id.length > 64) throw new Error('A table id may be at most 64 characters.');
+  if (!id) throw ruleError('A table needs an id.');
+  if (id.length > 64) throw ruleError('A table id may be at most 64 characters.');
 
   const nameMessage = validateTableName(table.name);
-  if (nameMessage) throw new Error(nameMessage);
+  if (nameMessage) throw ruleError(nameMessage);
 
   const startRow = Number(table.startRow);
   const endRow = Number(table.endRow);
   if (!Number.isInteger(startRow) || !Number.isInteger(endRow) || startRow < 0 || endRow < startRow) {
-    throw new Error('A table needs a valid row range.');
+    throw ruleError('A table needs a valid row range.');
   }
   if (typeof table.startColumn !== 'string' || typeof table.endColumn !== 'string') {
-    throw new Error('A table needs a column range.');
+    throw ruleError('A table needs a column range.');
   }
   const from = columns.indexOf(table.startColumn);
   const to = columns.indexOf(table.endColumn);
-  if (from === -1 || to === -1) throw new Error('A table refers to a column that is not in this sheet.');
-  if (from > to) throw new Error('A table start column must not come after its end column.');
+  if (from === -1 || to === -1) throw ruleError('A table refers to a column that is not in this sheet.');
+  if (from > to) throw ruleError('A table start column must not come after its end column.');
   if ((endRow - startRow + 1) * (to - from + 1) > MAX_TABLE_RANGE_CELLS) {
-    throw new Error(`A table may cover at most ${MAX_TABLE_RANGE_CELLS} cells.`);
+    throw ruleError(`A table may cover at most ${MAX_TABLE_RANGE_CELLS} cells.`);
   }
 
   const clean = {
@@ -158,7 +160,7 @@ export function sanitizeTable(table, columns = [], existing = []) {
   for (const other of existing) {
     if (other.id === clean.id) continue;
     if (tableRangesOverlap(clean, other, columns)) {
-      throw new Error(`The table "${clean.name}" overlaps the existing table "${other.name}".`);
+      throw ruleError(`The table "${clean.name}" overlaps the existing table "${other.name}".`);
     }
   }
 
@@ -174,9 +176,9 @@ export function sanitizeTable(table, columns = [], existing = []) {
  */
 export function sanitizeTables(tables, columns = []) {
   if (tables === null || tables === undefined) return [];
-  if (!Array.isArray(tables)) throw new Error('Tables must be a list.');
+  if (!Array.isArray(tables)) throw ruleError('Tables must be a list.');
   if (tables.length > MAX_TABLES_PER_SHEET) {
-    throw new Error(`At most ${MAX_TABLES_PER_SHEET} tables may be defined on one worksheet.`);
+    throw ruleError(`At most ${MAX_TABLES_PER_SHEET} tables may be defined on one worksheet.`);
   }
   const seenIds = new Set();
   const seenNames = new Set();
@@ -187,9 +189,9 @@ export function sanitizeTables(tables, columns = []) {
     // looking for a range conflict that is not the real issue.
     const rawId = typeof table?.id === 'string' ? table.id.trim() : '';
     const rawName = typeof table?.name === 'string' ? table.name.trim().toLowerCase() : '';
-    if (rawId !== '' && seenIds.has(rawId)) throw new Error(`A table with the id "${rawId}" already exists.`);
+    if (rawId !== '' && seenIds.has(rawId)) throw ruleError(`A table with the id "${rawId}" already exists.`);
     if (rawName !== '' && seenNames.has(rawName)) {
-      throw new Error(`A table named "${String(table.name).trim()}" already exists.`);
+      throw ruleError(`A table named "${String(table.name).trim()}" already exists.`);
     }
     const normalised = sanitizeTable(table, columns, clean);
     seenIds.add(normalised.id);
@@ -258,24 +260,24 @@ export function expandTable(table, { columns = [], rowCount = 0, existing = [], 
   const next = { ...table };
   if (direction === 'down') {
     if (next.endRow + 1 > rowCount - 1) {
-      throw new Error('The table already reaches the last row of the worksheet.');
+      throw ruleError('The table already reaches the last row of the worksheet.');
     }
     next.endRow += 1;
   } else if (direction === 'up') {
-    if (next.startRow - 1 < 0) throw new Error('The table already reaches the first row of the worksheet.');
+    if (next.startRow - 1 < 0) throw ruleError('The table already reaches the first row of the worksheet.');
     next.startRow -= 1;
   } else if (direction === 'right') {
     const to = columns.indexOf(next.endColumn);
     if (to === -1 || to + 1 > columns.length - 1) {
-      throw new Error('The table already reaches the last column of the worksheet.');
+      throw ruleError('The table already reaches the last column of the worksheet.');
     }
     next.endColumn = columns[to + 1];
   } else if (direction === 'left') {
     const from = columns.indexOf(next.startColumn);
-    if (from <= 0) throw new Error('The table already reaches the first column of the worksheet.');
+    if (from <= 0) throw ruleError('The table already reaches the first column of the worksheet.');
     next.startColumn = columns[from - 1];
   } else {
-    throw new Error(`Unknown expansion direction: ${direction}.`);
+    throw ruleError(`Unknown expansion direction: ${direction}.`);
   }
   return sanitizeTable(next, columns, existing.filter((other) => other.id !== next.id));
 }

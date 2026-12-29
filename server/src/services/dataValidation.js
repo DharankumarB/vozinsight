@@ -1,4 +1,5 @@
 import { normalizeDateValue } from './filterEngine.js';
+import { ruleError } from './ruleError.js';
 
 /**
  * Data validation rules.
@@ -278,29 +279,29 @@ export function matchingValidationRules(rules, column, rowIndex, columns = []) {
  * @returns {object} A clean rule, with defaults applied.
  */
 export function sanitizeValidationRule(rule, columns = []) {
-  if (!isPlainObject(rule)) throw new Error('A validation rule must be an object.');
+  if (!isPlainObject(rule)) throw ruleError('A validation rule must be an object.');
   const id = typeof rule.id === 'string' && rule.id.trim() !== '' ? rule.id.trim() : null;
-  if (!id) throw new Error('A validation rule needs an id.');
-  if (id.length > 64) throw new Error('A validation rule id may be at most 64 characters.');
+  if (!id) throw ruleError('A validation rule needs an id.');
+  if (id.length > 64) throw ruleError('A validation rule id may be at most 64 characters.');
 
   if (!VALIDATION_TYPES.includes(rule.type)) {
-    throw new Error(`Validation type must be one of: ${VALIDATION_TYPES.join(', ')}.`);
+    throw ruleError(`Validation type must be one of: ${VALIDATION_TYPES.join(', ')}.`);
   }
 
   const startRow = Number(rule.startRow);
   const endRow = Number(rule.endRow);
   if (!Number.isInteger(startRow) || !Number.isInteger(endRow) || startRow < 0 || endRow < startRow) {
-    throw new Error('A validation rule needs a valid row range.');
+    throw ruleError('A validation rule needs a valid row range.');
   }
   if (typeof rule.startColumn !== 'string' || typeof rule.endColumn !== 'string') {
-    throw new Error('A validation rule needs a column range.');
+    throw ruleError('A validation rule needs a column range.');
   }
   const from = columns.indexOf(rule.startColumn);
   const to = columns.indexOf(rule.endColumn);
-  if (from === -1 || to === -1) throw new Error('A validation rule refers to a column that is not in this sheet.');
-  if (from > to) throw new Error('A validation rule start column must not come after its end column.');
+  if (from === -1 || to === -1) throw ruleError('A validation rule refers to a column that is not in this sheet.');
+  if (from > to) throw ruleError('A validation rule start column must not come after its end column.');
   if ((endRow - startRow + 1) * (to - from + 1) > MAX_RULE_RANGE_CELLS) {
-    throw new Error(`A validation rule may cover at most ${MAX_RULE_RANGE_CELLS} cells.`);
+    throw ruleError(`A validation rule may cover at most ${MAX_RULE_RANGE_CELLS} cells.`);
   }
 
   const clean = {
@@ -318,12 +319,12 @@ export function sanitizeValidationRule(rule, columns = []) {
     const values = Array.isArray(rule.listValues)
       ? rule.listValues.filter((value) => value !== null && value !== undefined).map((value) => String(value))
       : [];
-    if (values.length === 0) throw new Error('A list validation rule needs at least one value.');
-    if (values.length > MAX_LIST_VALUES) throw new Error(`A list validation rule may have at most ${MAX_LIST_VALUES} values.`);
+    if (values.length === 0) throw ruleError('A list validation rule needs at least one value.');
+    if (values.length > MAX_LIST_VALUES) throw ruleError(`A list validation rule may have at most ${MAX_LIST_VALUES} values.`);
     clean.listValues = values;
   } else if (rule.type !== 'any') {
     if (!VALIDATION_OPERATORS.includes(rule.operator)) {
-      throw new Error(`Validation operator must be one of: ${VALIDATION_OPERATORS.join(', ')}.`);
+      throw ruleError(`Validation operator must be one of: ${VALIDATION_OPERATORS.join(', ')}.`);
     }
     clean.operator = rule.operator;
     clean.value1 = rule.value1 ?? null;
@@ -334,12 +335,12 @@ export function sanitizeValidationRule(rule, columns = []) {
 
   const message = typeof rule.errorMessage === 'string' ? rule.errorMessage.trim() : '';
   if (message.length > MAX_MESSAGE_LENGTH) {
-    throw new Error(`An error message may be at most ${MAX_MESSAGE_LENGTH} characters.`);
+    throw ruleError(`An error message may be at most ${MAX_MESSAGE_LENGTH} characters.`);
   }
   clean.errorMessage = message || null;
   const input = typeof rule.inputMessage === 'string' ? rule.inputMessage.trim() : '';
   if (input.length > MAX_MESSAGE_LENGTH) {
-    throw new Error(`An input message may be at most ${MAX_MESSAGE_LENGTH} characters.`);
+    throw ruleError(`An input message may be at most ${MAX_MESSAGE_LENGTH} characters.`);
   }
   clean.inputMessage = input || null;
 
@@ -354,15 +355,15 @@ export function sanitizeValidationRule(rule, columns = []) {
  */
 export function sanitizeValidationRules(rules, columns = []) {
   if (rules === null || rules === undefined) return [];
-  if (!Array.isArray(rules)) throw new Error('Validation rules must be a list.');
+  if (!Array.isArray(rules)) throw ruleError('Validation rules must be a list.');
   if (rules.length > MAX_RULES_PER_SHEET) {
-    throw new Error(`At most ${MAX_RULES_PER_SHEET} validation rules may be defined on one worksheet.`);
+    throw ruleError(`At most ${MAX_RULES_PER_SHEET} validation rules may be defined on one worksheet.`);
   }
   const seen = new Set();
   const clean = [];
   for (const rule of rules) {
     const normalised = sanitizeValidationRule(rule, columns);
-    if (seen.has(normalised.id)) throw new Error(`A validation rule with the id "${normalised.id}" already exists.`);
+    if (seen.has(normalised.id)) throw ruleError(`A validation rule with the id "${normalised.id}" already exists.`);
     seen.add(normalised.id);
     clean.push(normalised);
   }
