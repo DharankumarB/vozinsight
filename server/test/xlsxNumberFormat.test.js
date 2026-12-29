@@ -10,6 +10,7 @@ import {
   FRACTION_PRESETS,
   SCIENTIFIC_PRESETS,
   TIME_PRESETS,
+  formatValue,
   numberFormatToXlsx,
   sanitizeStoredNumberFormat,
   xlsxToNumberFormat,
@@ -112,8 +113,9 @@ test('returns null rather than approximating a pattern it cannot draw', () => {
   // `mm/dd/yyyy` would change the drawn string while claiming to preserve it.
   assert.equal(xlsxToNumberFormat('m/d/yy'), null);
   assert.equal(xlsxToNumberFormat('d-mmm-yy'), null);
-  // A fixed-denominator fraction is not a supported fraction preset.
-  assert.equal(xlsxToNumberFormat('# ?/8'), null);
+  // A string that is not a format at all is refused too.
+  assert.equal(xlsxToNumberFormat('###['), null);
+  assert.equal(xlsxToNumberFormat('not a real format ['), null);
 });
 
 test('ignores the negative, zero and text sections when classifying', () => {
@@ -124,14 +126,16 @@ test('ignores the negative, zero and text sections when classifying', () => {
   });
 });
 
-test('strips quoted literals and printer-era placeholders before classifying', () => {
-  assert.deepEqual(xlsxToNumberFormat('#,##0.00 "kg"'), {
-    category: 'number', decimals: 2, grouping: 'western',
-  });
-  // `_x` is a width placeholder and `*x` a repeat-to-fill; neither is data.
+test('strips printer-era placeholders before classifying, but keeps literals', () => {
+  // `_x` is a width placeholder and `*x` a repeat-to-fill; neither is data, so
+  // both are dropped before the category is decided.
   assert.deepEqual(xlsxToNumberFormat('_(#,##0_)'), {
     category: 'number', decimals: 0, grouping: 'western',
   });
+  // A quoted literal is different: it is presentation the presets cannot carry,
+  // so the whole pattern is preserved rather than stripped. Asserted in full in
+  // the 3.6.1 review tests below.
+  assert.equal(xlsxToNumberFormat('#,##0.00 "kg"').category, 'custom');
 });
 
 test('every format the export direction can produce round-trips exactly', () => {
@@ -307,4 +311,100 @@ test('a formula survives the export/import round trip as an expression', async (
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Phase 3.6.1 review findings
+//
+// The round-trip verification run during the production review found three
+// problems that the phase's own tests had not covered, because they tested the
+// mapping rather than the two directions against each other.
+// ---------------------------------------------------------------------------
+
+test('accounting exports a shape the workbook can draw, not the currency shape', () => {
+  const accounting = numberFormatToXlsx({ category: 'accounting', currency: 'USD', decimals: 2 });
+  const currency = numberFormatToXlsx({ category: 'currency', currency: 'USD', decimals: 2 });
+  // These used to be identical. The grid draws accounting negatives in
+  // parentheses and zero as a dash, so a currency-shaped numFmt made the file
+  // disagree with the screen and made the two categories indistinguishable on
+  // re-import.
+  assert.notEqual(accounting, currency);
+  assert.equal(accounting, '$#,##0.00;($#,##0.00);"–"');
+  // Three sections: positive, parenthesised negative, dash zero.
+  assert.equal(accounting.split(';').length, 3);
+});
+
+test('accounting survives a full export/import round trip', () => {
+  const original = { category: 'accounting', currency: 'USD', decimals: 2, grouping: 'western' };
+  const recovered = xlsxToNumberFormat(numberFormatToXlsx(original));
+  assert.deepEqual(recovered, original);
+  // And it draws the way accounting draws, not the way currency draws.
+  assert.equal(formatValue(-1234.5, 'number', recovered), '($1,234.50)');
+  assert.equal(formatValue(0, 'number', recovered), '–');
+  assert.equal(formatValue(1234.5, 'number', recovered), '$1,234.50');
+});
+
+test('accounting round-trips for a currency whose native grouping is Indian', () => {
+  const original = { category: 'accounting', currency: 'INR', decimals: 2, grouping: 'indian' };
+  const recovered = xlsxToNumberFormat(numberFormatToXlsx(original));
+  assert.equal(recovered.category, 'accounting');
+  assert.equal(recovered.currency, 'INR');
+  assert.equal(recovered.grouping, 'indian');
+  assert.equal(formatValue(-1234567.89, 'number', recovered), '(₹12,34,567.89)');
+});
+
+test('a currency with a parenthesised negative is still a currency, not accounting', () => {
+  // The negative section alone does not make a format accounting: the zero
+  // section does, and a currency has none.
+  const currency = { category: 'currency', currency: 'USD', decimals: 2, negative: 'paren', grouping: 'western' };
+  const recovered = xlsxToNumberFormat(numberFormatToXlsx(currency));
+  assert.equal(recovered.category, 'currency');
+  assert.equal(recovered.negative, 'paren');
+});
+
+test('a pattern carrying quoted literal text is preserved, not stripped', () => {
+  // `#,##0.00 "kg"` used to import as a plain number, which silently dropped the
+  // unit: the cell drew `1,234.50` where the workbook drew `1,234.50 kg`.
+  const recovered = xlsxToNumberFormat('#,##0.00 "kg"');
+  assert.equal(recovered.category, 'custom');
+  assert.equal(recovered.pattern, '#,##0.00 "kg"');
+  assert.equal(formatValue(1234.5, 'number', recovered), '1,234.50 kg');
+  // And it re-exports to exactly the pattern the workbook had.
+  assert.equal(numberFormatToXlsx(recovered), '#,##0.00 "kg"');
+});
+
+test('a leading literal is preserved too', () => {
+  const recovered = xlsxToNumberFormat('"ID-"0000');
+  assert.equal(recovered.category, 'custom');
+  assert.equal(recovered.pattern, '"ID-"0000');
+});
+
+test('a fixed-denominator fraction is preserved as a custom pattern', () => {
+  // `# ?/8` is not one of the three fraction presets, but it is a valid custom
+  // pattern, so it is kept rather than dropped.
+  const recovered = xlsxToNumberFormat('# ?/8');
+  assert.equal(recovered.category, 'custom');
+  assert.equal(recovered.pattern, '# ?/8');
+  assert.equal(formatValue(0.375, 'number', recovered), '3/8');
+});
+
+test('a date pattern this engine cannot draw is still refused, not made custom', () => {
+  // The custom renderer cannot draw a date, so preserving `m/d/yy` verbatim
+  // would make the cell draw `2024-12-31` instead of `12/31/24`. Refusing is
+  // the honest outcome: the raw value is kept and no format is applied.
+  assert.equal(xlsxToNumberFormat('m/d/yy'), null);
+  assert.equal(xlsxToNumberFormat('d-mmm-yy'), null);
+});
+
+test('Indian grouping degrades to western, because Excel cannot express it', () => {
+  // Excel's numFmt grammar has no grouping-width concept, so 3-2-2 grouping is
+  // a display-layer feature a workbook cannot carry. This is a documented
+  // limitation, asserted here so a future change cannot claim otherwise.
+  const indian = { category: 'number', decimals: 0, grouping: 'indian' };
+  const numFmt = numberFormatToXlsx(indian);
+  assert.equal(numFmt, '#,##0');
+  assert.equal(formatValue(1234567, 'number', indian), '12,34,567');
+  const recovered = xlsxToNumberFormat(numFmt);
+  assert.equal(recovered.grouping, 'western');
+  assert.equal(formatValue(1234567, 'number', recovered), '1,234,567');
 });

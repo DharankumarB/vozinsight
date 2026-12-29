@@ -293,3 +293,25 @@ This is **not** full Excel compatibility. Specifically:
 7. XLSX number formats this engine cannot represent are dropped on import; the
    raw value is always preserved.
 8. Merged rectangles show only the top-left value on export.
+9. **Indian 3-2-2 grouping does not survive an XLSX round trip.** Excel's `numFmt`
+   grammar has no grouping-width concept — a comma is always a three-digit
+   thousands separator — so the workbook carries western grouping and a
+   re-import recovers `western`. The grid draws `12,34,567`; the file draws
+   `1,234,567`. This is a property of Excel, not a defect here, and it is
+   asserted by a test so nobody has to rediscover it.
+10. **A date column's time of day is not preserved on export.** `normalizeDateValue`
+    reduces a date to a UTC day, which is how the whole product treats date
+    columns — filtering, sorting and display all use the day number. A value
+    carrying a time belongs in a string column, and a string column round-trips
+    verbatim.
+11. **Formatting travels with the system clipboard only within this app.** The
+    clipboard is text, so a copy carries the drawn values plus a side buffer of
+    styles held in memory. Pasting text copied from *outside* VozGrid pastes
+    values only — there is no style to read. This is deliberate and matches
+    Phase 3.2.
+12. **The browser acceptance suite cannot exercise the clipboard.** Headless
+    Chromium does not grant `clipboard-read`/`clipboard-write` by default, and a
+    test that fails for that reason proves nothing about formatting. Copy and
+    paste of formatting is therefore covered against the real helper functions
+    (`selectionStyleMatrix`, `buildPasteFormattingUpdates`, `replaceStylePatch`)
+    in `phase36Formatting.test.js`, and the E2E spec says so in its header.

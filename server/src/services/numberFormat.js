@@ -1721,8 +1721,7 @@ export function numberFormatToXlsx(numberFormat) {
       const digits = decimals > 0 ? `0.${'0'.repeat(decimals)}` : '0';
       return options.grouping === 'none' ? digits : `#,##${digits}`;
     }
-    case 'currency':
-    case 'accounting': {
+    case 'currency': {
       const symbol = CURRENCIES[options.currency]?.symbol;
       if (!symbol) return null;
       const digits = decimals > 0 ? `0.${'0'.repeat(decimals)}` : '0';
@@ -1731,6 +1730,19 @@ export function numberFormatToXlsx(numberFormat) {
       const positive = `${symbol}${body}`;
       if (negative) return `${positive};(${symbol}${body})`;
       return `${positive};-${symbol}${body}`;
+    }
+    case 'accounting': {
+      const symbol = CURRENCIES[options.currency]?.symbol;
+      if (!symbol) return null;
+      const digits = decimals > 0 ? `0.${'0'.repeat(decimals)}` : '0';
+      const body = options.grouping === 'none' ? digits : `#,##${digits}`;
+      // Accounting draws a negative in parentheses and zero as a dash, so the
+      // workbook has to carry all three sections. Writing the currency shape
+      // instead would make the file disagree with the grid — `-$1,234.50` and
+      // `$0.00` where the grid shows `($1,234.50)` and `–` — which is the exact
+      // disagreement the shared engine exists to prevent. It also made the two
+      // categories indistinguishable on re-import.
+      return `${symbol}${body};(${symbol}${body});"–"`;
     }
     case 'percentage':
       return decimals > 0 ? `0.${'0'.repeat(decimals)}%` : '0%';
@@ -1959,6 +1971,95 @@ function normalizeDateTimePattern(body) {
 }
 
 /**
+ * Decides whether a section carries quoted literal text.
+ *
+ * A unit suffix such as `#,##0.00 "kg"` is presentation the preset categories
+ * cannot express: stripping the literal would make an imported cell draw
+ * `1,234.50` where the workbook drew `1,234.50 kg`. That is a silent
+ * misrepresentation, so such a pattern is preserved verbatim instead.
+ *
+ * @param {string} section
+ * @returns {boolean}
+ */
+function hasLiteralText(section) {
+  return /"[^"]*"/.test(section);
+}
+
+/**
+ * Preserves a pattern verbatim as a custom number format.
+ *
+ * Used when a preset category cannot represent what the workbook asked for but
+ * the pattern is still one this engine can draw. A pattern that does not
+ * compile is refused rather than stored unreadable.
+ *
+ * @param {string} section
+ * @returns {object|null}
+ */
+function asCustomPattern(section) {
+  const pattern = section.trim();
+  if (pattern === '') return null;
+  try {
+    compileCustomPattern(pattern);
+  } catch {
+    return null;
+  }
+  return { category: 'custom', pattern };
+}
+
+/**
+ * Decides whether the negative section is drawn in parentheses.
+ *
+ * @param {Array<string>} sections
+ * @returns {boolean}
+ */
+function hasParenthesisedNegative(sections) {
+  if (sections.length < 2) return false;
+  const negative = stripXlsxLiterals(sections[1]).trim();
+  return negative.startsWith('(') && negative.endsWith(')');
+}
+
+/**
+ * Reads how the workbook drew a negative number.
+ *
+ * The negative section is the only place that says, and the category default
+ * does not carry it: a currency drawn as `($1,234.50)` must not come back as
+ * `-$1,234.50`, which is a different string for the same number.
+ *
+ * @param {Array<string>} sections
+ * @returns {'paren'|'redparen'|null}
+ */
+function negativeStyleFromSections(sections) {
+  if (!hasParenthesisedNegative(sections)) return null;
+  return /\[Red\]/i.test(sections[1]) ? 'redparen' : 'paren';
+}
+
+/**
+ * Decides whether a workbook section list is an accounting shape.
+ *
+ * Both an accounting format and a currency with a parenthesised negative put a
+ * symbol in front of the digits and wrap the negative section in parentheses,
+ * so the negative section alone cannot tell them apart. The third section can:
+ * accounting draws zero as a literal dash, and a currency has no zero section
+ * at all. Requiring it is what keeps a parenthesised currency from being
+ * imported as accounting.
+ *
+ * @param {Array<string>} sections
+ * @returns {boolean}
+ */
+function isAccountingShape(sections) {
+  if (!hasParenthesisedNegative(sections)) return false;
+  if (sections.length < 3) return false;
+  // Read the zero section raw: stripping removes a quoted dash entirely, and the
+  // dash is precisely what has to be detected.
+  const zero = String(sections[2] || '').trim();
+  if (zero === '') return false;
+  // A zero section that draws digits is not an accounting zero.
+  if (/[0#?]/.test(stripXlsxLiterals(zero))) return false;
+  // And the literal has to be a dash, which is what accounting draws for zero.
+  return /[-–—]/.test(zero);
+}
+
+/**
  * Maps an Excel `numFmt` string onto an internal number format.
  *
  * This is the inverse of `numberFormatToXlsx`, and it is deliberately
@@ -2021,25 +2122,50 @@ export function xlsxToNumberFormat(numFmt) {
     return null;
   }
 
-  // Fraction: a slash between the integer and the part.
-  if (rest.includes('/')) {
-    const match = /\/([0#?]+)/.exec(rest);
-    const pattern = match ? FRACTION_PRESET_BY_DIGITS[match[1].length] : null;
-    return pattern ? { category: 'fraction', pattern } : null;
-  }
+  // A pattern carrying quoted literal text cannot be expressed by a preset
+  // category, so it is preserved verbatim rather than silently stripped.
+  if (hasLiteralText(section)) return asCustomPattern(section);
 
   const decimals = countDecimalPlaces(body);
   const grouping = detectXlsxGrouping(body);
-  if (currency) {
-    // A currency brings its own native grouping, which is the grouping the
-    // export direction wrote it with — so the pair round-trips.
+
+  // Accounting: a currency drawn with a parenthesised negative and a dash zero.
+  if (currency && isAccountingShape(sections)) {
     const native = CURRENCIES[currency.code]?.grouping || 'western';
     return {
-      category: 'currency',
+      category: 'accounting',
       currency: currency.code,
       decimals,
       grouping: grouping === 'none' ? 'none' : native,
     };
   }
-  return { category: 'number', decimals, grouping };
+
+  // Fraction: a slash between the integer and the part.
+  if (rest.includes('/')) {
+    const match = /\/([0#?]+)/.exec(rest);
+    const pattern = match ? FRACTION_PRESET_BY_DIGITS[match[1].length] : null;
+    if (pattern) return { category: 'fraction', pattern };
+    // A fixed-denominator fraction such as `# ?/8` is not a preset, but it is a
+    // valid custom pattern — so it is preserved rather than dropped.
+    return asCustomPattern(section);
+  }
+
+  if (currency) {
+    // A currency brings its own native grouping, which is the grouping the
+    // export direction wrote it with — so the pair round-trips.
+    const native = CURRENCIES[currency.code]?.grouping || 'western';
+    const result = {
+      category: 'currency',
+      currency: currency.code,
+      decimals,
+      grouping: grouping === 'none' ? 'none' : native,
+    };
+    const negative = negativeStyleFromSections(sections);
+    if (negative) result.negative = negative;
+    return result;
+  }
+  const number = { category: 'number', decimals, grouping };
+  const numberNegative = negativeStyleFromSections(sections);
+  if (numberNegative) number.negative = numberNegative;
+  return number;
 }
