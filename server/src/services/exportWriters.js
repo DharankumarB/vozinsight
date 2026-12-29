@@ -234,12 +234,17 @@ export async function writeXlsxExport({ filePath, columns, columnTypes, rows, on
         const style = row.formatting?.[column];
         if (!style) return;
         const mapped = styleToXlsx(style);
-        if (!mapped.font && !mapped.fill && !mapped.border && !mapped.alignment) return;
+        if (!mapped.font && !mapped.fill && !mapped.border && !mapped.alignment && !mapped.numFmt) return;
         const target = added.getCell(index + 1);
         if (mapped.font) target.font = mapped.font;
         if (mapped.fill) target.fill = mapped.fill;
         if (mapped.border) target.border = mapped.border;
         if (mapped.alignment) target.alignment = mapped.alignment;
+        // A user's number format wins over the type default ExcelJS derived
+        // from the value, so the workbook shows what the grid showed. The
+        // number written is still the stored number — a format never changes
+        // the value, only how it is drawn.
+        if (mapped.numFmt) target.numFmt = mapped.numFmt;
       });
 
       // A merge can only be written while every row it covers is still open, so

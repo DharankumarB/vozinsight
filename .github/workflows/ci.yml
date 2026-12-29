@@ -348,9 +348,16 @@ jobs:
       VITE_API_URL: http://localhost:5000/api
       E2E_EMAIL: e2e@example.test
       E2E_PASSWORD: E2eTestPassword!234
+      # Production allows 10 login attempts per client IP per 15 minutes, and the
+      # browser suite logs in once per test, so 15 tests would exhaust it and the
+      # last logins would be answered with 429. This raises the ceiling for this
+      # job only; the production default is unchanged and is asserted by
+      # server/test/authLoginRateLimit.test.js.
+      AUTH_LOGIN_RATE_LIMIT: '200'
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
-      EXPECTED_E2E_TESTS: '9'
+      # worksheet 5 + realApi 2 + alignmentMerge 2 + numberFormat 6.
+      EXPECTED_E2E_TESTS: '15'
     steps:
       - uses: actions/checkout@v4
 

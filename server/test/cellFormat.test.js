@@ -180,7 +180,7 @@ describe('cell formatting', () => {
   it('keeps the property list closed and documented', () => {
     assert.deepEqual([...STYLE_KEYS].sort(), [
       'bold', 'borders', 'fillColor', 'fontColor', 'fontFamily', 'fontSize', 'horizontalAlign', 'indent',
-      'italic', 'strike', 'underline', 'verticalAlign', 'wrap',
+      'italic', 'numberFormat', 'strike', 'underline', 'verticalAlign', 'wrap',
     ]);
     assert.deepEqual([...BORDER_SIDES], ['top', 'bottom', 'left', 'right']);
     assert.deepEqual([...BORDER_STYLES], ['solid', 'dashed', 'dotted']);

@@ -1,3 +1,5 @@
+import { numberFormatToXlsx, parseNumberFormat } from './numberFormat.js';
+
 /**
  * Cell formatting metadata.
  *
@@ -30,6 +32,7 @@ export const STYLE_KEYS = Object.freeze([
   'verticalAlign',
   'wrap',
   'indent',
+  'numberFormat',
 ]);
 
 /**
@@ -241,6 +244,18 @@ export function parseCellStyle(raw) {
         // Zero indentation is the default, so it is removed rather than stored.
         if (steps === 0) remove.push('indent');
         else set.indent = steps;
+        break;
+      }
+      case 'numberFormat': {
+        // A number format is a whole object rather than a set of independent
+        // properties: decimals, currency and grouping only mean something
+        // together, and a partial patch would leave a format half-applied.
+        const parsed = parseNumberFormat(value);
+        if (parsed.remove.includes('numberFormat')) {
+          remove.push('numberFormat');
+          break;
+        }
+        set.numberFormat = parsed.set;
         break;
       }
       case 'bold':
@@ -488,6 +503,10 @@ export function styleToXlsx(style) {
   }
   const alignment = styleToXlsxAlignment(safe);
   if (Object.keys(alignment).length > 0) result.alignment = alignment;
+  // A number format becomes the cell's numFmt, so the workbook shows the same
+  // number the grid showed. The stored value is written unchanged.
+  const numFmt = numberFormatToXlsx(safe.numberFormat);
+  if (numFmt) result.numFmt = numFmt;
   return result;
 }
 

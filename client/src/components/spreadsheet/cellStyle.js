@@ -124,6 +124,7 @@ export const STYLE_KEYS = Object.freeze([
   'verticalAlign',
   'wrap',
   'indent',
+  'numberFormat',
 ]);
 
 /**
@@ -180,6 +181,7 @@ export const RESET_STYLE_PATCH = Object.freeze({
   verticalAlign: null,
   wrap: null,
   indent: null,
+  numberFormat: null,
 });
 
 /** Folds a patch into an existing style, dropping properties set back to default. */

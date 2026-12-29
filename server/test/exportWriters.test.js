@@ -21,7 +21,16 @@ async function withTempFile(extension, run) {
 }
 
 async function* rowsOf(rows) {
-  for (const row of rows) yield { id: String(row.index), rowIndex: row.index, rowData: row };
+  for (const row of rows) {
+    yield {
+      id: String(row.index),
+      rowIndex: row.index,
+      rowData: row,
+      // `formatting` sits beside `rowData` on a stored document, exactly as it
+      // does for the formatting, merge and number-format exports.
+      formatting: row.formatting,
+    };
+  }
 }
 
 const columnTypes = new Map([
@@ -206,5 +215,78 @@ test('writes no merges when the worksheet has none', async () => {
     await workbook.xlsx.readFile(filePath);
     assert.deepEqual(workbook.getWorksheet('Data').model.merges, []);
     assert.equal(workbook.getWorksheet('Data').getCell('A2').value, 'North');
+  });
+});
+
+test('writes a number format as a numFmt without changing the stored value', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    const rows = [];
+    for await (const row of rowsOf([
+      {
+        index: 0,
+        name: 'North',
+        amount: '1234567.89',
+        recorded: '2024-12-31',
+        active: 'true',
+        formatting: {
+          amount: { numberFormat: { category: 'currency', currency: 'INR', decimals: 2 } },
+          recorded: { numberFormat: { category: 'date', pattern: 'dd/mm/yyyy' } },
+        },
+      },
+    ])) rows.push(row);
+
+    await writeXlsxExport({
+      filePath,
+      columns: ['name', 'amount', 'recorded', 'active'],
+      columnTypes,
+      rows,
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    const sheet = workbook.getWorksheet('Data');
+
+    // The value written is the stored number, untouched.
+    assert.equal(sheet.getCell('B2').value, 1234567.89);
+    // The format is Excel's, so the workbook opens as the grid showed it.
+    assert.equal(sheet.getCell('B2').numFmt, '₹#,##0.00;-₹#,##0.00');
+    assert.equal(sheet.getCell('C2').numFmt, 'dd/mm/yyyy');
+
+    // A cell with no number format keeps the type default ExcelJS derived, so
+    // a format written on one cell never leaks to its neighbours.
+    assert.equal(sheet.getCell('A2').numFmt, '@');
+  });
+});
+
+test('leaves a cell unformatted when its stored number format is invalid', async () => {
+  await withTempFile('xlsx', async (filePath) => {
+    const rows = [];
+    for await (const row of rowsOf([
+      {
+        index: 0,
+        name: 'North',
+        amount: '100.25',
+        recorded: '',
+        active: 'false',
+        // An unknown currency must not reach a workbook: sanitizeStoredStyle
+        // drops it, and the cell keeps the type default.
+        formatting: { amount: { numberFormat: { category: 'currency', currency: 'XYZ' } } },
+      },
+    ])) rows.push(row);
+
+    await writeXlsxExport({
+      filePath,
+      columns: ['name', 'amount', 'active'],
+      columnTypes,
+      rows,
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    const sheet = workbook.getWorksheet('Data');
+    assert.equal(sheet.getCell('B2').value, 100.25);
+    // No numFmt is written for the cell at all: an invalid stored format is
+    // dropped, so the workbook shows the number in its natural form.
+    assert.equal(sheet.getCell('B2').numFmt, undefined);
   });
 });

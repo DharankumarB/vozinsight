@@ -46,6 +46,15 @@ import {
   autoFitColumnWidth,
   buildRowHeightUpdates,
 } from '../components/spreadsheet/autoFit.js';
+import NumberFormatDialog from '../components/spreadsheet/NumberFormatDialog.jsx';
+import {
+  NUMBER_FORMAT_PRESETS,
+  currencyFormat,
+  numberFormatOf,
+  numberFormatPatch,
+  sameNumberFormat,
+  stepDecimals,
+} from '../components/spreadsheet/numberFormat.js';
 import { formulaInsertText, pushRecentFunction } from '../components/spreadsheet/ribbon/formulaFunctions.js';
 import {
   INDENT_MAX,
@@ -216,6 +225,14 @@ export default function Spreadsheet() {
    * plainly that they are kept — a merge hides cells, it never deletes them.
    */
   const [mergeConflict, setMergeConflict] = useState(null);
+  /**
+   * The custom number format dialog.
+   *
+   * A custom format is the one place a user can type something the grid has to
+   * reject, so the dialog validates as they type and shows what each sample
+   * value would look like before anything is written.
+   */
+  const [numberDialog, setNumberDialog] = useState(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [rowsVersion, setRowsVersion] = useState(0);
   // Filtering and sorting run on the server over every matching record, never
@@ -885,6 +902,64 @@ export default function Spreadsheet() {
     setSelectionFormat({ indent: Math.max(0, current - 1) });
   }, [gridSelection, visibleRows, visibleColumns, setSelectionFormat]);
 
+  /**
+   * The number format the current selection carries.
+   *
+   * A range is only "formatted" when every cell in it agrees, which is the same
+   * rule the ribbon uses for every other toggle.
+   */
+  const selectionNumberFormat = useCallback(
+    () => numberFormatOf(selectionStyleOf(gridSelection, visibleRows, visibleColumns)),
+    [gridSelection, visibleRows, visibleColumns],
+  );
+
+  /** Applies a complete number format to the selection. */
+  const applyNumberFormat = useCallback((numberFormat) => {
+    const current = selectionNumberFormat();
+    if (sameNumberFormat(current, numberFormat)) return;
+    setSelectionFormat(numberFormatPatch(numberFormat));
+  }, [selectionNumberFormat, setSelectionFormat]);
+
+  /** Applies a ribbon preset by id. */
+  const applyNumberPreset = useCallback((presetId) => {
+    const preset = NUMBER_FORMAT_PRESETS.find((entry) => entry.id === presetId);
+    if (!preset) return;
+    if (preset.category === 'custom') {
+      setNumberDialog({ pattern: preset.options.pattern || '#,##0.00', negative: 'minus', zero: 'zero', locale: 'en-IN', position: 'prefix' });
+      return;
+    }
+    applyNumberFormat({ category: preset.category, ...preset.options });
+  }, [applyNumberFormat]);
+
+  /**
+   * Steps the decimal places of the selection's format.
+   *
+   * A cell with no format at all gains a Number format, because "increase
+   * decimals" on a General cell has to mean something.
+   */
+  const stepSelectionDecimals = useCallback((delta) => {
+    const next = stepDecimals(selectionNumberFormat(), delta);
+    if (!next) return;
+    applyNumberFormat(next);
+  }, [selectionNumberFormat, applyNumberFormat]);
+
+  /** Applies a currency, bringing its symbol, decimals and native grouping. */
+  const applyCurrency = useCallback((code) => {
+    const format = currencyFormat(code);
+    if (format) applyNumberFormat(format);
+  }, [applyNumberFormat]);
+
+  /** Applies a grouping mode to the selection's format. */
+  const applyGrouping = useCallback((grouping) => {
+    const current = selectionNumberFormat() || { category: 'number', decimals: 2 };
+    applyNumberFormat({ ...current, grouping });
+  }, [selectionNumberFormat, applyNumberFormat]);
+
+  /** Applies a date or time preset. */
+  const applyDateTime = useCallback((category, pattern) => {
+    applyNumberFormat({ category, pattern });
+  }, [applyNumberFormat]);
+
   // Every ribbon command maps onto an existing capability of the page. Nothing
   // here re-implements filtering, sorting, clipboard or formula logic.
   const ribbonHandlers = {
@@ -926,6 +1001,25 @@ export default function Spreadsheet() {
     'home.alignment.unmerge': () => mergeSelection('unmerge'),
     'home.alignment.autofit-rows': () => autoFitRows(),
     'home.alignment.autofit-columns': () => autoFitColumns(),
+    'home.number.format': (value) => applyNumberPreset(value),
+    'home.number.currency': (value) => applyCurrency(value),
+    'home.number.percentage': () => applyNumberFormat({ category: 'percentage', decimals: 2 }),
+    'home.number.increase-decimals': () => stepSelectionDecimals(1),
+    'home.number.decrease-decimals': () => stepSelectionDecimals(-1),
+    'home.number.date': (value) => applyDateTime('date', value),
+    'home.number.time': (value) => applyDateTime('time', value),
+    'home.number.grouping': (value) => applyGrouping(value),
+    'home.number.custom': () => {
+      const current = selectionNumberFormat();
+      setNumberDialog({
+        pattern: current?.category === 'custom' ? current.pattern : '#,##0.00',
+        negative: current?.negative || 'minus',
+        zero: current?.zero || 'zero',
+        locale: current?.locale || 'en-IN',
+        position: current?.position || 'prefix',
+      });
+    },
+    'home.number.clear': () => applyNumberFormat(null),
     'home.appearance.preset': (value) => {
       const preset = FILL_PRESETS.find((entry) => entry.id === value);
       if (preset) setSelectionFormat({ fillColor: preset.colour });
@@ -1202,6 +1296,17 @@ export default function Spreadsheet() {
           conflict={mergeConflict}
           onConfirm={() => applyMerges(mergeConflict.ranges, { confirm: true })}
           onCancel={() => setMergeConflict(null)}
+        />
+      )}
+
+      {numberDialog && (
+        <NumberFormatDialog
+          dialog={numberDialog}
+          onApply={(format) => {
+            applyNumberFormat(format);
+            setNumberDialog(null);
+          }}
+          onCancel={() => setNumberDialog(null)}
         />
       )}
     </section>

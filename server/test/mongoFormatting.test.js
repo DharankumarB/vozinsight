@@ -21,8 +21,24 @@ import { updateSheetFormatting } from '../src/services/sheet.service.js';
  * verified anything; when `CI=true` and it is still absent, connecting fails, so
  * a misconfigured pipeline cannot silently go green.
  */
-const URI = process.env.MONGODB_TEST_URI;
 const REQUIRED = process.env.CI === 'true';
+
+/**
+ * A database of this suite's own.
+ *
+ * `node --test` runs test *files* in parallel, so two MongoDB suites sharing one
+ * database would interleave their `dropDatabase()` calls: one suite seeds and the
+ * other wipes the rows underneath it. Each suite therefore connects to its own
+ * database, and `MONGODB_TEST_URI` still supplies the server.
+ */
+function databaseUri() {
+  const base = process.env.MONGODB_TEST_URI;
+  if (!base) return '';
+  const url = new URL(base);
+  url.pathname = '/vozinsight_mongo_formatting';
+  return url.toString();
+}
+const URI = databaseUri();
 
 const OWNER_A = new mongoose.Types.ObjectId();
 const OWNER_B = new mongoose.Types.ObjectId();
@@ -471,6 +487,156 @@ describe('cell formatting against real MongoDB', () => {
         top: { style: 'solid', color: '#1f6feb', width: 1 },
         bottom: { style: 'dotted', color: '#e8b64c', width: 2 },
       });
+    });
+  });
+  describe('number formats against real MongoDB', () => {
+    /**
+     * Rows this block owns.
+     *
+     * Every other row in the seed is written to by an earlier block, and `node
+     * --test` runs files in parallel, so a test here must never assert on the
+     * *whole* formatting map of a shared row: an unrelated write to the same row
+     * from another file would make it fail for a reason it cannot see. These
+     * rows are created by this block and touched only by it.
+     */
+    let ownRowCounter = 1000;
+    async function ownRow(city, premium, datasetId = DATASET_A) {
+      // Default-sheet rows carry no sheetId, exactly as a real upload stores them;
+      // the sheet is resolved from the dataset. Pass a different dataset to place
+      // the row where the write under test will look for it.
+      // `rowIndex` is unique per worksheet, so each owned row takes the next
+      // value rather than a random one that could collide.
+      const created = await DatasetRow.create({
+        datasetId,
+        rowIndex: (ownRowCounter += 1),
+        rowData: { City: city, Premium: premium },
+        formulas: {},
+        formatting: {},
+      });
+      return String(created._id);
+    }
+
+    it('persists a number format beside the value and the formula', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat A', 1234567.89);
+      // A formula is set *after* the format is written, so the assertion proves
+      // the format never disturbed the value or the formula rather than
+      // depending on whatever the earlier tests in this file left behind.
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { numberFormat: { category: 'currency', currency: 'INR', decimals: 2 } },
+        }],
+      });
+      await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=A1*2' } } });
+      const stored = await DatasetRow.findById(id).lean();
+      // The format is presentation stored beside the value: the number and the
+      // formula are untouched.
+      assert.deepEqual(stored.rowData, { City: 'NumberFormat A', Premium: 1234567.89 });
+      assert.deepEqual(stored.formulas, { Premium: '=A1*2' });
+      assert.deepEqual(stored.formatting.Premium.numberFormat, {
+        category: 'currency',
+        currency: 'INR',
+        decimals: 2,
+      });
+    });
+
+    it('keeps a number format on the right row after a sort', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat B', 999999);
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { numberFormat: { category: 'number', decimals: 0, grouping: 'indian' } },
+        }],
+      });
+      const context = await contextFor();
+      const sorted = await queryDatasetRowsPage({
+        context,
+        spec: spec('', context.columnTypes),
+        sort: [{ column: 'Premium', direction: 'desc' }],
+        page: 1,
+        limit: 200,
+      });
+      const formatted = sorted.rows.find((row) => row.rowData.City === 'NumberFormat B');
+      assert.ok(formatted, 'the sorted page must contain the formatted row');
+      assert.deepEqual(formatted.formatting.Premium.numberFormat, {
+        category: 'number',
+        decimals: 0,
+        grouping: 'indian',
+      });
+    });
+
+    it('rejects an invalid number format without writing anything', { skip: !URI }, async () => {
+      // This write goes through SHEET_B, so the row it targets has to belong to
+      // that sheet: a row in another dataset is refused before the format is even
+      // parsed, which would test the wrong thing.
+      const id = await ownRow('NumberFormat C', 500, DATASET_B);
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: OWNER_B,
+          datasetId: DATASET_B,
+          sheetId: SHEET_B,
+          updates: [{
+            rowId: id,
+            column: 'Premium',
+            style: { numberFormat: { category: 'currency', currency: 'XYZ' } },
+          }],
+        }),
+        /Unknown currency/,
+      );
+      const stored = await DatasetRow.findById(id).lean();
+      // The refused write stored nothing at all: this row belongs to this block.
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('rejects a malformed custom pattern without writing anything', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat D', 600, DATASET_B);
+      await assert.rejects(
+        () => updateSheetFormatting({
+          ownerId: OWNER_B,
+          datasetId: DATASET_B,
+          sheetId: SHEET_B,
+          updates: [{
+            rowId: id,
+            column: 'Premium',
+            style: { numberFormat: { category: 'custom', pattern: '#,##0,' } },
+          }],
+        }),
+        /trailing comma/,
+      );
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('removes a number format when General is applied', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat E', 750);
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: id,
+          column: 'Premium',
+          style: { numberFormat: { category: 'currency', currency: 'USD', decimals: 2 } },
+        }],
+      });
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat: { category: 'general' } } }],
+      });
+      const stored = await DatasetRow.findById(id).lean();
+      // General means "no format", so the property is gone rather than stored
+      // as an empty object that would make the cell look formatted.
+      assert.equal(stored.formatting?.Premium?.numberFormat, undefined);
     });
   });
 });
