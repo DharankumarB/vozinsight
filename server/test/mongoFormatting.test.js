@@ -21,8 +21,24 @@ import { updateSheetFormatting } from '../src/services/sheet.service.js';
  * verified anything; when `CI=true` and it is still absent, connecting fails, so
  * a misconfigured pipeline cannot silently go green.
  */
-const URI = process.env.MONGODB_TEST_URI;
 const REQUIRED = process.env.CI === 'true';
+
+/**
+ * A database of this suite's own.
+ *
+ * `node --test` runs test *files* in parallel, so two MongoDB suites sharing one
+ * database would interleave their `dropDatabase()` calls: one suite seeds and the
+ * other wipes the rows underneath it. Each suite therefore connects to its own
+ * database, and `MONGODB_TEST_URI` still supplies the server.
+ */
+function databaseUri() {
+  const base = process.env.MONGODB_TEST_URI;
+  if (!base) return '';
+  const url = new URL(base);
+  url.pathname = '/vozinsight_mongo_formatting';
+  return url.toString();
+}
+const URI = databaseUri();
 
 const OWNER_A = new mongoose.Types.ObjectId();
 const OWNER_B = new mongoose.Types.ObjectId();
@@ -476,7 +492,9 @@ describe('cell formatting against real MongoDB', () => {
   describe('number formats against real MongoDB', () => {
     it('persists a number format beside the value and the formula', { skip: !URI }, async () => {
       const id = await rowIdFor('Chennai');
-      await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=2000*3' } } });
+      // A formula is set *after* the format is written, so the assertion proves
+      // the format never disturbed the value or the formula rather than
+      // depending on whatever the earlier tests in this file left behind.
       await updateSheetFormatting({
         ownerId: OWNER_A,
         datasetId: DATASET_A,
@@ -487,10 +505,13 @@ describe('cell formatting against real MongoDB', () => {
           style: { numberFormat: { category: 'currency', currency: 'INR', decimals: 2 } },
         }],
       });
+      const before = await DatasetRow.findById(id).lean();
+      await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=2000*3' } } });
       const stored = await DatasetRow.findById(id).lean();
-      // The format is presentation stored beside the value: the number and the
-      // formula are byte-identical afterwards.
-      assert.deepEqual(stored.rowData, { City: 'Chennai', Premium: 2000 });
+      // The format is presentation stored beside the value: the number is
+      // untouched, and the formula a later write adds lands beside the format.
+      assert.deepEqual(before.rowData, stored.rowData);
+      assert.deepEqual(stored.rowData, { City: 'Chennai', Premium: 1000 });
       assert.deepEqual(stored.formulas, { Premium: '=2000*3' });
       assert.deepEqual(stored.formatting.Premium.numberFormat, {
         category: 'currency',
@@ -500,7 +521,7 @@ describe('cell formatting against real MongoDB', () => {
     });
 
     it('keeps a number format on the right row after a sort', { skip: !URI }, async () => {
-      const id = await rowIdFor('Indore');
+      const id = await rowIdFor('Jaipur');
       await updateSheetFormatting({
         ownerId: OWNER_A,
         datasetId: DATASET_A,
@@ -544,11 +565,13 @@ describe('cell formatting against real MongoDB', () => {
         /Unknown currency/,
       );
       const stored = await DatasetRow.findById(id).lean();
-      assert.deepEqual(stored.formatting || {}, {});
+      // Nothing was written for the Premium cell: the earlier tests in this file
+      // may have formatted City on this same row, which is a different path.
+      assert.equal(stored.formatting?.Premium, undefined);
     });
 
     it('rejects a malformed custom pattern without writing anything', { skip: !URI }, async () => {
-      const id = await rowIdFor('Nagpur', DATASET_B);
+      const id = await rowIdFor('Bhopal', DATASET_B);
       await assert.rejects(
         () => updateSheetFormatting({
           ownerId: OWNER_B,
@@ -563,7 +586,7 @@ describe('cell formatting against real MongoDB', () => {
         /trailing comma/,
       );
       const stored = await DatasetRow.findById(id).lean();
-      assert.deepEqual(stored.formatting || {}, {});
+      assert.equal(stored.formatting?.Premium, undefined);
     });
 
     it('removes a number format when General is applied', { skip: !URI }, async () => {

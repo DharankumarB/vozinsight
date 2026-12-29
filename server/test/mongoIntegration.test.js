@@ -27,8 +27,24 @@ import { deleteDataset } from '../src/services/dataset.service.js';
  * does not pretend to have verified anything; when `CI=true` and the variable is
  * still absent it fails, so a misconfigured pipeline cannot silently go green.
  */
-const URI = process.env.MONGODB_TEST_URI;
 const REQUIRED = process.env.CI === 'true';
+
+/**
+ * A database of this suite's own.
+ *
+ * `node --test` runs test *files* in parallel, so two MongoDB suites sharing one
+ * database would interleave their `dropDatabase()` calls: one suite seeds and the
+ * other wipes the rows underneath it. Each suite therefore connects to its own
+ * database, and `MONGODB_TEST_URI` still supplies the server.
+ */
+function databaseUri() {
+  const base = process.env.MONGODB_TEST_URI;
+  if (!base) return '';
+  const url = new URL(base);
+  url.pathname = '/vozinsight_mongo_integration';
+  return url.toString();
+}
+const URI = databaseUri();
 
 const OWNER_A = new mongoose.Types.ObjectId();
 const OWNER_B = new mongoose.Types.ObjectId();
