@@ -62,7 +62,7 @@ Indian grouping is the product's default, because that is what the audience writ
   currency: 'INR',           // currency | accounting only
   decimals: 2,               // 0–15
   grouping: 'indian',        // indian | western | none
-  locale: 'en-IN',           // one of 16 tags; en-IN is the default
+  locale: 'en-IN',           // one of 15 tags; en-IN is the default
   pattern: '#,##0.00',       // custom, and the date/time/scientific/fraction presets
   negative: 'minus',         // minus | paren | red | redparen
   zero: 'zero',              // zero | dash | blank
@@ -329,9 +329,9 @@ the fallback, so neither the production limit nor the parsing can drift silently
 
 ## 9. Security review
 
-- **Closed vocabulary** — every property is validated against a list: ten categories, three grouping modes, four negative styles, three zero styles, two symbol positions, 32 currency codes, 16 locale tags. An unknown value is rejected with a named reason.
+- **Closed vocabulary** — every property is validated against a list: ten categories, three grouping modes, four negative styles, three zero styles, two symbol positions, 31 currency codes, 15 locale tags. An unknown value is rejected with a named reason.
 - **Strict schemas** — `numberFormatSchema` is `.strict()`, so an unrecognised key is refused at the controller. `parseNumberFormat` independently rejects unknown properties, so the service is safe even if a future caller bypasses the controller.
-- **Bounded input** — decimals 0–15, fraction denominators at most three digits, custom patterns at most 120 characters and four sections, locale tags at most 32 characters.
+- **Bounded input** — decimals 0–15, fraction denominators at most three digits, custom patterns at most 200 characters and four sections. A locale is checked for membership in the closed list rather than by length, so a tag is either one of the fifteen or it is rejected.
 - **Ownership** — the write path is `updateSheetFormatting`, which resolves the sheet through `getSheet` requiring `{ _id, datasetId, ownerId }`. A user cannot format another user's worksheet.
 - **Origin** — the route carries `requireAllowedOrigin`, like every other write route.
 - **Stored values** — `sanitizeStoredNumberFormat` drops a stored format that no longer validates instead of rendering it, so a hand-edited document cannot put an unreadable format on screen or into a file. `sanitizeStoredStyle` runs it before a style is mapped to a workbook, so an invalid format never reaches an XLSX file.
