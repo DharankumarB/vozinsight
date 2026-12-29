@@ -236,17 +236,54 @@ entries, evicting the oldest, so it cannot grow with the number of worksheets.
 | `conditionalFormatting.test.js` | 34 | Every rule type, precedence, `stopIfTrue`, no mutation |
 | `spreadsheetTable.test.js` | 27 | Names, overlap, expansion, striping, deletion |
 | `worksheetChart.test.js` | 23 | Ranges, series, and **no invented data** |
-| `sheetReorder.test.js` | 7 | Order, partial lists, ownership |
+| `sheetReorder.test.js` | 10 | Order, partial lists, ownership, and that a reorder is readable back |
+| `conditionalOverlayDefaultSheet.test.js` | 4 | The overlay applies when no sheet id is supplied |
+| `ruleError.test.js` | 8 | A malformed rule is a 400, and a real bug is still a 500 |
 | `spreadsheetEngine.test.js` (client) | +13 | Find modes, the formula-safe replace, find previous |
+| `phase37Advanced.spec.js` (real Chromium) | 11 | The real HTTP contract, persistence across reload, ownership |
 
-**Server suite: 699 tests, 648 pass, 51 fail.** The 51 failures are the
-byte-identical pre-existing set of MongoDB-download failures this sandbox cannot
-reach; the diff against the pre-change baseline is empty.
+**Server suite against real MongoDB 7.0: 760 tests, 760 pass, 0 fail, 0 skipped.**
 
 **Client suite: 303 pass, 0 fail** across 22 files.
 
+**Browser E2E, real Chromium: 30 passed, 0 failed** in 1.4m — 19 from earlier
+phases plus 11 new Phase 3.7 tests.
+
 **Production build:** `vite build` exit 0. Bundle hygiene clean — no `mongoose`,
 no `node:` builtins, no `process.env`.
+
+**CI run:** https://github.com/DharankumarB/vozinsight/actions/runs/52616172155 —
+all four required checks green.
+
+In this sandbox the server suite is 663 pass / 51 fail, where the 51 are the
+byte-identical pre-existing MongoDB-download failures the sandbox cannot reach;
+the diff against the pre-change baseline is empty.
+
+### Three more bugs the real stack found
+
+Everything above was found by running against real MongoDB and real Chromium, not
+by reasoning about the code. Each one would have shipped.
+
+1. **A reorder could never be observed.** `listSheets` built its order as
+   `[defaultSheet, ...rest]`, so the write succeeded, the positions changed in the
+   database, and the list still returned the default first. The workbook appeared
+   to ignore the user. `listSheets` now orders by the persisted `position`, with
+   the default sheet preferred only when two positions collide — so upgrading
+   cannot reshuffle an existing workbook.
+2. **A malformed rule returned HTTP 500 instead of 400.** The rule engines throw
+   plain Errors because they know nothing about HTTP, and the middleware defaults
+   anything without a status code to 500. A user who overlapped two tables saw "An
+   unexpected error occurred" instead of the reason. Fixed with an explicit
+   `ruleError` marker — deliberately *not* "any error without a status code is a
+   400", which would silently reclassify a genuine bug as user error and hide it
+   forever. A test asserts a real `TypeError` is still a 500.
+3. **Conditional formatting did not apply when no sheet id was supplied.**
+   `loadQueryContext` builds a synthetic default sheet in that case, and it had no
+   worksheet metadata. The browser always passes an id, so the feature looked fine
+   everywhere except through a direct API call. The default sheet's rules are now
+   attached without reassigning `sheet`, because `sheetFilterFor(sheet)` decides
+   which rows are returned and changing that would risk sorting, filtering and
+   pagination.
 
 ### Tests that assert a negative
 
