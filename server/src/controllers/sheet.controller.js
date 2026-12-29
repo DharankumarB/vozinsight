@@ -10,6 +10,8 @@ import {
 import {
   createSheet,
   deleteSheet,
+  getSheetValidations,
+  updateSheetValidations,
   duplicateSheet,
   listSheets,
   renameSheet,
@@ -102,6 +104,33 @@ const numberFormatSchema = z.object({
   locale: z.string().max(32).optional(),
   pattern: z.string().max(120).optional(),
 }).partial().strict();
+
+/**
+ * Payload schema for the data validation endpoints.
+ *
+ * The bounds here are deliberately coarse. The service sanitises each rule —
+ * ranges, operators, list size, message length — and rejects anything the schema
+ * let through, so a malformed rule can never be stored. What the schema adds is a
+ * cheap first line of defence against a payload large enough to matter.
+ */
+export const validationsSchema = z.object({
+  rules: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    type: z.enum(['any', 'whole', 'decimal', 'date', 'textLength', 'list']),
+    operator: z.enum(['greaterThan', 'lessThan', 'equalTo', 'notEqualTo', 'between', 'notBetween']).optional(),
+    value1: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    value2: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    listValues: z.array(z.union([z.string().max(200), z.number().finite()])).max(255).optional(),
+    allowBlank: z.boolean().optional(),
+    inputMessage: z.string().max(225).optional(),
+    errorMessage: z.string().max(225).optional(),
+    errorStyle: z.enum(['stop', 'warning', 'information']).optional(),
+  }).passthrough()).max(200),
+});
 
 export const formattingSchema = z.object({
   updates: z.array(z.object({
@@ -324,6 +353,27 @@ export async function updateDatasetSheetMerges(request, response) {
     sheetId: request.params.sheetId,
     ranges: parsed.data.ranges,
     confirm: Boolean(parsed.data.confirm),
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetValidations(request, response) {
+  const result = await getSheetValidations({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetValidations(request, response) {
+  const parsed = validationsSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetValidations({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    rules: parsed.data.rules,
   });
   response.json({ success: true, ...result });
 }

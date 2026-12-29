@@ -10,6 +10,11 @@ import {
   sameMergeRange,
 } from './cellMerge.js';
 import { normalizeColumnType } from './filterEngine.js';
+import {
+  evaluateValidationRule,
+  sanitizeValidationRules,
+  validateCellWrites,
+} from './dataValidation.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
 const MAX_SHEET_NAME = 31;
@@ -405,6 +410,70 @@ export async function updateSheetMerges({ ownerId, datasetId, sheetId, ranges = 
   return { sheet: sheetPublicView(updated), affected };
 }
 
+/**
+ * Replaces the worksheet's data validation rules.
+ *
+ * The whole list is sent rather than a single rule, which keeps the write atomic
+ * and makes delete trivial: a rule absent from the list is removed. Every rule is
+ * sanitised before it is stored, so an invalid rule can never reach the database
+ * and a later write cannot fail because of a rule that was accepted earlier.
+ *
+ * @returns {Promise<{rules: object[], existingViolations: object[]}>}
+ */
+export async function updateSheetValidations({ ownerId, datasetId, sheetId, rules = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const columns = sheet.columns || [];
+  const clean = sanitizeValidationRules(rules, columns);
+
+  // Adding a rule must not corrupt data that is already stored, and it must not
+  // silently ignore it either. Report how many existing values break a newly
+  // added rule so the caller can surface it, instead of pretending the rule
+  // retroactively applies to values written before it existed.
+  const existingIds = new Set((sheet.dataValidations || []).map((rule) => rule?.id));
+  const added = clean.filter((rule) => !existingIds.has(rule.id));
+  const existingViolations = [];
+  if (added.length > 0) {
+    const rowIndexes = [...new Set(added.flatMap((rule) => {
+      const indexes = [];
+      for (let index = rule.startRow; index <= rule.endRow; index += 1) indexes.push(index);
+      return indexes;
+    }))].slice(0, 5000);
+    const documents = await DatasetRow.find({
+      datasetId: sheet.datasetId,
+      rowIndex: { $in: rowIndexes },
+      ...sheetFilterFor(sheet),
+    })
+      .select('rowIndex rowData')
+      .lean();
+    for (const rule of added) {
+      let count = 0;
+      const samples = [];
+      for (const document of documents) {
+        if (document.rowIndex < rule.startRow || document.rowIndex > rule.endRow) continue;
+        const result = evaluateValidationRule(rule, document.rowData ? document.rowData[rule.startColumn] : null);
+        if (result.valid) continue;
+        count += 1;
+        if (samples.length < 5) samples.push({ rowIndex: document.rowIndex, value: document.rowData[rule.startColumn] });
+      }
+      if (count > 0) existingViolations.push({ ruleId: rule.id, count, samples });
+    }
+  }
+
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { dataValidations: clean } },
+  );
+  return { rules: clean, existingViolations };
+}
+
+/**
+ * Reads the worksheet's data validation rules.
+ */
+export async function getSheetValidations({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { rules: sanitizeValidationRules(sheet.dataValidations || [], sheet.columns || []) };
+}
+
 export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = [] }) {
   if (!Array.isArray(updates) || updates.length === 0) throw requestError('No cell updates were provided.');
   if (updates.length > MAX_CELL_UPDATES) throw requestError(`At most ${MAX_CELL_UPDATES} cells can be updated at once.`);
@@ -423,7 +492,63 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
   const columnTypes = await loadColumnTypes(sheet);
   const operations = [];
   const rejected = [];
+
+  // Data validation is enforced here, on the server, and not only in the client.
+  // A request that skips the UI is rejected exactly as one that used it. The
+  // gate runs before any write is built, so a violating cell cannot be partially
+  // applied: `validateCellWrites` returns only the writes that passed.
+  let rules = [];
+  try {
+    rules = sanitizeValidationRules(sheet.dataValidations || [], sheet.columns || []);
+  } catch (error) {
+    // A stored rule that no longer validates is a data-integrity problem, not a
+    // user error. Report it rather than silently validating against nothing.
+    throw requestError(`This worksheet has an invalid validation rule: ${error.message}`);
+  }
+
+  const pending = [];
   for (const update of updates) {
+    if (!mongoose.isValidObjectId(update?.rowId) || !byId.has(String(update.rowId))) {
+      rejected.push({ rowId: update?.rowId || null, reason: 'Row not found in this sheet.' });
+      continue;
+    }
+    if (!allowed.has(update.column)) {
+      rejected.push({ rowId: update.rowId, column: update.column, reason: 'Column is not part of this sheet.' });
+      continue;
+    }
+    pending.push({
+      update,
+      rowIndex: byId.get(String(update.rowId)).rowIndex,
+    });
+  }
+
+  const gate = validateCellWrites({
+    rules,
+    columns: sheet.columns || [],
+    writes: pending.map((entry) => ({
+      column: entry.update.column,
+      rowIndex: entry.rowIndex,
+      value: entry.update.value,
+    })),
+  });
+  const allowedRowIndexes = new Set(gate.accepted.map((write) => `${write.column}:${write.rowIndex}`));
+
+  for (const entry of pending) {
+    const { update, rowIndex } = entry;
+    if (!allowedRowIndexes.has(`${update.column}:${rowIndex}`)) {
+      const violation = gate.violations.find(
+        (item) => item.column === update.column && item.rowIndex === rowIndex,
+      );
+      rejected.push({
+        rowId: update.rowId,
+        column: update.column,
+        reason: violation ? violation.message : 'The value does not meet the validation rule.',
+        code: 'VALIDATION_FAILED',
+        ruleId: violation ? violation.ruleId : null,
+      });
+      continue;
+    }
+    const targetRow = byId.get(String(update.rowId));
     if (!mongoose.isValidObjectId(update?.rowId) || !byId.has(String(update.rowId))) {
       rejected.push({ rowId: update?.rowId || null, reason: 'Row not found in this sheet.' });
       continue;
@@ -435,7 +560,6 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     // A formula is stored separately from the raw value, so the uploaded value
     // is never overwritten by a calculated result. Clearing the formula removes
     // it from the map instead of leaving a bare "=" behind.
-    const targetRow = byId.get(String(update.rowId));
     let rawFormula = typeof update.formula === 'string' ? update.formula.trim() : '';
     if (rawFormula.length > MAX_FORMULA_LENGTH) {
       rejected.push({ rowId: update.rowId, column: update.column, reason: `Formula is too long (max ${MAX_FORMULA_LENGTH} characters).` });
