@@ -670,9 +670,14 @@ describe('cell formatting against real MongoDB', () => {
         updates: [{ rowId: id, column: 'Premium', style: { numberFormat } }],
       });
       const context = await contextFor();
+      // A filter spec is JSON, not a human-readable expression: the query layer
+      // parses it, so the test has to hand it the shape the layer accepts.
       const filtered = await queryDatasetRowsPage({
         context,
-        spec: spec('Premium > 1000', context.columnTypes),
+        spec: spec(JSON.stringify({
+          logic: 'and',
+          conditions: [{ column: 'Premium', operator: 'greaterThan', value: 1000 }],
+        }), context.columnTypes),
         sort: [],
         page: 1,
         limit: 200,
