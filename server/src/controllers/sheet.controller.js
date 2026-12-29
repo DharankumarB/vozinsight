@@ -11,6 +11,7 @@ import {
   createSheet,
   deleteSheet,
   getSheetCharts,
+  reorderSheets,
   getSheetConditionalFormatting,
   getSheetTables,
   getSheetValidations,
@@ -140,6 +141,16 @@ const numberFormatSchema = z.object({
  * columns are inside the chart's own range, and that a series is not its own
  * category. The schema only bounds the payload.
  */
+/**
+ * Payload schema for the worksheet reorder endpoint.
+ *
+ * The service checks that the list is exactly the sheets that exist. The schema
+ * only bounds its size and shape.
+ */
+export const reorderSheetsSchema = z.object({
+  sheetIds: z.array(z.string().trim().min(1).max(50)).min(1).max(200),
+});
+
 export const chartsSchema = z.object({
   charts: z.array(z.object({
     id: z.string().trim().min(1).max(64),
@@ -389,6 +400,17 @@ export async function duplicateDatasetSheet(request, response) {
     sheetId: request.params.sheetId,
   });
   response.status(201).json({ success: true, sheet });
+}
+
+export async function reorderDatasetSheets(request, response) {
+  const parsed = reorderSheetsSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await reorderSheets({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetIds: parsed.data.sheetIds,
+  });
+  response.json({ success: true, ...result });
 }
 
 export async function deleteDatasetSheet(request, response) {

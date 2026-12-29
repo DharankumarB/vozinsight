@@ -13,6 +13,7 @@ export function installFakeModels(dataset, rows, sheets = []) {
   const originalCount = DatasetRow.countDocuments;
   const originalExists = DatasetRow.exists;
   const originalSheetFindOne = DatasetSheet.findOne;
+  const originalSheetFind = DatasetSheet.find;
   const originalSheetUpdateOne = DatasetSheet.updateOne;
 
   Dataset.findOne = (filter = {}) => {
@@ -146,6 +147,40 @@ export function installFakeModels(dataset, rows, sheets = []) {
     return { modifiedCount: 1, matchedCount: 1 };
   };
 
+  // Worksheet lists: the service sorts by position and reads them back after a
+  // write, so a fake that only answered findOne would hang on a buffer timeout.
+  DatasetSheet.find = (filter = {}) => {
+    let documents = sheets.filter((sheet) => {
+      if (filter.datasetId && String(sheet.datasetId) !== String(filter.datasetId)) return false;
+      if (filter.ownerId && String(sheet.ownerId) !== String(filter.ownerId)) return false;
+      if (filter._id && String(sheet._id) !== String(filter._id)) return false;
+      return true;
+    });
+    const chain = {
+      select() { return chain; },
+      sort(spec = {}) {
+        const keys = Object.entries(spec);
+        documents = [...documents].sort((left, right) => {
+          for (const [key, direction] of keys) {
+            const a = left[key];
+            const b = right[key];
+            if (a === b) continue;
+            if (a === undefined) return 1;
+            if (b === undefined) return -1;
+            const comparison = a < b ? -1 : 1;
+            return direction === -1 ? -comparison : comparison;
+          }
+          return 0;
+        });
+        return chain;
+      },
+      limit(value) { documents = documents.slice(0, value); return chain; },
+      lean() { return Promise.resolve(documents); },
+      then(resolve, reject) { Promise.resolve(documents).then(resolve, reject); },
+    };
+    return chain;
+  };
+
   DatasetSheet.updateOne = async (filter = {}, update = {}) => {
     const sheet = sheets.find((candidate) => {
       if (filter._id && String(candidate._id) !== String(filter._id)) return false;
@@ -168,6 +203,7 @@ export function installFakeModels(dataset, rows, sheets = []) {
     DatasetRow.countDocuments = originalCount;
     DatasetRow.exists = originalExists;
     DatasetSheet.findOne = originalSheetFindOne;
+    DatasetSheet.find = originalSheetFind;
     DatasetRow.bulkWrite = originalBulkWrite;
     DatasetRow.updateOne = originalUpdateOne;
     DatasetSheet.updateOne = originalSheetUpdateOne;

@@ -298,6 +298,65 @@ export async function duplicateSheet({ ownerId, datasetId, sheetId }) {
   return sheetPublicView({ ...target.toObject(), rowCount: copied });
 }
 
+/**
+ * Reorders the worksheets of a dataset.
+ *
+ * The whole ordered list is sent rather than a single move, for the same reason
+ * merges and validation rules are: the write is atomic, so a failed request
+ * cannot leave the workbook in a half-reordered state where two sheets claim the
+ * same position.
+ *
+ * The list must be exactly the sheets that exist — same ids, no more and no
+ * fewer. Sending a subset would silently drop the others from the workbook's
+ * ordering, and sending an unknown id would let a caller reorder sheets it does
+ * not own. Both are refused.
+ *
+ * @returns {Promise<{sheets: object[]}>}
+ */
+export async function reorderSheets({ ownerId, datasetId, sheetIds = [] }) {
+  const dataset = await loadOwnedDataset(ownerId, datasetId);
+  await ensureDefaultSheet({ ownerId, dataset });
+
+  if (!Array.isArray(sheetIds) || sheetIds.length === 0) {
+    throw requestError('Provide the worksheets in their new order.');
+  }
+
+  const existing = await DatasetSheet.find({ datasetId: dataset._id, ownerId })
+    .select('_id name position')
+    .lean();
+
+  const existingIds = new Set(existing.map((sheet) => String(sheet._id)));
+  const requested = sheetIds.map((id) => String(id));
+
+  if (new Set(requested).size !== requested.length) {
+    throw requestError('A worksheet appears more than once in the new order.');
+  }
+  if (requested.length !== existingIds.size) {
+    throw requestError('Provide every worksheet of this dataset, in order.');
+  }
+  for (const id of requested) {
+    if (!existingIds.has(id)) {
+      // Covers both an unknown id and an id belonging to another dataset.
+      throw requestError('The new order includes a worksheet that is not in this dataset.');
+    }
+  }
+
+  // One bulk write: either every position changes or none does.
+  await DatasetSheet.bulkWrite(
+    requested.map((id, index) => ({
+      updateOne: {
+        filter: { _id: id, datasetId: dataset._id, ownerId },
+        update: { $set: { position: index } },
+      },
+    })),
+  );
+
+  const updated = await DatasetSheet.find({ datasetId: dataset._id, ownerId })
+    .sort({ position: 1, _id: 1 })
+    .lean();
+  return { sheets: updated.map(sheetPublicView) };
+}
+
 export async function deleteSheet({ ownerId, datasetId, sheetId }) {
   const sheet = await getSheet({ ownerId, datasetId, sheetId });
   if (sheet.isDefault) throw requestError('The default sheet cannot be deleted.', 400);

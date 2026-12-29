@@ -31,6 +31,7 @@ import {
   updateDatasetSheetFormatting,
   getDatasetSheetConditionalFormatting,
   getDatasetSheetCharts,
+  reorderDatasetSheets,
   getDatasetSheetTables,
   getDatasetSheetValidations,
   updateDatasetSheetCharts,
@@ -162,6 +163,7 @@ router.get('/:datasetId/sheets/:sheetId/views/:viewId', requireAuth, getSheetFil
 router.patch('/:datasetId/sheets/:sheetId/views/:viewId', requireAllowedOrigin, requireAuth, updateSheetFilterView);
 router.patch('/:datasetId/sheets/:sheetId/views/:viewId/rename', requireAllowedOrigin, requireAuth, renameSheetFilterView);
 router.delete('/:datasetId/sheets/:sheetId/views/:viewId', requireAllowedOrigin, requireAuth, deleteSheetFilterView);
+router.patch('/:datasetId/sheets/order', requireAllowedOrigin, requireAuth, reorderDatasetSheets);
 router.post('/:datasetId/sheets', requireAllowedOrigin, requireAuth, createDatasetSheet);
 router.patch('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, renameDatasetSheet);
 router.post('/:datasetId/sheets/:sheetId/duplicate', requireAllowedOrigin, requireAuth, duplicateDatasetSheet);
