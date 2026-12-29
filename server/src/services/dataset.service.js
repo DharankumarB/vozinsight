@@ -13,6 +13,7 @@ import {
 } from '../utils/dataset.constants.js';
 import { profileStoredDataset } from './profiling.persistence.service.js';
 import { excelSerialToUtcDate } from '../utils/date.js';
+import { xlsxToNumberFormat } from './numberFormat.js';
 
 function requestError(message, statusCode = 400) {
   const error = new Error(message);
@@ -74,7 +75,7 @@ function uniqueColumns(header, width) {
   });
 }
 
-function normalizeRows(parsedRows) {
+function normalizeRows(parsedRows, parsedFormats = null) {
   if (!Array.isArray(parsedRows) || parsedRows.length === 0 || !Array.isArray(parsedRows[0])) {
     throw requestError('The file must include a header row.');
   }
@@ -111,7 +112,14 @@ function normalizeRows(parsedRows) {
     }
   }
   const header = parsedRows[headerRowIndex];
-  const dataRows = parsedRows.slice(headerRowIndex + 1).filter((row) => !isEmptyRow(row));
+  // The surviving row indexes are tracked rather than the rows themselves, so a
+  // parallel number-format matrix can be cut along exactly the same lines. A
+  // header row and a blank row are dropped from both together, which is what
+  // keeps a format attached to the row it was read from.
+  const dataRowIndexes = parsedRows
+    .map((_row, index) => index)
+    .filter((index) => index > headerRowIndex && !isEmptyRow(parsedRows[index]));
+  const dataRows = dataRowIndexes.map((index) => parsedRows[index]);
   const width = dataRows.reduce((current, row) => Math.max(current, row.length), header.length);
   const columns = uniqueColumns(header, width);
   if (columns.length > MAX_CSV_COLUMNS) {
@@ -123,7 +131,28 @@ function normalizeRows(parsedRows) {
     { length: columns.length },
     (_, index) => row[index] === undefined || row[index] === null ? '' : row[index],
   ));
-  return { columns, rows };
+  // `null` means the source carries no formatting at all — a CSV, or a workbook
+  // whose every cell is General. It is not the same as a matrix of nulls, and
+  // the difference is what lets `createDataset` skip the work entirely.
+  let formats = Array.isArray(parsedFormats)
+    ? dataRowIndexes.map((index) => {
+      const line = parsedFormats[index];
+      return Array.from(
+        { length: columns.length },
+        (_, columnIndex) => {
+          const entry = line ? line[columnIndex] : null;
+          return entry && typeof entry === 'object' ? entry : null;
+        },
+      );
+    })
+    : null;
+  // A workbook whose every cell is General carries no formatting, and saying so
+  // with a matrix of nulls would make `createDataset` walk every cell for
+  // nothing. Collapse it to `null`, which is the documented "no styling" value.
+  if (formats && !formats.some((line) => line.some((entry) => entry !== null))) {
+    formats = null;
+  }
+  return { columns, rows, formats };
 }
 
 export function parseCsvFile(file) {
@@ -239,27 +268,36 @@ export async function parseDatasetFile(file, requestedWorksheet) {
         throw requestError(`Files may contain at most ${MAX_CSV_COLUMNS} columns.`, 413);
       }
     }
-    const parsedRows = range ? Array.from(
-      { length: range.e.r - range.s.r + 1 },
-      (_, rowOffset) => Array.from(
-        { length: range.e.c - range.s.c + 1 },
-        (_unused, columnOffset) => {
-          const address = XLSX.utils.encode_cell({
-            r: range.s.r + rowOffset,
-            c: range.s.c + columnOffset,
-          });
-          const cell = sheet[address];
-          if (cell?.t === 'n'
-            && typeof cell.v === 'number'
-            && typeof cell.z === 'string'
-            && /(?:d|m|y)(?:-|\/|\\|\\.)|\b\d{1,2}:\d{2}\b/i.test(cell.z)) {
-            return excelSerialToUtcDate(cell.v, date1904) || (cell?.v ?? '');
-          }
-          return cell?.v ?? (cell?.f ? `=${cell.f}` : '');
-        },
-      ),
-    ) : [];
-    return normalizeRows(parsedRows);
+    // SheetJS exposes the number format as `cell.z` and the raw value as
+    // `cell.v`. Both are read from the same cell in one pass, so a format can
+    // never be paired with a different row's value.
+    const parsedRows = [];
+    const parsedFormats = [];
+    const rowCount = range ? range.e.r - range.s.r + 1 : 0;
+    const columnCount = range ? range.e.c - range.s.c + 1 : 0;
+    for (let rowOffset = 0; rowOffset < rowCount; rowOffset += 1) {
+      const values = [];
+      const formats = [];
+      for (let columnOffset = 0; columnOffset < columnCount; columnOffset += 1) {
+        const address = XLSX.utils.encode_cell({
+          r: range.s.r + rowOffset,
+          c: range.s.c + columnOffset,
+        });
+        const cell = sheet[address];
+        if (cell?.t === 'n'
+          && typeof cell.v === 'number'
+          && typeof cell.z === 'string'
+          && /(?:d|m|y)(?:-|\/|\\|\\.)|\b\d{1,2}:\d{2}\b/i.test(cell.z)) {
+          values.push(excelSerialToUtcDate(cell.v, date1904) || (cell?.v ?? ''));
+        } else {
+          values.push(cell?.v ?? (cell?.f ? `=${cell.f}` : ''));
+        }
+        formats.push(xlsxToNumberFormat(cell?.z));
+      }
+      parsedRows.push(values);
+      parsedFormats.push(formats);
+    }
+    return normalizeRows(parsedRows, parsedFormats);
   }
   const worksheet = workbook.getWorksheet(worksheetName);
   if (!worksheet) throw requestError(`Worksheet "${worksheetName}" could not be read.`);
@@ -270,13 +308,22 @@ export async function parseDatasetFile(file, requestedWorksheet) {
     throw requestError(`Files may contain at most ${MAX_CSV_COLUMNS} columns.`, 413);
   }
   const parsedRows = [];
+  const parsedFormats = [];
   const date1904 = workbook.properties?.date1904 === true;
   worksheet.eachRow({ includeEmpty: false }, (row) => {
     const values = [];
-    for (let column = 1; column <= worksheet.columnCount; column += 1) values.push(excelCellValue(row.getCell(column), date1904));
+    const formats = [];
+    // ExcelJS exposes the number format as `cell.numFmt`. It is read beside the
+    // value from the same cell object, so the pair can never drift apart.
+    for (let column = 1; column <= worksheet.columnCount; column += 1) {
+      const cell = row.getCell(column);
+      values.push(excelCellValue(cell, date1904));
+      formats.push(xlsxToNumberFormat(cell.numFmt));
+    }
     parsedRows.push(values);
+    parsedFormats.push(formats);
   });
-  return normalizeRows(parsedRows);
+  return normalizeRows(parsedRows, parsedFormats);
 }
 
 function safeOriginalFileName(originalName) {
@@ -306,8 +353,31 @@ function toDatasetSummary(dataset) {
   };
 }
 
+/**
+ * Builds a row's `formatting` map from a captured number-format line.
+ *
+ * Only cells that actually carry a format are written, so a workbook whose
+ * every cell is General stores nothing at all. The returned object is keyed by
+ * column name — the same key the grid, the style patcher and the XLSX writer
+ * all use — so an imported format behaves exactly like one applied by hand.
+ *
+ * @param {Array<object|null>|null} line one entry per column, or null
+ * @param {Array<string>} columns
+ * @returns {object|null} the formatting map, or null when the row has none
+ */
+function formattingFromMatrix(line, columns) {
+  if (!Array.isArray(line)) return null;
+  const formatting = {};
+  for (let index = 0; index < columns.length; index += 1) {
+    const numberFormat = line[index];
+    if (!numberFormat || typeof numberFormat !== 'object') continue;
+    formatting[columns[index]] = { numberFormat };
+  }
+  return Object.keys(formatting).length > 0 ? formatting : null;
+}
+
 export async function createDataset({ ownerId, requestedName, file, worksheet }) {
-  const { columns, rows } = await parseDatasetFile(file, worksheet);
+  const { columns, rows, formats } = await parseDatasetFile(file, worksheet);
   const originalFileName = safeOriginalFileName(file.originalname);
   const defaultName = path.parse(originalFileName).name.trim();
   const name = (requestedName || defaultName).trim();
@@ -327,11 +397,21 @@ export async function createDataset({ ownerId, requestedName, file, worksheet })
   let profile;
   try {
     for (let start = 0; start < rows.length; start += CSV_INSERT_BATCH_SIZE) {
-      const batch = rows.slice(start, start + CSV_INSERT_BATCH_SIZE).map((values, offset) => ({
-        datasetId: dataset._id,
-        rowIndex: start + offset,
-        rowData: Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]])),
-      }));
+      const batch = rows.slice(start, start + CSV_INSERT_BATCH_SIZE).map((values, offset) => {
+        const rowIndex = start + offset;
+        const document = {
+          datasetId: dataset._id,
+          rowIndex,
+          rowData: Object.fromEntries(columns.map((column, columnIndex) => [column, values[columnIndex]])),
+        };
+        // A workbook's number formats arrive as presentation beside the value.
+        // They are written to `formatting` — never into `rowData` — so an
+        // imported ₹1,23,456.78 is stored as the number 1234567.89 and drawn
+        // with its format, exactly as a locally formatted cell is.
+        const formatting = formattingFromMatrix(formats?.[rowIndex], columns);
+        if (formatting) document.formatting = formatting;
+        return document;
+      });
       await DatasetRow.insertMany(batch, { ordered: true });
     }
     profile = await profileStoredDataset({ datasetId: dataset._id, dataset });

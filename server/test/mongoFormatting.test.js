@@ -6,7 +6,7 @@ import DatasetRow from '../src/models/DatasetRow.js';
 import DatasetSheet from '../src/models/DatasetSheet.js';
 import { loadQueryContext, queryDatasetRowsPage } from '../src/services/datasetQuery.service.js';
 import { parseFilterSpec, validateFilterSpecForDataset } from '../src/services/filterEngine.js';
-import { updateSheetFormatting } from '../src/services/sheet.service.js';
+import { updateSheetCells, updateSheetFormatting } from '../src/services/sheet.service.js';
 
 /**
  * Real-MongoDB formatting suite.
@@ -613,6 +613,153 @@ describe('cell formatting against real MongoDB', () => {
       );
       const stored = await DatasetRow.findById(id).lean();
       assert.deepEqual(stored.formatting || {}, {});
+    });
+
+    it('keeps a number format when the cell value is edited', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat F', 500);
+      const numberFormat = { category: 'currency', currency: 'INR', decimals: 2, grouping: 'indian' };
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat } }],
+      });
+      // A value edit writes `rowData` only. It must not take the format with it.
+      await updateSheetCells({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', value: 750.25 }],
+      });
+      const stored = await DatasetRow.findById(id).lean();
+      assert.equal(stored.rowData.Premium, 750.25);
+      assert.deepEqual(stored.formatting.Premium.numberFormat, numberFormat);
+    });
+
+    it('leaves another cell of the same row untouched when one is formatted', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat G', 100);
+      const numberFormat = { category: 'percentage', decimals: 1 };
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat } }],
+      });
+      // Formatting a *different* column of the same row must not disturb the
+      // first: each changed cell is its own field path, not the whole map.
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'City', style: { bold: true } }],
+      });
+      const stored = await DatasetRow.findById(id).lean();
+      assert.deepEqual(stored.formatting.Premium.numberFormat, numberFormat);
+      assert.equal(stored.formatting.City.bold, true);
+      // The value is still a value.
+      assert.equal(stored.rowData.Premium, 100);
+    });
+
+    it('keeps a number format after a filter is applied and then cleared', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat H', 4321);
+      const numberFormat = { category: 'currency', currency: 'USD', decimals: 2 };
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat } }],
+      });
+      const context = await contextFor();
+      // A filter spec is JSON, not a human-readable expression: the query layer
+      // parses it, so the test has to hand it the shape the layer accepts.
+      const filtered = await queryDatasetRowsPage({
+        context,
+        spec: spec(JSON.stringify({
+          logic: 'and',
+          conditions: [{ column: 'Premium', operator: 'greaterThan', value: 1000 }],
+        }), context.columnTypes),
+        sort: [],
+        page: 1,
+        limit: 200,
+      });
+      const inFiltered = filtered.rows.find((row) => row.rowData.City === 'NumberFormat H');
+      assert.ok(inFiltered, 'the formatted row matches the filter');
+      assert.deepEqual(inFiltered.formatting.Premium.numberFormat, numberFormat);
+
+      // Clearing the filter is a different query over the same documents. The
+      // format must still be there, on the same row.
+      const cleared = await queryDatasetRowsPage({
+        context,
+        spec: spec('', context.columnTypes),
+        sort: [],
+        page: 1,
+        limit: 200,
+      });
+      const afterClear = cleared.rows.find((row) => row.rowData.City === 'NumberFormat H');
+      assert.ok(afterClear, 'the formatted row is present with no filter');
+      assert.deepEqual(afterClear.formatting.Premium.numberFormat, numberFormat);
+    });
+
+    it('keeps a number format across a fresh read of the same document', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat I', 88.5);
+      const numberFormat = { category: 'custom', pattern: '#,##0.00' };
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat } }],
+      });
+      // Two independent reads. A format that survived only in one code path
+      // would fail here.
+      const first = await DatasetRow.findById(id).lean();
+      const second = await DatasetRow.findById(id).lean();
+      assert.deepEqual(first.formatting.Premium.numberFormat, numberFormat);
+      assert.deepEqual(second.formatting.Premium.numberFormat, numberFormat);
+      assert.equal(first.rowData.Premium, 88.5);
+    });
+
+    it('keeps a number format when the dataset is reopened through a new query context', { skip: !URI }, async () => {
+      const id = await ownRow('NumberFormat J', 3141.59);
+      const numberFormat = { category: 'scientific', pattern: '0.00E+00' };
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{ rowId: id, column: 'Premium', style: { numberFormat } }],
+      });
+      // A new context is what a page reload or a dataset switch builds.
+      const reopened = await contextFor();
+      const page = await queryDatasetRowsPage({
+        context: reopened,
+        spec: spec('', reopened.columnTypes),
+        sort: [{ column: 'Premium', direction: 'asc' }],
+        page: 1,
+        limit: 200,
+      });
+      const row = page.rows.find((entry) => entry.rowData.City === 'NumberFormat J');
+      assert.ok(row, 'the reopened dataset contains the formatted row');
+      assert.deepEqual(row.formatting.Premium.numberFormat, numberFormat);
+    });
+
+    it('gives a row added after formatting its own clean formatting map', { skip: !URI }, async () => {
+      const existing = await ownRow('NumberFormat K', 10);
+      await updateSheetFormatting({
+        ownerId: OWNER_A,
+        datasetId: DATASET_A,
+        sheetId: SHEET_A,
+        updates: [{
+          rowId: existing,
+          column: 'Premium',
+          style: { numberFormat: { category: 'currency', currency: 'INR', decimals: 2 } },
+        }],
+      });
+      // A new row must not inherit the formatting of the row it was added near.
+      const added = await ownRow('NumberFormat L', 20);
+      const stored = await DatasetRow.findById(added).lean();
+      assert.deepEqual(stored.formatting || {}, {});
+      // And the original row is unchanged by the insert.
+      const original = await DatasetRow.findById(existing).lean();
+      assert.equal(original.formatting.Premium.numberFormat.category, 'currency');
     });
 
     it('removes a number format when General is applied', { skip: !URI }, async () => {
