@@ -305,4 +305,122 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
     const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === 0);
     expect(document.formatting?.[AMOUNT_COLUMN]?.numberFormat, 'the stored format must be gone').toBeUndefined();
   });
+
+  /**
+   * Phase 3.5.1 — the negative-zero defect, end to end.
+   *
+   * `0.1 + 0.2 - 0.3` is not exactly zero in binary floating point; the residue
+   * is a tiny negative. Formatting it must draw zero, never `-0.00`. This is the
+   * shape of the bug a user actually hits: a column of derived values where one
+   * cell shows a minus sign in front of nothing.
+   *
+   * The residue is written into the cell through the grid's own edit path, so the
+   * value that reaches the renderer is the real double, not a literal typed in a
+   * test.
+   */
+  test('draws zero, never negative zero, for a floating-point residue', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    const residue = -(0.1 + 0.2 - 0.3);
+    // The value is a tiny negative, not zero: if it were exactly zero this test
+    // would prove nothing about the sign.
+    expect(residue).toBeLessThan(0);
+    expect(Math.abs(residue)).toBeLessThan(1e-15);
+
+    const { columnIndex, rowNumber } = await selectFirstCellInColumn(page, AMOUNT_COLUMN);
+    const cell = cellAtRow(page, rowNumber, columnIndex);
+
+    // Write the residue into the cell. Tab commits without moving the selection
+    // down a row (Enter does), so the cell under test stays selected.
+    await cell.dblclick();
+    const editor = page.locator('input.sheet-cell-input').first();
+    await editor.fill(String(residue));
+    await editor.press('Tab');
+
+    // The write goes over HTTP and the grid re-reads, so wait for the drawn value
+    // to settle before asserting on it.
+    await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toContain('e-');
+
+    // The grid must draw it as a plain number first: the raw value is what is
+    // stored, and the format is what changes the drawing.
+    // Now apply a 2-decimal number format through the real ribbon. The drawn
+    // digits are all zero, so the drawn string must be `0.00` and nothing else.
+    const panel = page.getByRole('tabpanel');
+    const applied = await captureFormattingPatch(page, fixture, async () => {
+      await selectFirstCellInColumn(page, AMOUNT_COLUMN);
+      await panel.getByRole('button', { name: 'Number Format', exact: true }).click();
+      await page.getByRole('option', { name: 'Number', exact: true }).click();
+    });
+    expect(applied.response.status(), 'the number format write must succeed').toBe(200);
+
+    const drawn = await textOfFirstCell(page, AMOUNT_COLUMN);
+    expect(drawn, 'a residue must never draw a minus sign in front of zeros').toBe('0.00');
+    expect(drawn).not.toMatch(/-/);
+    expect(drawn).not.toContain('NaN');
+
+    // The stored value is still the residue, untouched: formatting is
+    // presentation, and the data must not have been rounded into a zero.
+    const readBack = await page.request.get(rowsPath(fixture));
+    expect(readBack.status(), 'the rows must be readable').toBe(200);
+    const rows = await readBack.json();
+    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === rowNumber);
+    expect(document, 'the edited row must still exist').toBeTruthy();
+    expect(typeof document.rowData[AMOUNT_COLUMN]).toBe('number');
+    expect(Math.abs(document.rowData[AMOUNT_COLUMN])).toBeLessThan(1e-15);
+  });
+
+  /**
+   * Phase 3.5.1 — custom fractions, end to end.
+   *
+   * A user typing `# ?/?` in the custom-format dialog used to see `3 /` for 2.5:
+   * a wrong number with a stray slash. The dialog and the grid must now agree on
+   * a real fraction, and the stored value must be untouched.
+   */
+  test('draws a custom fraction pattern as a fraction and keeps the stored value', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    const { columnIndex, rowNumber } = await selectFirstCellInColumn(page, RATE_COLUMN);
+    const cell = cellAtRow(page, rowNumber, columnIndex);
+
+    // 2.5 is the value the phase's own example uses.
+    await cell.dblclick();
+    const editor = page.locator('input.sheet-cell-input').first();
+    await editor.fill('2.5');
+    await editor.press('Tab');
+    await expect.poll(() => textOfFirstCell(page, RATE_COLUMN), { timeout: 30_000 }).toBe('2.5');
+
+    // Apply the custom pattern through the real dialog.
+    await selectFirstCellInColumn(page, RATE_COLUMN);
+    const applied = await captureFormattingPatch(page, fixture, async () => {
+      await page.getByRole('tabpanel').getByRole('button', { name: 'Number Format', exact: true }).click();
+      await page.getByRole('option', { name: 'Custom…', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      const pattern = dialog.getByLabel('Custom number format pattern');
+      await pattern.fill('# ?/?');
+      await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+    });
+    expect(applied.response.status(), 'the custom format write must succeed').toBe(200);
+    expect(applied.payload?.updates?.[0]?.style?.numberFormat?.category).toBe('custom');
+    expect(applied.payload?.updates?.[0]?.style?.numberFormat?.pattern).toBe('# ?/?');
+
+    const drawn = await textOfFirstCell(page, RATE_COLUMN);
+    expect(drawn, '2.5 must draw as a real fraction').toBe('2 1/2');
+    expect(drawn).not.toContain(' /');
+    expect(drawn).not.toMatch(/\/\s*$/);
+
+    // The stored value is still 2.5, not the drawn string.
+    const readBack = await page.request.get(rowsPath(fixture));
+    expect(readBack.status(), 'the rows must be readable').toBe(200);
+    const rows = await readBack.json();
+    const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === rowNumber);
+    expect(document.rowData[RATE_COLUMN]).toBe(2.5);
+  });
 });

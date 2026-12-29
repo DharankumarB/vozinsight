@@ -125,6 +125,72 @@ describe('displaying a stored value', () => {
   });
 });
 
+/**
+ * Phase 3.5.1 — the two accepted-review defects, as the grid draws them.
+ *
+ * The client re-exports the server engine, so these tests prove the *screen*
+ * agrees with the engine: a cell showing `-0.00` or `3 /` is a defect the user
+ * sees, whatever the server's own unit tests say.
+ */
+describe('Phase 3.5.1 regressions on the grid', () => {
+  it('draws zero, never negative zero, for a value that rounds to zero', () => {
+    // The floating-point residue of a subtraction is the classic source.
+    const residue = -(0.1 + 0.2 - 0.3);
+    expect(displayFormatted(residue, { category: 'number', decimals: 2 })).toBe('0.00');
+    expect(displayFormatted(-0.0001, { category: 'number', decimals: 2 })).toBe('0.00');
+    expect(displayFormatted(-0.0001, { category: 'currency', currency: 'INR', decimals: 2 })).toBe('₹0.00');
+    expect(displayFormatted(-0.0001, { category: 'currency', currency: 'USD', decimals: 2 })).toBe('$0.00');
+    expect(displayFormatted(-0.0001, { category: 'number', decimals: 0 })).toBe('0');
+  });
+
+  it('draws a value that rounds to zero the same way whichever sign it had', () => {
+    for (const category of ['number', 'currency', 'percentage', 'accounting']) {
+      const format = category === 'number'
+        ? { category: 'number', decimals: 2 }
+        : category === 'currency'
+          ? { category: 'currency', currency: 'INR', decimals: 2 }
+          : category === 'percentage'
+            ? { category: 'percentage', decimals: 2 }
+            : { category: 'accounting', currency: 'INR', decimals: 2 };
+      const value = category === 'percentage' ? 1e-7 : 1e-5;
+      expect(displayFormatted(-value, format)).toBe(displayFormatted(value, format));
+    }
+  });
+
+  it('keeps the sign of a value that is genuinely negative', () => {
+    expect(displayFormatted(-123.456, { category: 'number', decimals: 2 })).toBe('-123.46');
+    expect(displayFormatted(-42, { category: 'currency', currency: 'INR', decimals: 2 })).toBe('-₹42.00');
+    expect(displayFormatted(-0.0001, { category: 'percentage', decimals: 2 })).toBe('-0.01%');
+  });
+
+  it('draws a custom fraction pattern as a fraction, not as a literal slash', () => {
+    expect(displayFormatted(2.5, { category: 'custom', pattern: '# ?/?' })).toBe('2 1/2');
+    expect(displayFormatted(0.375, { category: 'custom', pattern: '# ?/?' })).toBe('3/8');
+    expect(displayFormatted(0.5, { category: 'custom', pattern: '# ?/?' })).toBe('1/2');
+    expect(displayFormatted(2, { category: 'custom', pattern: '# ?/?' })).toBe('2');
+    expect(displayFormatted(0, { category: 'custom', pattern: '# ?/?' })).toBe('0');
+    expect(displayFormatted(-2.5, { category: 'custom', pattern: '# ?/?' })).toBe('-2 1/2');
+    expect(displayFormatted(0.375, { category: 'custom', pattern: '# ?/8' })).toBe('3/8');
+  });
+
+  it('never leaves a stray slash in a custom fraction', () => {
+    for (const pattern of ['# ?/?', '# ??/??', '# ???/???', '# ?/8']) {
+      for (const value of [0, 0.5, 2.5, -2.5, 1234.5678]) {
+        const drawn = displayFormatted(value, { category: 'custom', pattern });
+        expect(drawn).not.toMatch(/\/\s*$/);
+        expect(drawn).not.toMatch(/^\s*\//);
+      }
+    }
+  });
+
+  it('still validates a date pattern, which also uses a slash', () => {
+    // The fraction work must not make `dd/mm/yyyy` unreadable: the slash is a
+    // date separator in a date section and a fraction marker in a numeric one.
+    expect(displayFormatted('2024-12-31', { category: 'date', pattern: 'dd/mm/yyyy' })).toBe('31/12/2024');
+    expect(displayFormatted('2024-12-31', { category: 'date', pattern: 'mm/dd/yyyy' })).toBe('12/31/2024');
+  });
+});
+
 describe('the preview values', () => {
   it('covers the four shapes a format has to distinguish', () => {
     const kinds = new Set(PREVIEW_VALUES.map((value) => (typeof value === 'number' ? (value < 0 ? 'negative' : value === 0 ? 'zero' : 'positive') : typeof value)));

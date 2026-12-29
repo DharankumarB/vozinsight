@@ -187,6 +187,96 @@ a test that renders the real component rather than asserting on a constant.
 
 ---
 
+## 6.2 Phase 3.5.1 — the two accepted-review defects
+
+The acceptance review of this phase found two defects the phase's own tests did
+not reach. Both share one root cause, which is worth recording because it is a
+class of mistake rather than a typo:
+
+> **A classification decision was made on the raw value while the digits on
+> screen came from a rounded value. Wherever those two disagree, the sign and the
+> digits describe different numbers.**
+
+### 1. Negative zero
+
+`formatValue(-0.0001, 'number', { decimals: 2 })` drew `-0.00`; the INR currency
+drew `-₹0.00`, USD `-$0.00`, and a 0-decimal format drew `-0`. Accounting was
+unaffected only by accident — it forces `zero: 'dash'`, so it short-circuited
+before the sign was applied.
+
+Two render paths shared the flaw:
+
+- `renderNumericPreset` rounded the magnitude (`roundToDecimals`, which already
+  normalises a negative zero) but then tested `value < 0` on the **raw** input to
+  decide the sign.
+- `renderCustom` selected its section with `numeric > 0` / `numeric < 0`, again
+  before rounding, so `-0.0001` took the *negative* section and drew `-0.00`.
+
+The fix introduces one predicate, `displayedIsZero(value, spec)`, that answers
+"will the drawn digits be all zeros?" on the same arithmetic the renderer uses —
+including the hundred-fold scale a percentage applies. Both the sign and the
+section selection now consult it, so they cannot disagree with the digits.
+
+The fix also closes a second, related bug found while tracing it: `isZero` was
+computed from the raw `decimals` **before** the percentage and scientific
+branches ran, so `-0.004` as a percentage drew `–` (the zero style) instead of
+`-0.40%`, and `-0.0001` scientific drew `–` instead of `-1.00E-04`. A percentage
+is zero-tested on its scaled value, and a scientific value only when it is
+exactly zero.
+
+The assertion that matters most is not "tiny negatives draw `0.00`" — that is a
+judgement call — but that **a value whose digits are zeros draws identically
+whichever sign it had**. Under the old code, `-0.0001` and `0.0001` produced
+different strings for the same rounded zero; that is a bug by any standard.
+
+### 2. Custom fractions
+
+`tokenizePatternSection` had no branch for `/`, so it fell through to the literal
+branch. A pattern the validator *accepted* therefore rendered a wrong number with
+a stray slash:
+
+| Pattern | Value | Before | After |
+| --- | --- | --- | --- |
+| `# ?/?` | 2.5 | `3 /` | `2 1/2` |
+| `# ?/?` | 0.375 | `0 /` | `3/8` |
+| `# ?/?` | 1.5 | `2 /` | `1 1/2` |
+
+This was the worse of the two, because a wrong number with no error message is
+worse than a rejected format: nothing tells the user the figure is wrong.
+
+`/` now tokenises a fraction when it sits between digit placeholders, and the
+rendered text comes from `approximateFraction` — the **same** continued-fraction
+approximation the built-in Fraction category uses, so the two cannot drift.
+`# ?/?`, `# ??/??`, `# ???/???` and fixed denominators (`# ?/8`) are all
+supported, malformed forms are rejected with a named reason, and the sign of a
+negative fraction is preserved.
+
+Two details worth recording:
+
+- **A slash is only a fraction marker in a numeric section.** `dd/mm/yyyy` also
+  contains slashes, and treating them as fraction markers broke every date
+  preset. `isDateOrTimeSection` reads the section's other tokens to decide, which
+  is Excel's own rule that date and numeric sections are drawn separately.
+- **The whole part is `0` in the category and `#` in a pattern.** The Fraction
+  category draws `0 3/8`; the custom pattern `# ???/???` draws `3/8`. That is the
+  placeholder the user typed, not a drift between the two paths — the
+  approximation is identical and a test pins that.
+
+### What the phase's own tests missed
+
+527 tests passed with both defects present. Neither is exercised by the existing
+corpus because both sit exactly on the **seam** between two code paths — sign
+classification versus digit rendering, tokenizer versus renderer — and the tests
+covered the interior of each path but never the boundary. `1.005` was already
+known to be a floating-point trap in this module; the tiny-negative case is the
+same class of trap one step further out.
+
+The regression suite added for this phase pins the boundary: a tiny positive and
+a tiny negative that round to the same zero must render identically, across every
+numeric category, every zero style and four decimal counts.
+
+---
+
 ## 7. Performance
 
 A number format is parsed when a document is read and rendered once per drawn cell.

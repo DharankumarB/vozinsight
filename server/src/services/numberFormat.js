@@ -210,6 +210,7 @@ export const NUMBER_FORMAT_KEYS = Object.freeze([
  */
 export const SUPPORTED_TOKENS = Object.freeze({
   digit: '0, #, ?',
+  fraction: '# ?/? (up to one digit), # ??/??, # ???/???, or a fixed denominator as in # ?/8',
   decimal: '.',
   group: ',',
   percent: '%',
@@ -370,6 +371,24 @@ export function tokenizePatternSection(section) {
       continue;
     }
 
+    // A fraction: `# ?/?`, `# ??/??`, `# ???/???`, or a fixed denominator such
+    // as `# ?/8`. The slash is only a fraction marker in a NUMERIC section.
+    //
+    // A date or time pattern uses `/` as its separator (`dd/mm/yyyy`), so the
+    // section's other tokens decide which reading applies. Excel draws date and
+    // numeric sections separately, and the category decides which one a section
+    // is; a date section is therefore never read as a fraction.
+    if (character === '/' && !isDateOrTimeSection(text)) {
+      const fraction = parseFractionAt(text, index);
+      // The whole part, its separating space and the numerator were already
+      // emitted as plain tokens. They belong to the fraction now, so they are
+      // folded into it rather than drawn twice.
+      if (fraction.wholeTokenCount > 0) tokens.splice(tokens.length - fraction.wholeTokenCount);
+      tokens.push(fraction);
+      index += fraction.consumed;
+      continue;
+    }
+
     if (character === '*' || character === '_' || character === '@') {
       fail(`The "${character}" token is not supported. ${UNSUPPORTED_TOKENS[character] || ''}`.trim());
     }
@@ -411,6 +430,137 @@ export function tokenizePatternSection(section) {
     index += 1;
   }
   return tokens;
+}
+
+/**
+ * True when a section is a date or time pattern, which reads `/` as a separator
+ * rather than as a fraction marker.
+ *
+ * `dd/mm/yyyy` and `# ?/?` are both "something slash something", and only the
+ * rest of the section distinguishes them. A section that carries any date or
+ * time token is a date section: Excel draws date and numeric sections apart, and
+ * the category decides which one a section is.
+ *
+ * @param {string} text the section text
+ * @returns {boolean}
+ */
+function isDateOrTimeSection(text) {
+  const withoutLiterals = text.replace(/"[^"]*"/g, ' ').replace(/\\./g, ' ');
+  if (DATE_TOKEN_PATTERN.test(withoutLiterals)) return true;
+  if (TIME_TOKEN_PATTERN.test(withoutLiterals)) return true;
+  return /am\/pm/i.test(withoutLiterals);
+}
+
+/**
+ * Parses a fraction that starts at a slash, returning a fraction token.
+ *
+ * Excel's grammar is `<whole> <numerator>/<denominator>`, where each part is a
+ * run of digit placeholders and the space separates the whole part. The slash
+ * itself is the only unambiguous marker, so this reads backwards for the
+ * numerator (which the tokeniser has already emitted as plain digit tokens) and
+ * forwards for the denominator.
+ *
+ * A fixed denominator (`# ?/8`) is a literal number rather than a placeholder
+ * run: Excel draws the value against that exact denominator, so `0.5` is
+ * `4/8`, not `1/2`.
+ *
+ * @param {string} text the whole section being tokenised
+ * @param {number} slashIndex the index of the `/`
+ * @returns {{type: 'fraction', whole: number, numerator: number, denominator: number, digits: number, fixed: boolean, consumed: number}}
+ */
+function parseFractionAt(text, slashIndex) {
+  const failFraction = (message) => fail(`A fraction ${message}, as in "# ?/?" or "# ?/8".`);
+
+  // The numerator is the run of digit placeholders immediately before the slash.
+  let numeratorStart = slashIndex;
+  while (numeratorStart > 0 && /[0#?]/.test(text[numeratorStart - 1])) numeratorStart -= 1;
+  const numeratorText = text.slice(numeratorStart, slashIndex);
+  if (numeratorText === '') failFraction('needs a numerator before the slash');
+
+  // Everything before that is the whole part, if the section has one. A whole
+  // part is separated from the numerator by whitespace in Excel's syntax.
+  let wholeEnd = numeratorStart;
+  while (wholeEnd > 0 && /\s/.test(text[wholeEnd - 1])) wholeEnd -= 1;
+  let wholeStart = wholeEnd;
+  while (wholeStart > 0 && /[0#?]/.test(text[wholeStart - 1])) wholeStart -= 1;
+  const wholeText = text.slice(wholeStart, wholeEnd);
+  // A whole part must be separated by whitespace, otherwise `0.5/?` would be
+  // read as a fraction with a zero whole part and no numerator.
+  if (wholeText !== '' && wholeStart === numeratorStart) {
+    failFraction('must separate the whole part from the numerator with a space');
+  }
+  // The whole part's placeholders, the space before them, and the numerator's
+  // placeholders were all emitted as separate tokens on the way here. They
+  // belong to the fraction now, so the caller drops exactly this many trailing
+  // tokens: whole placeholders + the one separating space + numerator ones.
+  // Without a whole part there is no separating space, and only the numerator's
+  // placeholders need folding in.
+  const wholeTokenCount = wholeText === ''
+    ? numeratorText.length
+    : wholeText.length + 1 + numeratorText.length;
+
+  // The denominator is the run after the slash: digit placeholders, or literal
+  // digits for a fixed denominator.
+  let denominatorEnd = slashIndex + 1;
+  while (denominatorEnd < text.length && /[0#?]/.test(text[denominatorEnd])) denominatorEnd += 1;
+  const placeholderDenominator = text.slice(slashIndex + 1, denominatorEnd);
+
+  // A run of literal digits is a fixed denominator, even though `0` is also a
+  // placeholder character: `# ?/0` means "zero denominator", which is nonsense,
+  // and `# ?/8` means "eighths". The literal form is read first so the zero case
+  // is rejected rather than silently becoming a one-digit placeholder.
+  const literalMatch = /^[0-9]+/.exec(text.slice(slashIndex + 1));
+  const literalDenominator = literalMatch === null ? null : Number(literalMatch[0]);
+  const allPlaceholder = placeholderDenominator !== '' && literalMatch === null;
+
+  let denominatorText;
+  let fixed = false;
+  if (allPlaceholder) {
+    denominatorText = placeholderDenominator;
+    // A placeholder denominator must end the run: `# ?/?/?` would otherwise be
+    // read as a valid fraction followed by another slash the parser cannot place.
+    const after = text.slice(denominatorEnd);
+    if (after !== '' && !/^[\s"\\,%.]*$/.test(after)) {
+      failFraction('must not be followed by another slash or digit');
+    }
+  } else if (literalDenominator === 0) {
+    // A literal denominator of zero is not a number.
+    failFraction('cannot have a zero denominator');
+  } else {
+    let literalEnd = slashIndex + 1;
+    while (literalEnd < text.length && /[0-9]/.test(text[literalEnd])) literalEnd += 1;
+    denominatorText = text.slice(slashIndex + 1, literalEnd);
+    fixed = true;
+    if (denominatorText === '') failFraction('must be followed by a denominator');
+    if (Number(denominatorText) === 0) failFraction('cannot have a zero denominator');
+    denominatorEnd = literalEnd;
+    const after = text.slice(denominatorEnd);
+    if (after !== '' && !/^[\s"\\,%.]*$/.test(after)) {
+      failFraction('must not be followed by another slash or digit');
+    }
+  }
+
+  const whole = wholeText.length;
+  const digits = fixed ? 0 : denominatorText.length;
+  if (!fixed && digits > MAX_FRACTION_DIGITS) {
+    fail(`A fraction denominator may be at most ${MAX_FRACTION_DIGITS} digits, as in "# ???/???".`);
+  }
+
+  return {
+    type: 'fraction',
+    // Number of digit placeholders in each part. `whole: 0` means the pattern
+    // draws a fraction only, with no whole number.
+    whole: wholeText.length,
+    numerator: numeratorText.length,
+    denominator: fixed ? Number(denominatorText) : denominatorText.length,
+    digits,
+    fixed,
+    // Trailing tokens the caller must drop: the whole part's placeholders plus
+    // the space that separates it from the numerator.
+    wholeTokenCount,
+    // `consumed` counts the slash plus the denominator run.
+    consumed: denominatorEnd - slashIndex,
+  };
 }
 
 /** Finds a supported currency symbol at a position in the text. */
@@ -486,13 +636,15 @@ export function compileCustomPattern(pattern) {
     fail('A custom format with conditions may have at most three sections: two conditions and a default.');
   }
 
-  // A section must contain at least one digit token, or it would draw nothing.
+  // A section must contain at least one token that draws a number, a date or
+  // text, or it would draw nothing. A fraction counts: it replaces the digit
+  // placeholders it was built from.
   sections.forEach((section, position) => {
-    const hasDigit = section.tokens.some((token) => token.type === 'digit');
+    const hasDigit = section.tokens.some((token) => token.type === 'digit' || token.type === 'fraction');
     const hasDate = section.tokens.some((token) => token.type === 'date' || token.type === 'time' || token.type === 'ampm');
     const hasLiteral = section.tokens.some((token) => token.type === 'literal' && token.text !== '');
     if (!hasDigit && !hasDate && !hasLiteral) {
-      fail(`Section ${position + 1} of the custom format draws nothing; it needs a digit, a date or a literal.`);
+      fail(`Section ${position + 1} of the custom format draws nothing; it needs a digit, a fraction, a date or a literal.`);
     }
   });
 
@@ -627,6 +779,49 @@ export function approximateFraction(value, digits) {
 }
 
 /**
+ * Decides whether a value will be DRAWN as zero, using the same arithmetic the
+ * renderer uses to draw it.
+ *
+ * This is the single place where "is this zero?" is answered. It exists because
+ * the answer cannot be derived from the raw value: a value is zero for display
+ * purposes exactly when the digits the renderer produces are all zeros, and
+ * those digits depend on the scale the category applies (a percentage is drawn
+ * a hundred times larger) and on the rounding the digits carry.
+ *
+ * The bug this closes: the sign of a number was decided from `value < 0` while
+ * the digits were decided from a rounded magnitude. A tiny negative therefore
+ * drew a minus sign in front of a zero digit string — `-0.00`, `-₹0.00`, `-0` —
+ * because the two decisions disagreed about which number was on screen.
+ *
+ * @param {number} value the raw stored value (never modified)
+ * @param {object} spec the same options the renderer was given
+ * @returns {boolean} true when the drawn string will represent zero
+ */
+function displayedIsZero(value, spec) {
+  const { decimals = 2, percent = false, scientific = false, fractionDigits = 0 } = spec;
+  if (!Number.isFinite(value)) return false;
+  const scaled = percent ? Math.abs(value) * 100 : Math.abs(value);
+
+  if (scientific) {
+    // A scientific render always carries a non-zero mantissa for any value that
+    // is not exactly zero, so only an exact zero draws as zero.
+    return scaled === 0;
+  }
+
+  if (fractionDigits > 0) {
+    // A fraction draws zero exactly when the approximation has no whole part and
+    // no numerator: the value is below the finest fraction the pattern allows.
+    const fraction = approximateFraction(scaled, fractionDigits);
+    return fraction.whole === 0 && fraction.numerator === 0;
+  }
+
+  // The standard path: round the magnitude the way `renderNumericPreset` rounds
+  // it and ask whether anything survived. `roundToDecimals` already normalises a
+  // negative zero, so a zero here is a zero in every category.
+  return Number(roundToDecimals(scaled, decimals)) === 0;
+}
+
+/**
  * Renders a numeric value with a preset category.
  *
  * @param {number} value
@@ -649,7 +844,11 @@ export function renderNumericPreset(value, options) {
   } = options;
 
   const symbol = currency ? CURRENCIES[currency]?.symbol : null;
-  const isZero = value === 0 || (Number.isFinite(value) && Math.abs(value) < 0.5 * 10 ** -decimals);
+
+  // The value as it will be DRAWN, before any rounding: a percentage is drawn
+  // times a hundred, so it must be zero-tested on that scale.
+  const scaled = percent ? Math.abs(value) * 100 : Math.abs(value);
+  const isZero = displayedIsZero(value, { decimals, percent, scientific, fractionDigits });
 
   if (isZero && zero !== 'zero') {
     if (zero === 'blank') return '';
@@ -685,7 +884,11 @@ export function renderNumericPreset(value, options) {
     text = position === 'suffix' ? `${text} ${symbol}` : `${symbol}${text}`;
   }
 
-  if (value < 0) {
+  // The sign is decided from the SAME rounded magnitude the digits came from.
+  // A value whose digits are all zero is drawn without a minus sign, because the
+  // zero section (or the plain zero) is what represents it: `-0.00` claims a
+  // negative number exists when the drawn string says zero.
+  if (value < 0 && !isZero) {
     if (negative === 'paren' || negative === 'redparen') text = `(${text})`;
     else text = `-${text}`;
   }
@@ -978,19 +1181,93 @@ function renderCustom(value, numberFormat, options) {
       || sections.find((candidate) => !candidate.condition)
       || sections[sections.length - 1];
   } else if (numeric > 0) {
-    section = sections[0];
+    // A positive value that draws as zero belongs to the zero section, exactly as
+    // a negative one does: the digits that come out are all zeros, and the zero
+    // section is what represents them.
+    section = sectionRendersZero(sections[0], numeric, options) && sections[2]
+      ? sections[2]
+      : sections[0];
   } else if (numeric < 0) {
-    section = sections[1] || sections[0];
+    // A value that draws as zero belongs to the zero section, not the negative
+    // one: the digits that come out are all zeros, so the minus sign a negative
+    // section carries would contradict them. The positive section is the
+    // documented fallback when the pattern has no zero section.
+    const drawnZero = sectionRendersZero(sections[1] || sections[0], numeric, options);
+    section = drawnZero ? (sections[2] || sections[0]) : (sections[1] || sections[0]);
   } else {
     section = sections[2] || sections[0];
   }
 
-  // A negative section draws the absolute value: the minus sign in such a
-  // pattern is a literal the user wrote, and adding another would double it.
-  const magnitude = section === sections[1] || (numeric < 0 && section === sections[0])
-    ? Math.abs(numeric)
-    : numeric;
-  return renderTokenSection(section.tokens, magnitude, options, null);
+  // Which section drew the value decides who owns the sign:
+  //   - the negative section carries it as a literal the user wrote, so the
+  //     renderer must not add a second one;
+  //   - the positive section (the fallback when a pattern has no negative
+  //     section) has no sign of its own, so the renderer must draw it.
+  const signOwnedBySection = section === sections[1];
+  return renderTokenSection(section.tokens, numeric, options, null, { signOwnedBySection });
+}
+
+/**
+ * True when a section would draw a value as zero.
+ *
+ * The question a custom pattern asks is not "is the value zero" but "will the
+ * digits this section produces be all zeros", and only the section knows how
+ * many decimal places it will draw. A `0.00` section turns `-0.0001` into
+ * `0.00`; a `0` section turns `-0.4` into `0`. This asks the section, rather
+ * than assuming a fixed precision, so the zero section is chosen exactly when
+ * the digits would be zeros.
+ *
+ * @param {{tokens: Array<object>}} section a compiled section
+ * @param {number} numeric the value, with its sign
+ * @param {object} options resolved format options
+ * @returns {boolean}
+ */
+function sectionRendersZero(section, numeric, options) {
+  const spec = sectionSpec(section.tokens, options);
+  return displayedIsZero(numeric, spec);
+}
+
+/**
+ * Reads the drawing parameters a token list implies: decimals, percent scaling
+ * and fraction capacity.
+ *
+ * @param {Array<object>} tokens
+ * @param {object} options resolved format options
+ * @returns {object} the spec `displayedIsZero` and the renderer both use
+ */
+function sectionSpec(tokens, options) {
+  let decimals = 0;
+  let seenDecimal = false;
+  let percent = false;
+  let scientific = false;
+  let fraction = null;
+
+  for (const token of tokens) {
+    if (token.type === 'digit') {
+      if (seenDecimal) decimals += 1;
+    } else if (token.type === 'decimal') {
+      seenDecimal = true;
+    } else if (token.type === 'percent') {
+      percent = true;
+    } else if (token.type === 'scientific') {
+      scientific = true;
+    } else if (token.type === 'fraction') {
+      fraction = token;
+    }
+  }
+
+  const resolved = resolveNumberFormatOptions({ category: 'number' }, options);
+  return {
+    decimals,
+    percent,
+    scientific,
+    // A fraction's capacity comes from the pattern, not the category.
+    fractionDigits: fraction ? fraction.digits : 0,
+    // A percent section multiplies by a hundred, exactly as the renderer does.
+    scaledPercent: percent,
+    // Kept for parity with the preset path's option names.
+    localeInfo: resolved.localeInfo,
+  };
 }
 
 /**
@@ -1005,7 +1282,7 @@ function renderCustom(value, numberFormat, options) {
  * @param {object} options
  * @param {string|null} text the value when the section is drawing text
  */
-function renderTokenSection(tokens, numeric, options, text) {
+function renderTokenSection(tokens, numeric, options, text, { signOwnedBySection = false } = {}) {
   const resolved = resolveNumberFormatOptions({ category: 'number' }, options);
   let decimals = 0;
   let seenDecimal = false;
@@ -1013,6 +1290,7 @@ function renderTokenSection(tokens, numeric, options, text) {
   let scientific = false;
   let grouping = false;
   let hasDigit = false;
+  let fractionToken = null;
 
   for (const token of tokens) {
     if (token.type === 'digit') {
@@ -1026,12 +1304,39 @@ function renderTokenSection(tokens, numeric, options, text) {
       percent = true;
     } else if (token.type === 'scientific') {
       scientific = true;
+    } else if (token.type === 'fraction') {
+      fractionToken = token;
     }
   }
 
   let numberText = null;
-  if (numeric !== null && hasDigit) {
+  if (numeric !== null && (hasDigit || fractionToken !== null)) {
+    // A fraction ignores the decimal/group/scientific settings of the section:
+    // its own grammar decides what is drawn. The sign is carried separately, so
+    // a fraction-only section still draws `-1/2` for `-0.5`.
+    const negative = numeric < 0;
     const magnitude = Math.abs(numeric) * (percent ? 100 : 1);
+
+    if (fractionToken !== null) {
+      // The fraction token draws the whole number. A negative value keeps its
+      // sign, because the magnitude alone would turn `-2.5` into `2 1/2`. A
+      // negative section owns that sign already and says so in its own literal.
+      const drawn = renderFractionToken(fractionToken, magnitude);
+      const needsSign = negative && !signOwnedBySection && drawn !== '0' && drawn !== '';
+      numberText = needsSign ? `-${drawn}` : drawn;
+      // The fraction token has drawn the whole number; nothing else is placed.
+      const fractionParts = [];
+      for (const token of tokens) {
+        if (token.type === 'literal') fractionParts.push(token.text);
+        else if (token.type === 'currency') fractionParts.push(token.symbol);
+        else if (token.type === 'fraction') {
+          fractionParts.push(numberText);
+          return fractionParts.join('');
+        }
+      }
+      return fractionParts.join('');
+    }
+
     if (scientific) {
       const exponent = magnitude === 0 ? 0 : Math.floor(Math.log10(magnitude));
       const mantissa = magnitude === 0 ? 0 : magnitude / 10 ** exponent;
@@ -1043,6 +1348,15 @@ function renderTokenSection(tokens, numeric, options, text) {
         ? groupDigits(integerPart, resolved.grouping, resolved.groupSeparator)
         : integerPart;
       numberText = decimals > 0 ? `${grouped}${resolved.decimalSeparator}${fractionPart}` : grouped;
+    }
+
+    // The positive section has no sign of its own, so the renderer carries it.
+    // The negative section already drew a literal `-`, and adding another would
+    // print `--42.00`. A value whose drawn digits are zero is not signed either:
+    // the zero section (or the plain zero) represents it, and a minus in front of
+    // zeros claims a negative number that is not on screen.
+    if (negative && !signOwnedBySection && Number(numberText) !== 0) {
+      numberText = `-${numberText}`;
     }
   }
 
@@ -1078,6 +1392,61 @@ function renderTokenSection(tokens, numeric, options, text) {
   }
   if (!placed && numberText !== null) parts.push(numberText);
   return parts.join('');
+}
+
+/**
+ * Draws a fraction token's part of a value.
+ *
+ * Both the built-in Fraction category and a custom `# ?/?` pattern end up here,
+ * so the two cannot drift: the category is rendered by the same approximation
+ * and the same whole/remainder carry.
+ *
+ * A fixed denominator (`# ?/8`) is drawn against that exact denominator rather
+ * than approximated, which is what Excel does: `0.5` is `4/8`, not `1/2`.
+ *
+ * @param {object} token a compiled fraction token
+ * @param {number} magnitude the absolute value to draw
+ * @returns {string} the drawn text, empty when nothing is drawn
+ */
+function renderFractionToken(token, magnitude) {
+  if (token.fixed) {
+    return renderFixedFraction(token.denominator, magnitude, token.whole > 0);
+  }
+
+  const fraction = approximateFraction(magnitude, token.digits);
+  // A whole part with no numerator is a plain integer, and a fraction below one
+  // has no whole part to show.
+  if (fraction.numerator === 0) {
+    // `0` is drawn as `0`, never as an empty string: the section asked for digits.
+    return String(fraction.whole);
+  }
+  if (fraction.whole === 0) {
+    return `${fraction.numerator}/${fraction.denominator}`;
+  }
+  return `${fraction.whole} ${fraction.numerator}/${fraction.denominator}`;
+}
+
+/**
+ * Draws a value against a fixed denominator, the way `# ?/8` does.
+ *
+ * The denominator is exact, so the value is rounded to the nearest multiple of
+ * `1 / denominator` and the carry into the whole part is applied. Nothing is
+ * approximated: the drawn fraction always has the denominator the user wrote.
+ *
+ * @param {number} denominator the exact denominator the pattern asked for
+ * @param {number} magnitude the absolute value
+ * @param {boolean} hasWholePart whether the pattern has a whole-part placeholder
+ * @returns {string}
+ */
+function renderFixedFraction(denominator, magnitude, hasWholePart) {
+  if (!Number.isInteger(denominator) || denominator <= 0) return '';
+  const scaled = Math.round(magnitude * denominator);
+  if (scaled === 0) return hasWholePart ? '0' : '0';
+  const whole = Math.floor(scaled / denominator);
+  const numerator = scaled - whole * denominator;
+  if (numerator === 0) return String(whole);
+  if (whole === 0) return `${numerator}/${denominator}`;
+  return `${whole} ${numerator}/${denominator}`;
 }
 
 /** Parses a stored value as a number, accepting numeric strings. */
