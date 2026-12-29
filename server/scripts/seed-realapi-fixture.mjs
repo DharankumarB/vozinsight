@@ -34,16 +34,16 @@ const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
 const FIXTURE_NAME = 'E2E Real API Borders';
 const SHEET_NAME = 'Borders';
 
-const COLUMNS = ['City', 'Status', 'Premium', 'PolicyDate'];
+const COLUMNS = ['City', 'Status', 'Premium', 'Rate', 'PolicyDate'];
 
 /**
- * The number-format fixture's own columns.
+ * The number-format fixture's own columns, in the order they are rendered.
  *
  * `Premium` is the large amount the currency and grouping presets are checked
- * against; `PolicyDate` is the date column; `Rate` is a small decimal that
- * percentage and fraction formats are checked against. Keeping them separate
- * from the border fixture's data means a change to one suite's fixture cannot
- * silently change what the other suite asserts.
+ * against; `Rate` is a small decimal that percentage and fraction formats are
+ * checked against; `PolicyDate` is the date column. The browser suite looks each
+ * column up by its header, so every one of them has to be declared in `columns`
+ * as well as present in `rowData` — the grid only renders declared columns.
  */
 const FORMAT_COLUMNS = ['City', 'Premium', 'Rate', 'PolicyDate'];
 const CITIES = ['Chennai', 'Mumbai', 'Delhi', 'Bengaluru', 'Hyderabad'];

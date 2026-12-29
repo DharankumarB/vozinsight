@@ -36,9 +36,15 @@ const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
 const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_SCRIPT = path.join(SPEC_DIR, '..', '..', 'server', 'scripts', 'seed-realapi-fixture.mjs');
 
-/** The fixture's numeric columns, in the order the worksheet renders them. */
-const COLUMNS = ['City', 'Premium', 'Rate', 'PolicyDate'];
+/**
+ * The fixture's declared columns.
+ *
+ * Read off the fixture's own output rather than copied here: the seed script owns
+ * the column list, and a copy that drifts is a test that fails for the wrong
+ * reason.
+ */
 const AMOUNT_COLUMN = 'Premium';
+const RATE_COLUMN = 'Rate';
 
 /** What the fixture's first row stores, and what each format must draw. */
 const STORED_AMOUNT = 1234567.89;
@@ -71,6 +77,10 @@ async function seedFixture() {
   expect(fixture.datasetId, 'the fixture script must report a dataset id').toMatch(/^[a-f0-9]{24}$/);
   expect(fixture.sheetId, 'the fixture script must report a sheet id').toMatch(/^[a-f0-9]{24}$/);
   expect(fixture.rows?.length ?? 0, 'the fixture must carry rows to format').toBeGreaterThan(2);
+  // The grid only renders declared columns, so a column the fixture forgets to
+  // declare is a column the test cannot find — and the failure says so.
+  expect(fixture.columns, `the fixture must declare ${AMOUNT_COLUMN}`).toContain(AMOUNT_COLUMN);
+  expect(fixture.columns, `the fixture must declare ${RATE_COLUMN}`).toContain(RATE_COLUMN);
   return fixture;
 }
 
@@ -174,7 +184,11 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
       .toBe('₹12,34,567.89');
 
     // --- The stored value is untouched -------------------------------------
-    const rows = await (await fetch(rowsPath(fixture))).json();
+    // The read-back goes through the page's own request context: a bare `fetch`
+    // carries no session cookie and would be answered with 401.
+    const readBack = await page.request.get(rowsPath(fixture));
+    expect(readBack.status(), 'the rows must be readable').toBe(200);
+    const rows = await readBack.json();
     const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === 0);
     expect(document, 'the stored row must still exist').toBeTruthy();
     expect(document.rowData[AMOUNT_COLUMN], 'the number must not be converted into text').toBe(STORED_AMOUNT);
@@ -189,16 +203,16 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
     await openWorksheetById(page, fixture.datasetId);
 
     const panel = page.getByRole('tabpanel');
-    await expect.poll(() => textOfFirstCell(page, 'Rate'), { timeout: 30_000 }).toBe('0');
+    await expect.poll(() => textOfFirstCell(page, RATE_COLUMN), { timeout: 30_000 }).toBe('0');
 
-    await selectFirstCellInColumn(page, 'Rate');
+    await selectFirstCellInColumn(page, RATE_COLUMN);
     const percentage = await captureFormattingPatch(page, fixture, async () => {
       await panel.getByRole('button', { name: 'Percentage', exact: true }).click();
     });
     expect(percentage.response.status(), 'the percentage write must succeed').toBe(200);
     expect(percentage.payload?.updates?.[0]?.style?.numberFormat?.category).toBe('percentage');
 
-    await expect.poll(() => textOfFirstCell(page, 'Rate'), { timeout: 30_000 }).toBe('0.00%');
+    await expect.poll(() => textOfFirstCell(page, RATE_COLUMN), { timeout: 30_000 }).toBe('0.00%');
 
     // A number format with explicit Indian grouping is the other way to reach
     // the 3-2-2 rule, and it is checked here against a large value.
@@ -285,7 +299,9 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
 
     await expect.poll(() => textOfFirstCell(page, AMOUNT_COLUMN), { timeout: 30_000 }).toBe(String(STORED_AMOUNT));
 
-    const rows = await (await fetch(rowsPath(fixture))).json();
+    const readBack = await page.request.get(rowsPath(fixture));
+    expect(readBack.status(), 'the rows must be readable').toBe(200);
+    const rows = await readBack.json();
     const document = (rows.rows || rows.data || []).find((row) => row.rowIndex === 0);
     expect(document.formatting?.[AMOUNT_COLUMN]?.numberFormat, 'the stored format must be gone').toBeUndefined();
   });

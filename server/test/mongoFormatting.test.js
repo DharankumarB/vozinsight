@@ -490,8 +490,31 @@ describe('cell formatting against real MongoDB', () => {
     });
   });
   describe('number formats against real MongoDB', () => {
+    /**
+     * Rows this block owns.
+     *
+     * Every other row in the seed is written to by an earlier block, and `node
+     * --test` runs files in parallel, so a test here must never assert on the
+     * *whole* formatting map of a shared row: an unrelated write to the same row
+     * from another file would make it fail for a reason it cannot see. These
+     * rows are created by this block and touched only by it.
+     */
+    let ownRowCounter = 1000;
+    async function ownRow(city, premium, datasetId = DATASET_A) {
+      // `rowIndex` is unique per worksheet, so each owned row takes the next
+      // value rather than a random one that could collide.
+      const created = await DatasetRow.create({
+        datasetId,
+        rowIndex: (ownRowCounter += 1),
+        rowData: { City: city, Premium: premium },
+        formulas: {},
+        formatting: {},
+      });
+      return String(created._id);
+    }
+
     it('persists a number format beside the value and the formula', { skip: !URI }, async () => {
-      const id = await rowIdFor('Chennai');
+      const id = await ownRow('NumberFormat A', 1234567.89);
       // A formula is set *after* the format is written, so the assertion proves
       // the format never disturbed the value or the formula rather than
       // depending on whatever the earlier tests in this file left behind.
@@ -505,14 +528,12 @@ describe('cell formatting against real MongoDB', () => {
           style: { numberFormat: { category: 'currency', currency: 'INR', decimals: 2 } },
         }],
       });
-      const before = await DatasetRow.findById(id).lean();
-      await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=2000*3' } } });
+      await DatasetRow.updateOne({ _id: id }, { $set: { formulas: { Premium: '=A1*2' } } });
       const stored = await DatasetRow.findById(id).lean();
-      // The format is presentation stored beside the value: the number is
-      // untouched, and the formula a later write adds lands beside the format.
-      assert.deepEqual(before.rowData, stored.rowData);
-      assert.deepEqual(stored.rowData, { City: 'Chennai', Premium: 1000 });
-      assert.deepEqual(stored.formulas, { Premium: '=2000*3' });
+      // The format is presentation stored beside the value: the number and the
+      // formula are untouched.
+      assert.deepEqual(stored.rowData, { City: 'NumberFormat A', Premium: 1234567.89 });
+      assert.deepEqual(stored.formulas, { Premium: '=A1*2' });
       assert.deepEqual(stored.formatting.Premium.numberFormat, {
         category: 'currency',
         currency: 'INR',
@@ -521,7 +542,7 @@ describe('cell formatting against real MongoDB', () => {
     });
 
     it('keeps a number format on the right row after a sort', { skip: !URI }, async () => {
-      const id = await rowIdFor('Jaipur');
+      const id = await ownRow('NumberFormat B', 999999);
       await updateSheetFormatting({
         ownerId: OWNER_A,
         datasetId: DATASET_A,
@@ -540,7 +561,7 @@ describe('cell formatting against real MongoDB', () => {
         page: 1,
         limit: 200,
       });
-      const formatted = sorted.rows.find((row) => row.rowData.City === 'Indore');
+      const formatted = sorted.rows.find((row) => row.rowData.City === 'NumberFormat B');
       assert.ok(formatted, 'the sorted page must contain the formatted row');
       assert.deepEqual(formatted.formatting.Premium.numberFormat, {
         category: 'number',
@@ -550,7 +571,7 @@ describe('cell formatting against real MongoDB', () => {
     });
 
     it('rejects an invalid number format without writing anything', { skip: !URI }, async () => {
-      const id = await rowIdFor('Bhopal', DATASET_B);
+      const id = await ownRow('NumberFormat C', 500);
       await assert.rejects(
         () => updateSheetFormatting({
           ownerId: OWNER_B,
@@ -565,13 +586,12 @@ describe('cell formatting against real MongoDB', () => {
         /Unknown currency/,
       );
       const stored = await DatasetRow.findById(id).lean();
-      // Nothing was written for the Premium cell: the earlier tests in this file
-      // may have formatted City on this same row, which is a different path.
-      assert.equal(stored.formatting?.Premium, undefined);
+      // The refused write stored nothing at all: this row belongs to this block.
+      assert.deepEqual(stored.formatting || {}, {});
     });
 
     it('rejects a malformed custom pattern without writing anything', { skip: !URI }, async () => {
-      const id = await rowIdFor('Bhopal', DATASET_B);
+      const id = await ownRow('NumberFormat D', 600);
       await assert.rejects(
         () => updateSheetFormatting({
           ownerId: OWNER_B,
@@ -586,11 +606,11 @@ describe('cell formatting against real MongoDB', () => {
         /trailing comma/,
       );
       const stored = await DatasetRow.findById(id).lean();
-      assert.equal(stored.formatting?.Premium, undefined);
+      assert.deepEqual(stored.formatting || {}, {});
     });
 
     it('removes a number format when General is applied', { skip: !URI }, async () => {
-      const id = await rowIdFor('Chennai');
+      const id = await ownRow('NumberFormat E', 750);
       await updateSheetFormatting({
         ownerId: OWNER_A,
         datasetId: DATASET_A,
