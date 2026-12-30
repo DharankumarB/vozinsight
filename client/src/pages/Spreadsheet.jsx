@@ -7,6 +7,7 @@ import {
   EyeOff,
   Pencil,
   Plus,
+  Move,
   Redo2,
   Search,
   Snowflake,
@@ -26,12 +27,24 @@ import {
   fetchSheetRows,
   renameSheet,
   updateSheetCells,
+  updateSheetCharts,
+  updateSheetConditionalFormatting,
   updateSheetFormatting,
   updateSheetLayout,
   updateSheetMerges,
+  updateSheetTables,
+  updateSheetValidations,
+  reorderSheets,
 } from '../services/spreadsheetApi.js';
 import { buildFindMatches, buildSafeReplaceUpdates, FIND_SEARCH_MODES, inferColumnType, previousMatchIndex } from '../components/spreadsheet/spreadsheetEngine.js';
 import SpreadsheetGrid from '../components/spreadsheet/SpreadsheetGrid.jsx';
+import ChartDialog from '../components/spreadsheet/ChartDialog.jsx';
+import ConditionalFormattingDialog from '../components/spreadsheet/ConditionalFormattingDialog.jsx';
+import DataValidationDialog from '../components/spreadsheet/DataValidationDialog.jsx';
+import SheetReorderDialog from '../components/spreadsheet/SheetReorderDialog.jsx';
+import TableDialog from '../components/spreadsheet/TableDialog.jsx';
+import WorksheetCharts from '../components/spreadsheet/WorksheetCharts.jsx';
+import { describeChartCoverage, extractChartPoints } from '../components/spreadsheet/worksheetMetadata.js';
 import SpreadsheetRibbon from '../components/spreadsheet/ribbon/SpreadsheetRibbon.jsx';
 import useRibbonCommands from '../components/spreadsheet/ribbon/useRibbonCommands.js';
 import { BORDER_COMMANDS, FILL_PRESETS } from '../components/spreadsheet/ribbon/ribbonConfig.js';
@@ -253,6 +266,22 @@ export default function Spreadsheet() {
   const [matches, setMatches] = useState([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const [sheetDialog, setSheetDialog] = useState(null);
+  /**
+   * Which Phase 3.7 manager is open.
+   *
+   * One value rather than five booleans: at most one of these dialogs can be open,
+   * and a single value makes that impossible to violate.
+   */
+  const [metadataDialog, setMetadataDialog] = useState('');
+  /** A metadata write in flight, so the open dialog can disable its buttons. */
+  const [metadataBusy, setMetadataBusy] = useState(false);
+  /**
+   * A server refusal for the open dialog.
+   *
+   * Kept apart from the page's `error` because it belongs next to the form that
+   * caused it, not in a banner at the top of the worksheet.
+   */
+  const [metadataError, setMetadataError] = useState('');
   /**
    * A merge the server refused because it would hide cells that hold data.
    *
@@ -952,6 +981,91 @@ export default function Spreadsheet() {
     applyMerges(next);
   }, [activeSheet, gridSelection, visibleRows, visibleColumns, columns, applyMerges, setSelectionFormat]);
 
+  /**
+   * The rectangle the current selection covers, addressed by row index and column
+   * name — the form every metadata rule uses.
+   */
+  const selectionRange = useMemo(
+    () => selectionMergeRange(gridSelection, visibleRows, visibleColumns),
+    [gridSelection, visibleRows, visibleColumns],
+  );
+
+  /**
+   * Writes one complete worksheet metadata list and folds the response back into
+   * the sheet state.
+   *
+   * `key` names the list on the sheet object (`tables`, `charts`, and so on), and
+   * `update` is the matching API call. Every one of these replaces the WHOLE list,
+   * which is what makes the write atomic on the server: a failed request cannot
+   * leave the workbook half-updated, and deleting an entry is simply omitting it.
+   *
+   * Errors are surfaced inside the open dialog rather than as a toast, because the
+   * user is looking at the form when the refusal arrives and the reason belongs
+   * next to it.
+   */
+  const applyMetadata = useCallback(async ({ key, update, list, dialog }) => {
+    if (!activeSheetId) return;
+    setMetadataBusy(true);
+    setMetadataError('');
+    try {
+      const result = await update(datasetId, activeSheetId, list);
+      setSheets((current) => current.map((sheet) => (
+        sheet.id === activeSheetId ? { ...sheet, [key]: result[key] ?? list } : sheet
+      )));
+      setMetadataDialog('');
+      setMetadataError('');
+    } catch (requestError) {
+      const message = requestError.response?.data?.message || 'The worksheet could not be updated.';
+      if (dialog) setMetadataError(message);
+      else setError(message);
+    } finally {
+      setMetadataBusy(false);
+    }
+  }, [datasetId, activeSheetId]);
+
+  const applyTables = useCallback((tables, { dialog = true } = {}) => applyMetadata({
+    key: 'tables', update: updateSheetTables, list: tables, dialog,
+  }), [applyMetadata]);
+
+  const applyCharts = useCallback((charts, { dialog = true } = {}) => applyMetadata({
+    key: 'charts', update: updateSheetCharts, list: charts, dialog,
+  }), [applyMetadata]);
+
+  const applyValidations = useCallback((rules, { dialog = true } = {}) => applyMetadata({
+    key: 'dataValidations', update: updateSheetValidations, list: rules, dialog,
+  }), [applyMetadata]);
+
+  const applyConditionalFormatting = useCallback((rules, { dialog = true } = {}) => applyMetadata({
+    key: 'conditionalFormatting', update: updateSheetConditionalFormatting, list: rules, dialog,
+  }), [applyMetadata]);
+
+  /** Replaces a rule by id, or appends it when it is new. */
+  const upsertRule = (list, rule) => {
+    const exists = list.some((entry) => entry.id === rule.id);
+    return exists ? list.map((entry) => (entry.id === rule.id ? rule : entry)) : [...list, rule];
+  };
+
+  /**
+   * Reorders the worksheets and reloads the list.
+   *
+   * The reload is deliberate: `listSheets` orders by the persisted `position`, and
+   * re-reading it is the only way to prove the tab bar shows what the database
+   * stored rather than what this client hoped it stored.
+   */
+  const applySheetOrder = useCallback(async (sheetIds) => {
+    setMetadataBusy(true);
+    setMetadataError('');
+    try {
+      await reorderSheets(datasetId, sheetIds);
+      await refreshSheets();
+      setMetadataDialog('');
+    } catch (requestError) {
+      setMetadataError(requestError.response?.data?.message || 'The worksheets could not be reordered.');
+    } finally {
+      setMetadataBusy(false);
+    }
+  }, [datasetId, refreshSheets]);
+
   /** Auto-fits the height of every row in the selection. */
   const autoFitRows = useCallback(() => {
     const targets = visibleRows.slice(gridSelection.startRow, gridSelection.endRow + 1);
@@ -1047,6 +1161,13 @@ export default function Spreadsheet() {
     'home.clipboard.copy': () => gridRef.current?.copy(),
     'home.clipboard.cut': () => gridRef.current?.cut(),
     'home.clipboard.paste': () => gridRef.current?.paste(),
+    // Phase 3.7.1 — worksheet metadata managers. Each opens a dialog bound to the
+    // current selection, so the range the user selected is the range the rule
+    // covers without them retyping it.
+    'home.styles.conditional': () => { setMetadataError(''); setMetadataDialog('conditional'); },
+    'insert.tables.table': () => { setMetadataError(''); setMetadataDialog('table'); },
+    'insert.charts.chart': () => { setMetadataError(''); setMetadataDialog('chart'); },
+    'data.validation': () => { setMetadataError(''); setMetadataDialog('validation'); },
     'home.editing.find': () => setFindOpen(true),
     'home.editing.replace': () => setFindOpen(true),
     'home.editing.clear': () => gridRef.current?.clear(),
@@ -1196,6 +1317,17 @@ export default function Spreadsheet() {
         <button type="button" onClick={handleRedo} disabled={history.future.length === 0}><Redo2 size={14} aria-hidden="true" /> Redo</button>
         <span className="sheet-toolbar-divider" />
         <button type="button" onClick={() => setSheetDialog({ mode: 'rename', value: activeSheet?.name || '' })} disabled={!activeSheet}><Pencil size={14} aria-hidden="true" /> Rename</button>
+        {/* Reordering lives with the other worksheet operations rather than in the
+            ribbon: it acts on the tab bar, not on cells, and the ribbon is already
+            dense. */}
+        <button
+          type="button"
+          onClick={() => { setMetadataError(''); setMetadataDialog('reorder'); }}
+          disabled={sheets.length <= 1}
+          title={sheets.length <= 1 ? 'A workbook with one worksheet has nothing to reorder' : 'Reorder worksheets'}
+        >
+          <Move size={14} aria-hidden="true" /> Reorder
+        </button>
         <button type="button" onClick={handleDuplicate} disabled={!activeSheet}><Copy size={14} aria-hidden="true" /> Duplicate</button>
         <button type="button" onClick={handleDeleteSheet} disabled={!activeSheet || activeSheet?.isDefault}><Trash size={14} aria-hidden="true" /> Delete</button>
         <span className="sheet-toolbar-hint">Click a cell to edit · Ctrl/Cmd+C to copy · Ctrl/Cmd+V to paste · Ctrl/Cmd+Z to undo</span>
@@ -1286,9 +1418,21 @@ export default function Spreadsheet() {
         onFormatToggle={toggleSelectionFormat}
         onFormatCommit={commitFormatting}
         merges={activeSheet?.mergedRanges || []}
+        tables={activeSheet?.tables || []}
       />
       </>
       )}
+
+      {/*
+        Charts are drawn below the grid from the worksheet's own loaded rows, so
+        editing a value updates the chart on the next render. There is no second
+        copy of the data to fall out of step.
+      */}
+      <WorksheetCharts
+        charts={activeSheet?.charts || []}
+        rows={rows}
+        onEdit={() => { setMetadataError(''); setMetadataDialog('chart'); }}
+      />
 
       {filterColumn && (() => {
         const column = columnDefinitions.find((entry) => entry.name === filterColumn);
@@ -1373,6 +1517,94 @@ export default function Spreadsheet() {
           busy={dialogBusy}
           onClose={() => setSheetDialog(null)}
           onSubmit={handleSheetDialogSubmit}
+        />
+      )}
+
+      {/*
+        Phase 3.7.1 — the worksheet metadata managers.
+        `metadataDialog` holds at most one of these names, so opening one closes any
+        other and the page never shows two overlapping modals.
+      */}
+      {metadataDialog === 'table' && (
+        <TableDialog
+          tables={activeSheet?.tables || []}
+          columns={columns}
+          selectionRange={selectionRange}
+          busy={metadataBusy}
+          serverError={metadataError}
+          onCreate={(table) => applyTables([...(activeSheet?.tables || []), table])}
+          onUpdate={(table) => applyTables(upsertRule(activeSheet?.tables || [], table))}
+          onDelete={(table) => applyTables((activeSheet?.tables || []).filter((entry) => entry.id !== table.id))}
+          onClose={() => setMetadataDialog('')}
+        />
+      )}
+
+      {metadataDialog === 'chart' && (
+        <ChartDialog
+          charts={activeSheet?.charts || []}
+          columns={columns}
+          rows={rows}
+          selectionRange={selectionRange}
+          busy={metadataBusy}
+          serverError={metadataError}
+          onCreate={(chart) => applyCharts([...(activeSheet?.charts || []), chart])}
+          onUpdate={(chart) => applyCharts(upsertRule(activeSheet?.charts || [], chart))}
+          onDelete={(chart) => applyCharts((activeSheet?.charts || []).filter((entry) => entry.id !== chart.id))}
+          onClose={() => setMetadataDialog('')}
+        />
+      )}
+
+      {metadataDialog === 'conditional' && (
+        <ConditionalFormattingDialog
+          rules={activeSheet?.conditionalFormatting || []}
+          columns={columns}
+          selectionRange={selectionRange}
+          busy={metadataBusy}
+          serverError={metadataError}
+          onCreate={(rule) => applyConditionalFormatting([...(activeSheet?.conditionalFormatting || []), rule])}
+          onUpdate={(rule) => applyConditionalFormatting(upsertRule(activeSheet?.conditionalFormatting || [], rule))}
+          onDelete={(rule) => applyConditionalFormatting(
+            (activeSheet?.conditionalFormatting || []).filter((entry) => entry.id !== rule.id),
+          )}
+          onReorder={(ids) => {
+            // Priority is the position in this list, so reordering writes new
+            // priorities rather than moving objects around.
+            const byId = new Map((activeSheet?.conditionalFormatting || []).map((entry) => [entry.id, entry]));
+            const next = ids
+              .map((id, index) => {
+                const rule = byId.get(id);
+                return rule ? { ...rule, priority: index } : null;
+              })
+              .filter(Boolean);
+            applyConditionalFormatting(next);
+          }}
+          onClose={() => setMetadataDialog('')}
+        />
+      )}
+
+      {metadataDialog === 'validation' && (
+        <DataValidationDialog
+          rules={activeSheet?.dataValidations || []}
+          columns={columns}
+          selectionRange={selectionRange}
+          busy={metadataBusy}
+          serverError={metadataError}
+          onCreate={(rule) => applyValidations([...(activeSheet?.dataValidations || []), rule])}
+          onUpdate={(rule) => applyValidations(upsertRule(activeSheet?.dataValidations || [], rule))}
+          onDelete={(rule) => applyValidations(
+            (activeSheet?.dataValidations || []).filter((entry) => entry.id !== rule.id),
+          )}
+          onClose={() => setMetadataDialog('')}
+        />
+      )}
+
+      {metadataDialog === 'reorder' && (
+        <SheetReorderDialog
+          sheets={sheets}
+          busy={metadataBusy}
+          serverError={metadataError}
+          onReorder={applySheetOrder}
+          onClose={() => setMetadataDialog('')}
         />
       )}
 

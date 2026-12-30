@@ -1273,3 +1273,69 @@ body.sheet-resizing { user-select: none; cursor: col-resize; }
   .sheet-dialog-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .number-format-token-list { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* --- Phase 3.7.1: worksheet metadata dialogs ---------------------------- */
+
+/* A note inside a dialog: secondary, never shouting. */
+.sheet-dialog-note { margin: 0; padding: 9px 11px; border: 1px solid rgba(122, 76, 255, .22); border-radius: 8px; background: rgba(122, 76, 255, .07); color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+
+/* The editor bodies are a vertical rhythm of fields; the shared `.sheet-dialog`
+   already stacks its direct children, so these only add internal spacing. */
+.table-editor, .rule-editor, .validation-editor, .chart-editor { display: flex; flex-direction: column; gap: 12px; }
+
+.sheet-dialog-fieldset { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 9px; }
+.sheet-dialog-fieldset > legend { padding: 0 6px; color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+
+/* Rows inside the editors are label + control, not the 4-column grid layout that
+   `.sheet-dialog-row` uses for border presets. */
+.sheet-dialog-row label, .sheet-dialog-row span { color: var(--text-secondary); font-size: 12px; }
+.table-editor .sheet-dialog-row, .rule-editor .sheet-dialog-row, .validation-editor .sheet-dialog-row,
+.sheet-dialog-fieldset .sheet-dialog-row, .table-delete-confirm .sheet-dialog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.table-editor input[type="text"], .rule-editor input[type="text"], .validation-editor input[type="text"],
+.chart-editor input[type="text"], .rule-editor input[type="number"], .validation-editor input[type="number"],
+.rule-editor input[type="date"], .validation-editor input[type="date"] { width: 100%; }
+
+/* A colour input is a swatch, not a text field. */
+.table-editor input[type="color"], .rule-editor input[type="color"] { width: 42px; height: 30px; padding: 2px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-main); cursor: pointer; }
+
+/* Deleting a definition needs a second, explicit confirmation. */
+.table-delete { padding-top: 4px; }
+.table-delete-confirm { display: flex; flex-direction: column; gap: 10px; padding: 11px 12px; border: 1px solid rgba(248, 113, 113, .38); border-radius: 9px; background: rgba(248, 113, 113, .07); }
+.table-delete-confirm p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+
+/* The style preview: a real swatch, so the user sees the colours rather than
+   reading hex codes. It previews appearance only — matching is the server's job and
+   is shown in the grid. */
+.rule-preview { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 9px; background: rgba(15, 23, 42, .4); }
+.rule-preview-label { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.rule-preview-sample { padding: 6px 14px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgba(15, 23, 42, .7); color: var(--text-main); font-size: 12px; }
+
+/* Chart size sliders and their live values. */
+.chart-size { display: flex; flex-direction: column; gap: 10px; }
+.chart-size input[type="range"] { width: 100%; accent-color: var(--accent-violet); }
+.chart-size-value { color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+
+/* What the chart would actually draw, computed by the same reader the server uses. */
+.chart-preview { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 9px; background: rgba(15, 23, 42, .4); }
+.chart-preview-label { color: var(--text-muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.chart-preview-point, .chart-preview-more { color: var(--text-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.chart-preview-more { color: var(--text-muted); }
+
+/* Worksheet reorder list. */
+.sheet-reorder-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: reorder; }
+.sheet-reorder-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--border-subtle); border-radius: 9px; background: rgba(15, 23, 42, .4); }
+.sheet-reorder-name { display: flex; align-items: center; gap: 8px; color: var(--text-main); font-size: 13px; }
+.sheet-reorder-name small { padding: 1px 6px; border: 1px solid rgba(214, 189, 103, .4); border-radius: 5px; color: #d6bd67; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+.sheet-reorder-controls { display: flex; gap: 6px; }
+.sheet-reorder-controls .secondary-button { padding: 4px 10px; font-size: 14px; line-height: 1.2; }
+
+/* --- Phase 3.7.1: charts drawn from the worksheet ----------------------- */
+
+.worksheet-charts { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 18px; }
+.worksheet-chart { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 18px 50px rgba(0, 0, 0, .35); }
+.worksheet-chart-caption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+.worksheet-chart-title { color: var(--text-main); font-size: 14px; font-weight: 600; }
+.worksheet-chart-coverage { color: var(--text-muted); font-size: 11px; }
+.worksheet-chart-caption .secondary-button { margin-left: auto; padding: 4px 9px; font-size: 11px; }
+.worksheet-chart-empty { margin: 0; padding: 18px 10px; color: var(--text-secondary); font-size: 12px; text-align: center; }

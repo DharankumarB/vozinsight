@@ -17,6 +17,7 @@ import {
   typedValue,
 } from './spreadsheetEngine.js';
 import { buildPasteFormattingUpdates, canOverflow, selectionStyleMatrix, styleToCss } from './cellStyle.js';
+import { combinedCellCss, tableForCell } from './tableStyle.js';
 import { buildMergeLookup, mergeAt, visibleColumnSpan } from './cellMerge.js';
 import { displayFormatted, numberFormatOf } from './numberFormat.js';
 
@@ -71,6 +72,14 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
    * name. Presentation only: a merge never changes what a cell holds.
    */
   merges = [],
+  /**
+   * Excel-style table definitions on the worksheet.
+   *
+   * Presentation only: a table names a region and styles it. It stores no values,
+   * and its styling is layered UNDER the cell's own permanent formatting so the
+   * user's choices always win and deleting the table changes nothing.
+   */
+  tables = [],
 }, ref) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
@@ -652,12 +661,19 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                     // A merged rectangle takes the formatting of its anchor, which
                     // is the cell whose value it draws.
                     const style = sourceRow?.formatting?.[anchorColumn];
-                    const cellStyle = styleToCss(style, {
+                    const permanentCss = styleToCss(style, {
                       // Text may only spill into an empty neighbour, so a cell
                       // that is part of a merge never spills at all.
                       allowOverflow: style?.wrap === 'overflow' && !merge
                         && canOverflow(sourceRow, anchorColumn, visibleColumns),
                     });
+                    // Table presentation first, permanent formatting second: the
+                    // table fills in what the cell does not set and never overrides
+                    // it. `combinedCellCss` states that ordering in one place.
+                    const table = tableForCell(tables, anchorColumn, row.rowIndex, columns);
+                    const cellStyle = table
+                      ? combinedCellCss(table, anchorColumn, row.rowIndex, columns, permanentCss)
+                      : permanentCss;
                     // The span is clamped to what the window can actually draw:
                     // a merge whose anchor is scrolled above the viewport is
                     // drawn from the first visible row, shortened by the rows

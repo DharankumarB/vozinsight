@@ -266,11 +266,14 @@ describe('SpreadsheetRibbon', () => {
   });
 
   it('does not open a dropdown for a disabled command', () => {
+    // PivotTable is used here rather than Table: Table became live in Phase 3.7.1,
+    // so it is no longer an example of a disabled command. The property under test
+    // is unchanged — a command that cannot run must not open its menu.
     renderRibbon();
     openTab('Insert');
-    const table = ribbonCommand('Table');
-    expect(isDisabled(table)).toBe(true);
-    fireEvent.click(table);
+    const pivot = ribbonCommand('PivotTable');
+    expect(isDisabled(pivot)).toBe(true);
+    fireEvent.click(pivot);
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
