@@ -199,9 +199,13 @@ the engines.
 | 1,000 | 4.2 | 1.9 | 3.3 | 0.4 | 0.3 |
 | 5,000 | 8.8 | 0.6 | 2.4 | 0.5 | 2.9 |
 | 10,000 | 17.2 | 0.3 | 3.2 | 0.9 | 2.2 |
-| 20,000 | 40.5 | 0.3 | 7.0 | 2.0 | 4.7 |
+| 20,000 | 47.8 | 0.3 | 10.6 | 3.2 | 7.7 |
 
-**Cost per 1,000 rows for conditional formatting: 4.16 → 1.76 → 1.72 → 2.03 ms.**
+Re-run after the UI integration: still linear. The Phase 3.7.1 changes add no work
+to these engines — the grid's three-layer style merge is a few object spreads per
+drawn cell, and only drawn cells are styled.
+
+**Cost per 1,000 rows for conditional formatting: 4.16 → 1.76 → 1.72 → 2.39 ms.**
 Flat, not rising. That is the number that matters: a super-linear cost is
 invisible at the sizes people usually test and fatal at the ones they do not.
 
@@ -240,22 +244,26 @@ entries, evicting the oldest, so it cannot grow with the number of worksheets.
 | `conditionalOverlayDefaultSheet.test.js` | 4 | The overlay applies when no sheet id is supplied |
 | `ruleError.test.js` | 8 | A malformed rule is a 400, and a real bug is still a 500 |
 | `spreadsheetEngine.test.js` (client) | +13 | Find modes, the formula-safe replace, find previous |
+| `worksheetMetadata.test.js` (client) | 40 | The option lists match the server; the payload builders |
+| `tableStyle.test.js` (client) | 22 | Banding from the table offset; the three-layer order |
+| `phase371Dialogs.test.jsx` (client) | 49 | Every dialog renders, validates and confirms before deleting |
 | `phase37Advanced.spec.js` (real Chromium) | 11 | The real HTTP contract, persistence across reload, ownership |
+| `phase371Ui.spec.js` (real Chromium) | 13 | Clicking the ribbon: create, draw, edit, delete, reload |
 
-**Server suite against real MongoDB 7.0: 760 tests, 760 pass, 0 fail, 0 skipped.**
+**Server suite against real MongoDB 7.0: 762 tests, 762 pass, 0 fail, 0 skipped.**
 
-**Client suite: 303 pass, 0 fail** across 22 files.
+**Client suite: 415 pass, 0 fail** across 25 files.
 
-**Browser E2E, real Chromium: 30 passed, 0 failed** in 1.4m — 19 from earlier
-phases plus 11 new Phase 3.7 tests.
+**Browser E2E, real Chromium: 43 passed, 0 failed** in 1.9m — 30 from earlier work
+plus 13 new Phase 3.7.1 UI tests that click the real ribbon controls.
 
 **Production build:** `vite build` exit 0. Bundle hygiene clean — no `mongoose`,
 no `node:` builtins, no `process.env`.
 
-**CI run:** https://github.com/DharankumarB/vozinsight/actions/runs/52616172155 —
+**CI run:** https://github.com/DharankumarB/vozinsight/actions/runs/52669523771 —
 all four required checks green.
 
-In this sandbox the server suite is 663 pass / 51 fail, where the 51 are the
+In this sandbox the server suite is 665 pass / 51 fail, where the 51 are the
 byte-identical pre-existing MongoDB-download failures the sandbox cannot reach;
 the diff against the pre-change baseline is empty.
 
@@ -346,13 +354,65 @@ silent.
 
 ## 10. UI
 
-The ribbon's `insert.tables` and `insert.charts` groups previously held `planned()`
-stubs that said "planned for a later phase". Those stubs were honest, and this
-phase replaces the underlying capability. The ribbon wiring itself is the
-remaining UI work: the server contract, validation, persistence and tests are
-complete, and every endpoint above is live and authorised.
+Phase 3.7 shipped the server contract with honest `planned()` stubs in the ribbon.
+**Phase 3.7.1 replaced those stubs with working controls**, and the real-browser
+suite then found four defects that no backend test could have caught.
 
-No fake buttons were added. A control that does not work is not shipped.
+### What the user can now do
+
+| Control | Where | Effect |
+| --- | --- | --- |
+| **Table** | Insert › Tables | Creates a table from the selection; names it, sets the header row, picks one of ten presets, toggles banding, resizes, and deletes with confirmation |
+| **Chart** | Insert › Charts | All six types; source range, category axis, value series, legend, title, size; edit and delete from the chart itself |
+| **Conditional Formatting** | Home › Styles | Create, edit, delete, reorder priority; all 13 rule types; fill, text colour, bold, italic, underline, strikethrough; `stopIfTrue` |
+| **Data Validation** | Data › Data Tools | Create, edit, delete; all six types; six operators; list dropdowns; input and error messages; stop / warning / information |
+| **Reorder** | Worksheet tab bar | Moves worksheets with up/down buttons and persists the order |
+
+Reordering lives on the tab bar rather than in the ribbon because it acts on the tab
+bar, not on cells, and the ribbon was already dense.
+
+Every visible button performs a real action. A test sweeps all four ribbon commands
+the phase added and asserts each opens its dialog, because a control that opens
+nothing is a fake button.
+
+### Four defects the real browser found
+
+None of these is visible from a server test, and all four would have shipped.
+
+1. **Conditional formatting was computed but never drawn.** The server returned the
+   overlay per row; the grid only read `row.formatting`. A rule could be created,
+   persisted, and returned by every subsequent request without ever appearing. The
+   grid now draws three layers — table, then permanent formatting, then conditional
+   — because a highlight that lost to an existing fill would be invisible exactly
+   when it matters most.
+2. **The API refused its own output.** `validationsSchema` declared
+   `inputMessage: z.string().max(225).optional()`, which rejects `null`, while the
+   sanitizer stores `message || null`. A client that read a rule and wrote it back
+   unchanged got a 400 — which is why every validation dialog failed to close.
+3. **A rule did not follow its data.** Creating a rule redrew, but editing a value
+   did not: the overlay is computed on the rows request and a cell commit only
+   patched rows locally. A cell that stopped matching kept its highlight.
+4. **Escape did not close the dialogs.** The keydown handler sat on the dialog
+   element, so it only fired when focus was already inside — and opening a dialog
+   from the ribbon leaves focus on the ribbon button.
+
+Two further defects were caught by rendering the dialogs in jsdom rather than by
+reading them: the table dialog had lost its server-error paragraph entirely, so a
+refusal rendered nothing and the dialog appeared to do nothing; and the conditional
+formatting colour swatch was labelled "Text", colliding with the text operand's
+accessible name.
+
+### No second rule engine
+
+The brief forbids a separate frontend rule engine, and the dialogs obey it. The
+conditional formatting "preview" previews **appearance only** — a swatch painted with
+the chosen colours — because a client-side matcher could disagree with the server
+and show a highlight that then did not appear. The grid itself is the preview: the
+server evaluates, the client displays.
+
+Chart previews use the same reader as the server's chart extraction, so the dialog
+and the drawn chart cannot disagree about a value — including the rule that a blank
+cell is skipped and counted, never plotted as zero.
 
 ---
 
