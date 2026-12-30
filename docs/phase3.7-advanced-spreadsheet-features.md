@@ -194,18 +194,22 @@ A rejected cell write returns HTTP 400 with:
 milliseconds. Pure JavaScript — no MongoDB, no browser — so the numbers isolate
 the engines.
 
+Re-measured during the Phase 3.7.2.2 acceptance audit (Node 22, Linux
+sandbox, one worker). The earlier figures are in the revision history; both
+measurements agree on the conclusion, which is the part that matters.
+
 | Rows | Conditional formatting (4 rules) | Data validation (2,000 writes) | Find | Chart extraction (3 series) | Table style lookup |
 | --- | --- | --- | --- | --- | --- |
-| 1,000 | 4.2 | 1.9 | 3.3 | 0.4 | 0.3 |
-| 5,000 | 8.8 | 0.6 | 2.4 | 0.5 | 2.9 |
-| 10,000 | 17.2 | 0.3 | 3.2 | 0.9 | 2.2 |
-| 20,000 | 47.8 | 0.3 | 10.6 | 3.2 | 7.7 |
+| 1,000 | 4.4 | 1.1 | 2.3 | 0.4 | 0.8 |
+| 5,000 | 8.8 | 0.8 | 2.6 | 0.5 | 1.7 |
+| 10,000 | 18.1 | 0.3 | 3.3 | 1.0 | 2.2 |
+| 20,000 | 42.7 | 0.4 | 7.8 | 2.3 | 5.0 |
 
 Re-run after the UI integration: still linear. The Phase 3.7.1 changes add no work
 to these engines — the grid's three-layer style merge is a few object spreads per
 drawn cell, and only drawn cells are styled.
 
-**Cost per 1,000 rows for conditional formatting: 4.16 → 1.76 → 1.72 → 2.39 ms.**
+**Cost per 1,000 rows for conditional formatting: 4.41 → 1.76 → 1.81 → 2.14 ms.**
 Flat, not rising. That is the number that matters: a super-linear cost is
 invisible at the sizes people usually test and fatal at the ones they do not.
 
@@ -425,5 +429,235 @@ cell is skipped and counted, never plotted as zero.
 - **No authentication or authorization change.** Login limit remains 10 per
   15 minutes.
 - **No unrelated change.** The diff is confined to the spreadsheet modules, their
-  tests, the schema additions and this document.
+  tests, the schema additions, the `shared/` workspace package and its Vite alias,
+  and this document.
 - **No history rewrite, no force-push.**
+
+---
+
+## 12. The shared number-format engine (Phase 3.7.2.1)
+
+### The production failure
+
+The Vercel build for the frontend failed with:
+
+```
+[vite]: Rollup failed to resolve import
+"@vozinsight/server/src/services/numberFormat.js"
+Importer: client/src/components/spreadsheet/numberFormat.js
+```
+
+Every local build passed. That gap is the whole story, so it is worth stating
+precisely.
+
+The client imported the engine **through the server package**. That specifier only
+resolved because `npm install` at the repository root creates a workspace symlink:
+
+```
+node_modules/@vozinsight/server -> ../../server
+node_modules/@vozinsight/client -> ../../client
+```
+
+Vercel's project root directory for the frontend is `client/` — which the
+`client/vercel.json` file already implied, and which Vercel's own deployment
+metadata confirms (`rootDirectory: "client"`). Its install therefore runs *inside*
+`client/`, where `@vozinsight/server` is not a dependency. No symlink is created,
+nothing resolves, and Rollup fails.
+
+Every local build ran `npm install` at the root, so the symlink always existed and
+the failure was invisible until it reached production.
+
+### Why the obvious fixes were rejected
+
+- **An `exports` map on the server package.** Cannot work: the package is not
+  installed in Vercel's build context at all, so there is nothing to resolve.
+- **Aliasing `@vozinsight/server` to `../server`.** Works, but points the browser
+  at the server source tree. Any future client import from there would silently
+  bundle Mongoose into the browser, and nothing would fail until the bundle grew a
+  server dependency.
+- **Marking the import external.** Forbidden by the brief, and it hides the error
+  instead of fixing it.
+
+### The architecture that shipped
+
+The engine moved to a dedicated browser-safe workspace package:
+
+```
+shared/
+  package.json          @vozinsight/shared, no dependencies
+  src/numberFormat.js   the engine, moved verbatim (history preserved)
+```
+
+Two independent resolution paths, so neither depends on how the install was run:
+
+1. **The client** imports `@vozinsight/shared`, and `client/vite.config.js` aliases
+   that specifier to the single file on disk, computed from the config's own
+   location:
+
+   ```js
+   const sharedNumberFormat = fileURLToPath(
+     new URL('../shared/src/numberFormat.js', import.meta.url),
+   );
+   ```
+
+   Using `import.meta.url` rather than the process working directory means the
+   path is correct whether the build runs at the repository root or inside
+   `client/`. The alias points at one file, not a directory — a directory alias
+   would let any future client import pull in whatever else the shared package
+   grows.
+
+2. **The server** imports the engine through `server/src/services/numberFormat.js`,
+   which is now a one-line re-export shim using a **relative** path:
+
+   ```js
+   export * from '../../../shared/src/numberFormat.js';
+   ```
+
+   Relative rather than the `@vozinsight/shared` specifier, so a bare
+   `cd server && npm install` does not depend on a workspace link having been
+   created. Every existing server import keeps working unchanged.
+
+### One implementation, not two that agree
+
+`server/test/sharedNumberFormat.test.js` pins object identity, not behavioural
+equivalence:
+
+```js
+assert.equal(clientSurface.formatValue, shared.formatValue);
+assert.equal(serverShim.formatValue, shared.formatValue);
+```
+
+Two copies that behave the same today drift the first time someone fixes an edge
+case in one of them, and the symptom is a grid showing `₹1,23,456.78` while the
+exported XLSX opens as `₹123456.78`. The same suite asserts the shim re-exports
+exactly 37 names — no additions, no drops — and that the engine has zero imports,
+no `require`, no Mongoose, no `process.env` and no Node built-ins.
+
+### Browser safety
+
+`client/test/browserBundleSafety.test.js` statically asserts that no shipped client
+module imports `@vozinsight/server`, escapes into `server/src/`, or uses a Node
+built-in or `process.env`. Test files are exempt, with the reason recorded:
+`ribbonConfig.test.js` legitimately imports `server/src/services/formulaEngine.js`
+to check the formula-function list against the server's own, and it never enters
+the bundle.
+
+The guard was proven non-vacuous by temporarily reintroducing a server import and a
+`mongoose` import into a shipped client module: three assertions fired.
+
+### Vercel-style verification
+
+The build is reproduced the way Vercel runs it — a clean `git archive` of the
+commit, `npm install` executed **inside `client/` alone**, then `npx vite build`:
+
+- `@vozinsight` is absent from `client/node_modules`, exactly as on Vercel.
+- `npx vite build` exits 0.
+- The bundle contains the engine (verified by string literals that survive
+  minification, not by identifier names).
+- `mongoose`, `node:fs`, `node:path`, `node:child_process`, `process.env`,
+  `@vozinsight/server`, `server/src`, `MONGODB_URI`, `exceljs` and `JWT_SECRET`
+  appear in **zero** bundle files.
+
+The negative control matters as much as the pass: removing the alias from that same
+clean checkout reproduces the original failure class —
+
+```
+[vite]: Rollup failed to resolve import "@vozinsight/shared" from
+".../client/src/components/spreadsheet/numberFormat.js"
+```
+
+— same importer, same failure mode. That is what makes the fix demonstrably
+load-bearing rather than incidental.
+
+---
+
+## 13. Deployment verification
+
+Verified against commit `97f60aff6aa4c366368b60a0142bf1a32d20d7fd`.
+
+| | Frontend | Backend |
+| --- | --- | --- |
+| Vercel project | `vozinsight-frontend` | `vozinsight-backend` |
+| Root directory | `client` | `server` |
+| Status | `success` — `Deployment has completed` | `success` — `Deployment has completed` |
+| Commit status timestamp | 2026-12-30T04:15:37Z | 2026-12-30T04:15:25Z |
+| Vercel state | `DEPLOYED` | `DEPLOYED` |
+
+The commit was created at 2026-12-30T04:13:44Z, and both deployment statuses are
+timestamped after it, so these are fresh deployments for that commit and not a
+stale status carried over from an earlier one. The Vercel bot comment on the pull
+request was likewise updated at 04:15:37Z.
+
+**Limitation, stated plainly:** the preview URLs could not be fetched from the
+audit environment — its outbound network access is restricted to GitHub, npm and
+PyPI, so `*.vercel.app` is unreachable (`HTTP 000`, TLS failure). No HTTP smoke
+test was performed and none is claimed. The evidence above is Vercel's own
+deployment metadata and commit statuses, which is the authoritative record of
+whether the build and deployment succeeded.
+
+---
+
+## 14. Defects found during the acceptance audit
+
+The audit re-verified the implementation rather than trusting the previous
+reports, and found one genuine defect.
+
+### A number-format parity test that proved nothing
+
+`server/test/sharedNumberFormat.test.js` contained a test named *"every category
+renders identically through the client and the server"*. It called:
+
+```js
+const format = shared.parseNumberFormat({ category, ...(CATEGORY_OPTIONS[category] || {}) });
+const fromClient = clientSurface.formatValue(value, format);
+```
+
+Two things were wrong, and together they made the test vacuous:
+
+1. `parseNumberFormat` does not parse a format for rendering. It returns a MongoDB
+   update document — `{ set: { category }, remove: [] }` — for persistence.
+2. `formatValue` has the signature `(value, columnType, numberFormat, options)`.
+   Passing the update document as the second argument put it in `columnType`,
+   which the engine accepts for API compatibility and never reads, and left
+   `numberFormat` undefined. The engine therefore fell through to `general` and
+   returned `String(value)`.
+
+So all ten categories rendered as their raw input, all three paths agreed, and the
+test passed — while a completely broken renderer would also have passed.
+
+This was confirmed by a negative control: forcing the engine's category to
+`'general'` made the new anti-vacuity test fail while the original parity test
+still passed.
+
+**The fix** builds real stored formats per category, sanitizes them through
+`sanitizeStoredNumberFormat` (which returns `null` for `general`, because `general`
+means "no format"), and renders through the same four-argument call the grid uses:
+
+```js
+const format = shared.sanitizeStoredNumberFormat(STORED_FORMATS[category]);
+const fromClient = clientSurface.formatValue(value, 'auto', format);
+const fromServer = serverShim.formatValue(value, 'auto', format);
+```
+
+A second test, *"the parity test is not vacuous: nine of the ten categories really
+transform the value"*, pins that nine of the ten categories change the text and
+that `general` is identity by design. Verified outputs:
+
+| Category | Value | Rendered |
+| --- | --- | --- |
+| general | `1234567.89` | `1234567.89` (identity, by design) |
+| number | `1234567.89` | `12,34,568` |
+| currency | `1234567.89` | `₹12,34,567.89` |
+| accounting | `-1234567.89` | `(₹12,34,567.89)` |
+| percentage | `0.1875` | `18.75%` |
+| date | `2024-03-15` | `15/03/2024` |
+| time | `2024-03-15T09:30:00.000Z` | `09:30` |
+| scientific | `1234567.89` | `1.23E+06` |
+| fraction | `3.75` | `3 3/4` |
+| custom | `1234567.89` | `12,34,567.89` |
+
+The rendering itself was never broken — `client/src/components/spreadsheet/
+numberFormat.test.js` exercises it properly through `displayFormatted`, which is the
+path the grid actually uses. The defect was a second test that reported coverage it
+did not provide, which is the more dangerous kind: a future regression in the
+cross-path parity would have been reported green.

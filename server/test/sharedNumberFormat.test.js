@@ -47,14 +47,23 @@ const CATEGORIES = [
 ];
 
 /**
- * The options each category needs to be constructed at all.
+ * The stored format each category needs to be rendered at all.
  *
- * `custom` is the one category that cannot be built from a category name alone — it
- * needs a pattern — so it is given one here rather than being skipped, which would
- * leave the most complex of the ten untested.
+ * A category name alone is not enough to draw anything: `currency` needs a currency
+ * code and `custom` needs a pattern. These are the shapes a user actually saves, so
+ * each one exercises a real rendering path rather than a default.
  */
-const CATEGORY_OPTIONS = {
-  custom: { pattern: '#,##0.00;[Red](#,##0.00)' },
+const STORED_FORMATS = {
+  general: { category: 'general' },
+  number: { category: 'number', decimals: 0 },
+  currency: { category: 'currency', currency: 'INR', decimals: 2 },
+  accounting: { category: 'accounting', currency: 'INR', decimals: 2 },
+  percentage: { category: 'percentage', decimals: 2 },
+  date: { category: 'date', pattern: 'dd/mm/yyyy' },
+  time: { category: 'time', pattern: 'hh:mm' },
+  scientific: { category: 'scientific' },
+  fraction: { category: 'fraction' },
+  custom: { category: 'custom', pattern: '#,##0.00;[Red](#,##0.00)' },
 };
 
 /** A representative value for each category, chosen to exercise a real code path. */
@@ -97,10 +106,24 @@ test('the server shim re-exports exactly the shared surface', () => {
 
 test('every category renders identically through the client and the server', () => {
   for (const category of CATEGORIES) {
-    const format = shared.parseNumberFormat({ category, ...(CATEGORY_OPTIONS[category] || {}) });
+    // The grid renders through `formatValue(value, columnType, numberFormat, options)`.
+    // `columnType` is accepted for API compatibility and unused by the engine, so it
+    // is passed as `'auto'` exactly as the grid does — passing the format itself here
+    // would leave `numberFormat` undefined and make every category fall through to
+    // `general`, which returns the value unchanged and would let this test pass while
+    // proving nothing.
+    const format = shared.sanitizeStoredNumberFormat(STORED_FORMATS[category]);
+    // `general` is the "no format" category, so the sanitizer returns null for it and
+    // the engine falls through to the plain string. That is the documented behaviour,
+    // not a failure, so a null is acceptable only there.
+    if (category === 'general') {
+      assert.equal(format, null, 'general sanitizes to no format');
+    } else {
+      assert.ok(format, `${category} produced no usable format`);
+    }
     const value = SAMPLE[category];
-    const fromClient = clientSurface.formatValue(value, format);
-    const fromServer = serverShim.formatValue(value, format);
+    const fromClient = clientSurface.formatValue(value, 'auto', format);
+    const fromServer = serverShim.formatValue(value, 'auto', format);
     assert.equal(
       fromClient,
       fromServer,
@@ -110,6 +133,32 @@ test('every category renders identically through the client and the server', () 
     // being broken, so the result must be a real string.
     assert.equal(typeof fromClient, 'string');
   }
+});
+
+test('the parity test is not vacuous: nine of the ten categories really transform the value', () => {
+  // The assertion above compares three paths, so if all three returned the raw input
+  // it would still pass. This test is the guard against that: it pins that the
+  // categories that are supposed to format actually change the text.
+  let formatted = 0;
+  for (const category of CATEGORIES) {
+    const format = shared.sanitizeStoredNumberFormat(STORED_FORMATS[category]);
+    const value = SAMPLE[category];
+    const rendered = shared.formatValue(value, 'auto', format);
+    const raw = String(value);
+    if (category === 'general') {
+      // `general` is identity by design — it is the "no format" category, and the
+      // sanitizer returns null for it, so the engine has nothing to apply.
+      assert.equal(rendered, raw, 'general must leave the value unchanged');
+    } else {
+      assert.notEqual(
+        rendered,
+        raw,
+        `${category} must transform the value; rendering it as the raw string means the format was never applied`,
+      );
+      formatted += 1;
+    }
+  }
+  assert.equal(formatted, 9, 'nine of the ten categories must actually format');
 });
 
 test('the client adds its own surface on top of the shared engine', () => {
