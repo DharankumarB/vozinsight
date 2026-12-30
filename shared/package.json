@@ -1,0 +1,14 @@
+{
+  "name": "@vozinsight/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Code shared by the VozInsight client and server. Must stay browser-safe: no Node built-ins, no Mongoose, no secrets.",
+  "exports": {
+    ".": "./src/numberFormat.js",
+    "./numberFormat.js": "./src/numberFormat.js"
+  },
+  "files": [
+    "src"
+  ]
+}
