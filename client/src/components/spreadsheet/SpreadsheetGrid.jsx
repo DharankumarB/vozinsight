@@ -17,7 +17,7 @@ import {
   typedValue,
 } from './spreadsheetEngine.js';
 import { buildPasteFormattingUpdates, canOverflow, selectionStyleMatrix, styleToCss } from './cellStyle.js';
-import { combinedCellCss, tableForCell } from './tableStyle.js';
+import { combinedCellCss, tableCssForCell, tableForCell } from './tableStyle.js';
 import { buildMergeLookup, mergeAt, visibleColumnSpan } from './cellMerge.js';
 import { displayFormatted, numberFormatOf } from './numberFormat.js';
 
@@ -667,12 +667,21 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                       allowOverflow: style?.wrap === 'overflow' && !merge
                         && canOverflow(sourceRow, anchorColumn, visibleColumns),
                     });
-                    // Table presentation first, permanent formatting second: the
-                    // table fills in what the cell does not set and never overrides
-                    // it. `combinedCellCss` states that ordering in one place.
+                    // Three layers, and the order is the contract:
+                    //   table presentation  (fills in what nothing else sets)
+                    //   permanent formatting (what the user applied)
+                    //   conditional formatting (a matching rule wins over both)
+                    // A rule that did not win over the cell's own fill would be
+                    // invisible whenever the cell was already coloured, which is
+                    // exactly when a highlight matters most.
                     const table = tableForCell(tables, anchorColumn, row.rowIndex, columns);
-                    const cellStyle = table
-                      ? combinedCellCss(table, anchorColumn, row.rowIndex, columns, permanentCss)
+                    const tableCss = table
+                      ? tableCssForCell(table, anchorColumn, row.rowIndex, columns)
+                      : null;
+                    const conditionalStyle = sourceRow?.conditionalFormatting?.[anchorColumn];
+                    const conditionalCss = conditionalStyle ? styleToCss(conditionalStyle) : null;
+                    const cellStyle = (tableCss || conditionalCss)
+                      ? combinedCellCss(tableCss, permanentCss, conditionalCss)
                       : permanentCss;
                     // The span is clamped to what the window can actually draw:
                     // a merge whose anchor is scrolled above the viewport is

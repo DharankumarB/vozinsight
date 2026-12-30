@@ -143,21 +143,26 @@ export function tableCssForCell(table, column, rowIndex, columns = []) {
 }
 
 /**
- * The combined presentation for a cell: table underneath, permanent style on top.
+ * The combined presentation for a cell, in the order the contract requires.
+ *
+ *   table  ->  permanent  ->  conditional
+ *
+ * Table presentation fills in what nothing else sets; the user's own formatting
+ * overrides it; a matching conditional rule overrides both, because a highlight
+ * that lost to an existing fill would be invisible exactly when it matters most.
  *
  * Kept as its own function so the ordering is stated once, in a test, rather than
  * being implicit in a spread somewhere in the grid's render loop.
  *
- * @param {object|null} table
- * @param {string} column
- * @param {number} rowIndex
- * @param {string[]} columns
- * @param {object} permanentStyle the cell's own stored formatting, as CSS
+ * @param {object|null} tableCss the table's contribution, already as CSS
+ * @param {object|null} permanentCss the cell's own stored formatting, as CSS
+ * @param {object|null} conditionalCss a matching rule's contribution, as CSS
  * @returns {object}
  */
-export function combinedCellCss(table, column, rowIndex, columns, permanentStyle) {
+export function combinedCellCss(tableCss, permanentCss, conditionalCss) {
   return {
-    ...tableCssForCell(table, column, rowIndex, columns),
-    ...(permanentStyle || {}),
+    ...(tableCss || {}),
+    ...(permanentCss || {}),
+    ...(conditionalCss || {}),
   };
 }

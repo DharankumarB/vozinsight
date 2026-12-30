@@ -139,22 +139,54 @@ describe('the layer order', () => {
   it('lets the permanent style win over the table', () => {
     // This is the property that makes a table safe to delete: it never owned the
     // cell's own formatting, so removing it restores exactly what was there.
-    const combined = combinedCellCss(table(), 'City', 7, COLUMNS, { background: '#1f8a4c' });
+    const tableCss = tableCssForCell(table(), 'City', 7, COLUMNS);
+    const combined = combinedCellCss(tableCss, { background: '#1f8a4c' }, null);
     expect(combined.background).toBe('#1f8a4c');
   });
 
   it('keeps table properties the cell does not set', () => {
-    const combined = combinedCellCss(table(), 'City', 5, COLUMNS, { color: '#ffffff' });
+    const tableCss = tableCssForCell(table(), 'City', 5, COLUMNS);
+    const combined = combinedCellCss(tableCss, { color: '#ffffff' }, null);
     expect(combined.color).toBe('#ffffff');
     expect(combined.background).toBeTruthy();
     expect(combined.borderBottom).toBeTruthy();
   });
 
   it('applies the table alone when the cell has no formatting', () => {
-    expect(combinedCellCss(table(), 'City', 5, COLUMNS, null).background).toBeTruthy();
+    const tableCss = tableCssForCell(table(), 'City', 5, COLUMNS);
+    expect(combinedCellCss(tableCss, null, null).background).toBeTruthy();
   });
 
   it('applies no table when there is none', () => {
-    expect(combinedCellCss(null, 'City', 5, COLUMNS, { background: '#1f8a4c' })).toEqual({ background: '#1f8a4c' });
+    expect(combinedCellCss(null, { background: '#1f8a4c' }, null)).toEqual({ background: '#1f8a4c' });
+  });
+
+  it('lets a conditional rule win over the permanent style', () => {
+    // A highlight that lost to an existing fill would be invisible exactly when it
+    // matters most: on a cell the user has already coloured.
+    const combined = combinedCellCss(null, { background: '#1f8a4c' }, { background: '#ff0000' });
+    expect(combined.background).toBe('#ff0000');
+  });
+
+  it('preserves permanent properties a conditional rule does not set', () => {
+    const combined = combinedCellCss(
+      null,
+      { background: '#1f8a4c', color: '#ffffff' },
+      { background: '#ff0000' },
+    );
+    expect(combined.background).toBe('#ff0000');
+    expect(combined.color).toBe('#ffffff');
+  });
+
+  it('orders all three layers table -> permanent -> conditional', () => {
+    const tableCss = { background: 'rgba(122,76,255,0.18)', fontWeight: 600 };
+    const combined = combinedCellCss(tableCss, { background: '#1f8a4c' }, { background: '#ff0000' });
+    expect(combined.background).toBe('#ff0000');
+    // The table still contributes what nobody above it set.
+    expect(combined.fontWeight).toBe(600);
+  });
+
+  it('tolerates every layer being absent', () => {
+    expect(combinedCellCss(null, null, null)).toEqual({});
   });
 });
