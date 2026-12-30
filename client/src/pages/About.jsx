@@ -161,9 +161,67 @@ export default function About() {
         </p>
       </section>
 
+      {/*
+        Parent-company branding.
+
+        Kept deliberately separate from the product sections above: those describe
+        VozInsight in violet on a dark-violet card, while this one is a near-black
+        cinematic panel that carries VozLook Studios' own gold-and-violet palette.
+        The gold is taken from the studio logo's own pixels (its dominant golds are
+        #f0e070 and #e0d060), so the accent is the brand's, not an invented one.
+
+        The logo is the official asset at `client/public/vozlook-studios-logo.png`
+        (512x565). It is sized with `width`/`height` auto plus max constraints, so
+        the intrinsic ratio is preserved and it is never cropped, stretched or
+        recoloured.
+
+        There is deliberately no link to a studio website: no verified VozLook
+        Studios URL exists anywhere in this repository, and inventing one would put
+        an unverified address in front of users.
+      */}
+      <section
+        className="about-company about-section"
+        id="about-company"
+        aria-labelledby="about-company-title"
+      >
+        <p className="about-company-eyebrow">A PRODUCT BY</p>
+        <div className="about-company-mark">
+          <img
+            className="about-company-logo"
+            src="/vozlook-studios-logo.png"
+            alt="VozLook Studios"
+            width="512"
+            height="565"
+          />
+        </div>
+        <h2 id="about-company-title">VozLook Studios</h2>
+        <p className="about-company-tagline">Imagine. Design. Build. Impact.</p>
+        <p className="about-company-description">
+          VozLook Studios is the creative technology studio behind VozInsight, bringing together AI,
+          design and innovation to build meaningful digital products.
+        </p>
+      </section>
+
       <footer className="about-footer">
+        <div className="about-footer-brands">
+          <img
+            className="about-footer-product-logo"
+            src="/vozinsight-logo.png"
+            alt="VozInsight"
+            width="512"
+            height="512"
+          />
+          <span className="about-footer-brand-divider" aria-hidden="true" />
+          <img
+            className="about-footer-company-logo"
+            src="/vozlook-studios-logo.png"
+            alt="VozLook Studios"
+            width="512"
+            height="565"
+          />
+        </div>
         <p className="about-footer-credit">
-          VozInsight is a product by <strong>VozLook Studios</strong>.
+          A Product by <strong>VozLook Studios</strong>.
         </p>
         <small className="about-footer-legal">© 2026 VozLook Studios. All Rights Reserved.</small>
       </footer>

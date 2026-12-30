@@ -80,10 +80,43 @@ describe('About page', () => {
       screen.getByText(/Make data analysis more accessible, understandable and actionable/i),
     ).toBeTruthy();
 
-    const credit = screen.getByText(/VozInsight is a product by/);
+    const credit = screen.getByText(/A Product by/);
     expect(credit).toBeTruthy();
     expect(within(credit).getByText('VozLook Studios')).toBeTruthy();
     expect(screen.getByText('© 2026 VozLook Studios. All Rights Reserved.')).toBeTruthy();
+  });
+
+  it('presents VozLook Studios as the parent company with the official logo', () => {
+    renderAbout();
+
+    const company = screen.getByRole('region', { name: 'VozLook Studios' });
+
+    // "A PRODUCT BY" sits above the mark, in that order.
+    expect(within(company).getByText('A PRODUCT BY')).toBeTruthy();
+
+    // The official studio asset — not a re-created wordmark, not a placeholder.
+    // Scoped to the company section because the footer repeats the same mark.
+    const logo = within(company).getByRole('img', { name: 'VozLook Studios' });
+    expect(logo.getAttribute('src')).toBe('/vozlook-studios-logo.png');
+    // The intrinsic size is declared so the browser reserves the correct box and
+    // the 512:565 ratio is preserved rather than stretched to fit.
+    expect(logo.getAttribute('width')).toBe('512');
+    expect(logo.getAttribute('height')).toBe('565');
+
+    expect(within(company).getByRole('heading', { level: 2, name: 'VozLook Studios' })).toBeTruthy();
+    expect(
+      within(company).getByText(/VozLook Studios is the creative technology studio behind VozInsight/i),
+    ).toBeTruthy();
+  });
+
+  it('does not invent a studio website link', () => {
+    renderAbout();
+
+    // No verified VozLook Studios URL exists anywhere in this repository, so the
+    // company section offers none. If a real URL is ever added, update this test
+    // alongside it rather than deleting it.
+    const company = screen.getByRole('region', { name: 'VozLook Studios' });
+    expect(company.querySelector('a')).toBeNull();
   });
 
   it('keeps the Explore action on the existing workspace route', () => {
@@ -112,7 +145,7 @@ describe('About page', () => {
     }
   });
 
-  it('no longer carries the sections that added length without information', () => {
+  it('keeps the removed sections gone and confines the studio tagline to its own section', () => {
     renderAbout();
 
     // These were the page's bulk: vision/mission statements, an abstract "why
@@ -131,7 +164,13 @@ describe('About page', () => {
       expect(screen.queryByRole('heading', { name: heading })).toBeNull();
     }
 
-    expect(screen.queryByText(/Imagine\. Design\. Build\. Impact\./i)).toBeNull();
+    // The studio tagline is the parent company's own brand line, so it is
+    // required — but only inside the dedicated company section. It must not
+    // reappear as product-page filler.
+    const studioTagline = screen.getAllByText(/Imagine\. Design\. Build\. Impact\./i);
+    expect(studioTagline).toHaveLength(1);
+    expect(studioTagline[0].closest('.about-company')).toBeTruthy();
+
     expect(screen.queryByText(/Artificial Intelligence & Machine Learning/i)).toBeNull();
     expect(screen.queryByText(/Creative & Graphic Design/i)).toBeNull();
     expect(screen.queryByText(/Don.t just build projects to show what you can create/i)).toBeNull();
@@ -147,11 +186,21 @@ describe('About page', () => {
 
     // Every section is reachable by a heading, so screen-reader users can
     // navigate the page by its structure.
-    for (const label of ['Core capabilities', 'How it works', 'Product purpose']) {
+    for (const label of [
+      'Core capabilities',
+      'How it works',
+      'Product purpose',
+      'VozLook Studios',
+    ]) {
       expect(screen.getByRole('heading', { name: label })).toBeTruthy();
     }
 
-    for (const id of ['about-capabilities', 'about-how-it-works', 'about-purpose']) {
+    for (const id of [
+      'about-capabilities',
+      'about-how-it-works',
+      'about-purpose',
+      'about-company',
+    ]) {
       expect(document.getElementById(id)).toBeTruthy();
     }
   });

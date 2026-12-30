@@ -70,7 +70,7 @@ test.describe('About page — real Chromium', () => {
     await expect(
       aboutPage.getByText(/Make data analysis more accessible, understandable and actionable/i),
     ).toBeVisible();
-    await expect(aboutPage.getByText(/VozInsight is a product by/)).toBeVisible();
+    await expect(aboutPage.getByText(/A Product by/)).toBeVisible();
 
     expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
   });
@@ -142,10 +142,90 @@ test.describe('About page — real Chromium', () => {
       await expect(aboutPage.getByRole('heading', { name: heading })).toHaveCount(0);
     }
 
-    await expect(aboutPage.getByText(/Imagine\. Design\. Build\. Impact\./i)).toHaveCount(0);
+    // The studio tagline is the parent company's own brand line, so it is now
+    // required — but only inside the dedicated company section, never as
+    // product-page filler. Asserting both counts is what proves the confinement:
+    // one inside `.about-company` and one in the whole page means it is nowhere
+    // else.
+    await expect(
+      aboutPage.locator('.about-company').getByText(/Imagine\. Design\. Build\. Impact\./i),
+    ).toHaveCount(1);
+    await expect(aboutPage.getByText(/Imagine\. Design\. Build\. Impact\./i)).toHaveCount(1);
     await expect(aboutPage.getByText(/AI × DESIGN × INNOVATION/i)).toHaveCount(0);
     await expect(aboutPage.getByText(/Creative & Graphic Design/i)).toHaveCount(0);
     await expect(aboutPage.getByText(/Don.t just build projects to show what you can create/i)).toHaveCount(0);
+
+    expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
+  });
+
+  test('shows the VozLook Studios parent-company branding with the official logo', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await openAbout(page);
+
+    const company = page.locator('.about-company');
+    await expect(company).toHaveCount(1);
+
+    // The spec's display order, top to bottom.
+    await expect(company.getByText('A PRODUCT BY')).toBeVisible();
+    await expect(company.getByRole('heading', { level: 2, name: 'VozLook Studios' })).toBeVisible();
+    await expect(company.getByText(/Imagine\. Design\. Build\. Impact\./i)).toBeVisible();
+    await expect(
+      company.getByText(/VozLook Studios is the creative technology studio behind VozInsight/i),
+    ).toBeVisible();
+
+    // The official studio asset — not a re-created wordmark or a placeholder.
+    const logo = company.locator('.about-company-logo');
+    await expect(logo).toHaveAttribute('src', '/vozlook-studios-logo.png');
+    await expect(logo).toHaveAttribute('alt', 'VozLook Studios');
+
+    // The failure modes a jsdom test cannot see: a logo that never painted, or
+    // one stretched or cropped to fit its box.
+    const metrics = await logo.evaluate((img) => {
+      const rect = img.getBoundingClientRect();
+      return {
+        naturalWidth: img.naturalWidth,
+        naturalHeight: img.naturalHeight,
+        complete: img.complete,
+        width: rect.width,
+        height: rect.height,
+        objectFit: getComputedStyle(img).objectFit,
+      };
+    });
+    expect(metrics.complete, 'the studio logo should have finished loading').toBe(true);
+    expect(metrics.naturalWidth).toBe(512);
+    expect(metrics.naturalHeight).toBe(565);
+    expect(metrics.width).toBeGreaterThan(0);
+    expect(metrics.height).toBeGreaterThan(0);
+    expect(metrics.objectFit).toBe('contain');
+
+    const intrinsicRatio = metrics.naturalWidth / metrics.naturalHeight;
+    const renderedRatio = metrics.width / metrics.height;
+    expect(
+      Math.abs(renderedRatio - intrinsicRatio),
+      `studio logo aspect ratio drifted: rendered ${renderedRatio.toFixed(4)} vs intrinsic ${intrinsicRatio.toFixed(4)}`,
+    ).toBeLessThan(0.02);
+
+    // The footer carries both identities, with the studio mark secondary.
+    const footer = page.locator('.about-footer');
+    await expect(footer.locator('.about-footer-product-logo')).toHaveAttribute(
+      'src',
+      '/vozinsight-logo.png',
+    );
+    await expect(footer.locator('.about-footer-company-logo')).toHaveAttribute(
+      'src',
+      '/vozlook-studios-logo.png',
+    );
+    await expect(footer.getByText(/A Product by/)).toBeVisible();
+    await expect(footer.getByText('© 2026 VozLook Studios. All Rights Reserved.')).toBeVisible();
+
+    const productBox = await footer.locator('.about-footer-product-logo').boundingBox();
+    const footerStudioBox = await footer.locator('.about-footer-company-logo').boundingBox();
+    expect(productBox.height).toBeGreaterThan(0);
+    expect(footerStudioBox.height).toBeGreaterThan(0);
+    // Secondary placement: the footer mark is smaller than the section mark.
+    expect(footerStudioBox.height).toBeLessThan(metrics.height);
 
     expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
   });
@@ -198,6 +278,20 @@ test.describe('About page — real Chromium', () => {
           `card ${index} overflows the right edge at ${view.width}px`,
         ).toBeLessThanOrEqual(view.width + 1);
         expect(box.x, `card ${index} overflows the left edge at ${view.width}px`).toBeGreaterThanOrEqual(-1);
+      }
+
+      // The studio panel, its logo and the footer lockup must stay on-screen too.
+      for (const selector of ['.about-company', '.about-company-logo', '.about-footer-brands']) {
+        const box = await page.locator(selector).boundingBox();
+        expect(box, `${selector} should have a layout box`).not.toBeNull();
+        expect(
+          box.x + box.width,
+          `${selector} overflows the right edge at ${view.width}px`,
+        ).toBeLessThanOrEqual(view.width + 1);
+        expect(
+          box.x,
+          `${selector} overflows the left edge at ${view.width}px`,
+        ).toBeGreaterThanOrEqual(-1);
       }
 
       await page.screenshot({
