@@ -50,14 +50,27 @@ test.describe('About page — real Chromium', () => {
 
     await openAbout(page);
 
+    // The h1 is asserted against the document: exactly one top-level heading on
+    // the page is a real accessibility property, and the workspace layout
+    // renders no h1 of its own.
     await expect(page.getByRole('heading', { level: 1, name: 'About VozInsight' })).toBeVisible();
-    await expect(page.getByText('Turn Data Into Decisions.')).toBeVisible();
+
+    // The body copy is asserted inside `.about-page`. The tagline
+    // "Turn Data Into Decisions." also appears in AuthLayout, Dashboard and
+    // DatasetReport, so a document-wide query would be ambiguous the moment any
+    // of those renders on the same route.
+    const aboutPage = page.locator('.about-page');
+    await expect(aboutPage.getByText('Turn Data Into Decisions.')).toBeVisible();
     await expect(
-      page.getByText(/VozInsight is an intelligent data analytics platform that transforms raw datasets into meaningful insights/i),
+      aboutPage.getByText(/VozInsight is an intelligent data analytics platform that transforms raw datasets into meaningful insights/i),
     ).toBeVisible();
     await expect(
-      page.getByText(/Upload your data, understand its quality, explore interactive visualisations and discover answers/i),
+      aboutPage.getByText(/Upload your data, understand its quality, explore interactive visualisations and discover answers/i),
     ).toBeVisible();
+    await expect(
+      aboutPage.getByText(/Make data analysis more accessible, understandable and actionable/i),
+    ).toBeVisible();
+    await expect(aboutPage.getByText(/VozInsight is a product by/)).toBeVisible();
 
     expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
   });
@@ -106,6 +119,17 @@ test.describe('About page — real Chromium', () => {
 
     // These were the page's bulk. They are gone on purpose; this is what stops
     // them quietly returning.
+    //
+    // Every assertion is scoped to `.about-page`, not to the whole document.
+    // The About page renders inside `DashboardLayout`, whose sidebar carries a
+    // VozLook Studios lockup containing "Imagine. Design. Build. Impact." —
+    // persistent workspace chrome that is legitimately present on every page and
+    // has nothing to do with the About page. Asserting against the document made
+    // this test fail on text the rewrite never touched; asserting against the
+    // page itself is what actually tests the change.
+    const aboutPage = page.locator('.about-page');
+    await expect(aboutPage).toHaveCount(1);
+
     for (const heading of [
       'Our Vision',
       'Our Mission',
@@ -115,13 +139,13 @@ test.describe('About page — real Chromium', () => {
       'Building Technology That Creates Impact.',
       'Your Data Has More to Tell.',
     ]) {
-      await expect(page.getByRole('heading', { name: heading })).toHaveCount(0);
+      await expect(aboutPage.getByRole('heading', { name: heading })).toHaveCount(0);
     }
 
-    await expect(page.getByText(/Imagine\. Design\. Build\. Impact\./i)).toHaveCount(0);
-    await expect(page.getByText(/AI × DESIGN × INNOVATION/i)).toHaveCount(0);
-    await expect(page.getByText(/Creative & Graphic Design/i)).toHaveCount(0);
-    await expect(page.getByText(/Don.t just build projects to show what you can create/i)).toHaveCount(0);
+    await expect(aboutPage.getByText(/Imagine\. Design\. Build\. Impact\./i)).toHaveCount(0);
+    await expect(aboutPage.getByText(/AI × DESIGN × INNOVATION/i)).toHaveCount(0);
+    await expect(aboutPage.getByText(/Creative & Graphic Design/i)).toHaveCount(0);
+    await expect(aboutPage.getByText(/Don.t just build projects to show what you can create/i)).toHaveCount(0);
 
     expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
   });
