@@ -69,10 +69,7 @@ const FUNCTIONAL_COMMANDS = [
 /** Commands that exist in the design but are not built yet. */
 const PLANNED_COMMANDS = [
   'home.clipboard.format-painter',
-  'home.styles.conditional',
   'home.styles.cell-styles',
-  'insert.tables.table',
-  'insert.charts.chart',
   'insert.pivots.pivot',
   'insert.illustrations.image',
   'insert.links.link',
@@ -88,7 +85,6 @@ const PLANNED_COMMANDS = [
   'formulas.trace-dependents',
   'formulas.show-formulas',
   'data.remove-duplicates',
-  'data.validation',
   'review.notes.note',
   'review.comments.comment',
   'review.protect-sheet',
@@ -178,6 +174,19 @@ describe('ribbon configuration', () => {
       expect(command, `missing command ${id}`).toBeTruthy();
       expect(resolveDisabled(command, READY_CONTEXT), `${id} should be disabled`).toBe(true);
       expect(resolveDisabledReason(command, READY_CONTEXT).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('enables the Phase 3.7.1 commands once a worksheet and a selection are ready', () => {
+    // These four were planned placeholders until Phase 3.7.1 wired them to the
+    // metadata endpoints. They must be live now, and they must still explain
+    // themselves when they cannot run.
+    for (const id of ['home.styles.conditional', 'insert.tables.table', 'insert.charts.chart', 'data.validation']) {
+      const command = findCommand(id);
+      expect(command, `missing command ${id}`).toBeTruthy();
+      expect(resolveDisabled(command, READY_CONTEXT), `${id} should be enabled`).toBe(false);
+      expect(resolveDisabledReason(command, EMPTY_RIBBON_CONTEXT).length, `${id} needs a disabled reason`)
+        .toBeGreaterThan(0);
     }
   });
 

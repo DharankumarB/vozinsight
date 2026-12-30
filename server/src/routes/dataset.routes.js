@@ -29,6 +29,15 @@ import {
   renameSheetFilterView,
   updateDatasetSheetCells,
   updateDatasetSheetFormatting,
+  getDatasetSheetConditionalFormatting,
+  getDatasetSheetCharts,
+  reorderDatasetSheets,
+  getDatasetSheetTables,
+  getDatasetSheetValidations,
+  updateDatasetSheetCharts,
+  updateDatasetSheetConditionalFormatting,
+  updateDatasetSheetTables,
+  updateDatasetSheetValidations,
   updateDatasetSheetLayout,
   updateDatasetSheetMerges,
   updateSheetFilterView,
@@ -154,6 +163,7 @@ router.get('/:datasetId/sheets/:sheetId/views/:viewId', requireAuth, getSheetFil
 router.patch('/:datasetId/sheets/:sheetId/views/:viewId', requireAllowedOrigin, requireAuth, updateSheetFilterView);
 router.patch('/:datasetId/sheets/:sheetId/views/:viewId/rename', requireAllowedOrigin, requireAuth, renameSheetFilterView);
 router.delete('/:datasetId/sheets/:sheetId/views/:viewId', requireAllowedOrigin, requireAuth, deleteSheetFilterView);
+router.patch('/:datasetId/sheets/order', requireAllowedOrigin, requireAuth, reorderDatasetSheets);
 router.post('/:datasetId/sheets', requireAllowedOrigin, requireAuth, createDatasetSheet);
 router.patch('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, renameDatasetSheet);
 router.post('/:datasetId/sheets/:sheetId/duplicate', requireAllowedOrigin, requireAuth, duplicateDatasetSheet);
@@ -161,6 +171,14 @@ router.patch('/:datasetId/sheets/:sheetId/layout', requireAllowedOrigin, require
 router.put('/:datasetId/sheets/:sheetId/merges', requireAllowedOrigin, requireAuth, updateDatasetSheetMerges);
 router.patch('/:datasetId/sheets/:sheetId/cells', requireAllowedOrigin, requireAuth, updateDatasetSheetCells);
 router.patch('/:datasetId/sheets/:sheetId/formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetFormatting);
+router.get('/:datasetId/sheets/:sheetId/validations', requireAuth, getDatasetSheetValidations);
+router.put('/:datasetId/sheets/:sheetId/validations', requireAllowedOrigin, requireAuth, updateDatasetSheetValidations);
+router.get('/:datasetId/sheets/:sheetId/conditional-formatting', requireAuth, getDatasetSheetConditionalFormatting);
+router.put('/:datasetId/sheets/:sheetId/conditional-formatting', requireAllowedOrigin, requireAuth, updateDatasetSheetConditionalFormatting);
+router.get('/:datasetId/sheets/:sheetId/tables', requireAuth, getDatasetSheetTables);
+router.put('/:datasetId/sheets/:sheetId/tables', requireAllowedOrigin, requireAuth, updateDatasetSheetTables);
+router.get('/:datasetId/sheets/:sheetId/charts', requireAuth, getDatasetSheetCharts);
+router.put('/:datasetId/sheets/:sheetId/charts', requireAllowedOrigin, requireAuth, updateDatasetSheetCharts);
 router.delete('/:datasetId/sheets/:sheetId', requireAllowedOrigin, requireAuth, deleteDatasetSheet);
 router.get('/:datasetId/columns', requireAuth, listDatasetColumns);
 router.get('/:datasetId/columns/:column/values', requireAuth, listColumnValues);

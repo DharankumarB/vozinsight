@@ -10,6 +10,15 @@ import {
 import {
   createSheet,
   deleteSheet,
+  getSheetCharts,
+  reorderSheets,
+  getSheetConditionalFormatting,
+  getSheetTables,
+  getSheetValidations,
+  updateSheetCharts,
+  updateSheetConditionalFormatting,
+  updateSheetTables,
+  updateSheetValidations,
   duplicateSheet,
   listSheets,
   renameSheet,
@@ -102,6 +111,127 @@ const numberFormatSchema = z.object({
   locale: z.string().max(32).optional(),
   pattern: z.string().max(120).optional(),
 }).partial().strict();
+
+/**
+ * Payload schema for the data validation endpoints.
+ *
+ * The bounds here are deliberately coarse. The service sanitises each rule —
+ * ranges, operators, list size, message length — and rejects anything the schema
+ * let through, so a malformed rule can never be stored. What the schema adds is a
+ * cheap first line of defence against a payload large enough to matter.
+ */
+/**
+ * Payload schema for the conditional formatting endpoints.
+ *
+ * As with validation, the service does the real sanitising. The schema only
+ * bounds the payload. Note that the style is passed through as a record and the
+ * service decides which keys survive, so a rule cannot smuggle a layout property
+ * in past the renderer.
+ */
+/**
+ * Payload schema for the worksheet table endpoints.
+ *
+ * The service owns the real rules — name validity, uniqueness within the sheet,
+ * overlap, and range bounds. The schema only bounds the payload size.
+ */
+/**
+ * Payload schema for the worksheet chart endpoints.
+ *
+ * The service owns the real rules: the chart type, that the category and series
+ * columns are inside the chart's own range, and that a series is not its own
+ * category. The schema only bounds the payload.
+ */
+/**
+ * Payload schema for the worksheet reorder endpoint.
+ *
+ * The service checks that the list is exactly the sheets that exist. The schema
+ * only bounds its size and shape.
+ */
+export const reorderSheetsSchema = z.object({
+  sheetIds: z.array(z.string().trim().min(1).max(50)).min(1).max(200),
+});
+
+export const chartsSchema = z.object({
+  charts: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    type: z.enum(['column', 'bar', 'line', 'pie', 'area', 'scatter']),
+    title: z.string().max(120).optional(),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    categoryColumn: z.string().trim().min(1).max(200),
+    valueColumns: z.array(z.string().trim().min(1).max(200)).min(1).max(10),
+    showLegend: z.boolean().optional(),
+    width: z.number().int().optional(),
+    height: z.number().int().optional(),
+    anchorRow: z.number().int().min(0).optional(),
+    anchorColumn: z.number().int().min(0).optional(),
+  }).passthrough()).max(30),
+});
+
+export const tablesSchema = z.object({
+  tables: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    name: z.string().trim().min(1).max(255),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    hasHeaders: z.boolean().optional(),
+    style: z.string().max(32).optional(),
+    showRowStripes: z.boolean().optional(),
+    showColumnStripes: z.boolean().optional(),
+    showFirstColumn: z.boolean().optional(),
+    showLastColumn: z.boolean().optional(),
+    autoFilter: z.boolean().optional(),
+  }).passthrough()).max(50),
+});
+
+export const conditionalFormattingSchema = z.object({
+  rules: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    type: z.enum([
+      'greaterThan', 'lessThan', 'equalTo', 'notEqualTo', 'between',
+      'duplicate', 'unique', 'textContains', 'textNotContains',
+      'beginsWith', 'endsWith', 'blank', 'nonBlank',
+    ]),
+    domain: z.enum(['number', 'day', 'text']).optional(),
+    value1: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    value2: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    priority: z.number().int().min(0).optional(),
+    stopIfTrue: z.boolean().optional(),
+    style: z.record(z.string(), z.union([z.string().max(64), z.boolean()])),
+  }).passthrough()).max(200),
+});
+
+export const validationsSchema = z.object({
+  rules: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    startRow: z.number().int().min(0),
+    endRow: z.number().int().min(0),
+    startColumn: z.string().trim().min(1).max(200),
+    endColumn: z.string().trim().min(1).max(200),
+    type: z.enum(['any', 'whole', 'decimal', 'date', 'textLength', 'list']),
+    operator: z.enum(['greaterThan', 'lessThan', 'equalTo', 'notEqualTo', 'between', 'notBetween']).optional(),
+    value1: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    value2: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
+    listValues: z.array(z.union([z.string().max(200), z.number().finite()])).max(255).optional(),
+    allowBlank: z.boolean().optional(),
+    // Nullable because the service's own sanitizer produces `null` for an absent
+    // message (`message || null`). Without `.nullable()` the boundary rejects what
+    // the API itself returns, so a client that reads a rule and writes it back
+    // unchanged gets a 400 — which is exactly what the browser suite found: every
+    // validation dialog failed to close because `inputMessage: null` was refused.
+    inputMessage: z.string().max(225).nullable().optional(),
+    errorMessage: z.string().max(225).nullable().optional(),
+    errorStyle: z.enum(['stop', 'warning', 'information']).optional(),
+  }).passthrough()).max(200),
+});
 
 export const formattingSchema = z.object({
   updates: z.array(z.object({
@@ -277,6 +407,17 @@ export async function duplicateDatasetSheet(request, response) {
   response.status(201).json({ success: true, sheet });
 }
 
+export async function reorderDatasetSheets(request, response) {
+  const parsed = reorderSheetsSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await reorderSheets({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetIds: parsed.data.sheetIds,
+  });
+  response.json({ success: true, ...result });
+}
+
 export async function deleteDatasetSheet(request, response) {
   const result = await deleteSheet({
     ownerId: request.authUserId,
@@ -324,6 +465,90 @@ export async function updateDatasetSheetMerges(request, response) {
     sheetId: request.params.sheetId,
     ranges: parsed.data.ranges,
     confirm: Boolean(parsed.data.confirm),
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetConditionalFormatting(request, response) {
+  const result = await getSheetConditionalFormatting({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetConditionalFormatting(request, response) {
+  const parsed = conditionalFormattingSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetConditionalFormatting({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    rules: parsed.data.rules,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetCharts(request, response) {
+  const result = await getSheetCharts({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetCharts(request, response) {
+  const parsed = chartsSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetCharts({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    charts: parsed.data.charts,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetTables(request, response) {
+  const result = await getSheetTables({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetTables(request, response) {
+  const parsed = tablesSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetTables({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    tables: parsed.data.tables,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function getDatasetSheetValidations(request, response) {
+  const result = await getSheetValidations({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+  });
+  response.json({ success: true, ...result });
+}
+
+export async function updateDatasetSheetValidations(request, response) {
+  const parsed = validationsSchema.safeParse(request.body || {});
+  if (!parsed.success) throw validationError(parsed.error);
+  const result = await updateSheetValidations({
+    ownerId: request.authUserId,
+    datasetId: request.params.datasetId,
+    sheetId: request.params.sheetId,
+    rules: parsed.data.rules,
   });
   response.json({ success: true, ...result });
 }

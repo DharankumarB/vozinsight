@@ -443,7 +443,12 @@ export const RIBBON_GROUPS = Object.freeze({
         command('home.appearance.clear-borders', 'Reset Borders', 'border-clear', {
           disabledWhen: (ctx) => !ctx.hasSelection,
         }),
-        planned('home.styles.conditional', 'Conditional Formatting', 'scan-line', 'Conditional formatting is planned for a later phase'),
+        command('home.styles.conditional', 'Conditional Formatting', 'scan-line', {
+          // The manager works on the current selection, so it needs one. A rule
+          // can also be created for the whole sheet from the dialog, but the
+          // honest default is the cells the user has selected.
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
         planned('home.styles.cell-styles', 'Cell Styles', 'layout-template', 'Cell styles are planned for a later phase'),
       ],
     },
@@ -472,14 +477,20 @@ export const RIBBON_GROUPS = Object.freeze({
       id: 'insert.tables',
       label: 'Tables',
       commands: [
-        planned('insert.tables.table', 'Table', 'table', 'Worksheet tables are planned for a later phase'),
+        command('insert.tables.table', 'Table', 'table', {
+          disabledWhen: (ctx) => !ctx.hasWorksheet || !ctx.hasSelection,
+          disabledReason: 'Select the range to turn into a table',
+        }),
       ],
     },
     {
       id: 'insert.charts',
       label: 'Charts',
       commands: [
-        planned('insert.charts.chart', 'Chart', 'bar-chart', 'Embedding charts in a worksheet is planned for a later phase'),
+        command('insert.charts.chart', 'Chart', 'bar-chart', {
+          disabledWhen: (ctx) => !ctx.hasWorksheet || !ctx.hasSelection,
+          disabledReason: 'Select the data to chart',
+        }),
       ],
     },
     {
@@ -628,7 +639,9 @@ export const RIBBON_GROUPS = Object.freeze({
       label: 'Data Tools',
       commands: [
         planned('data.remove-duplicates', 'Remove Duplicates', 'rows-3', 'Duplicate removal is planned for a later phase'),
-        planned('data.validation', 'Data Validation', 'list-checks', 'Data validation is planned for a later phase'),
+        command('data.validation', 'Data Validation', 'list-checks', {
+          disabledWhen: (ctx) => !ctx.hasWorksheet,
+        }),
       ],
     },
   ],

@@ -8,10 +8,13 @@ import DatasetSheet from '../../src/models/DatasetSheet.js';
  */
 export function installFakeModels(dataset, rows, sheets = []) {
   const originalFindOne = Dataset.findOne;
+  const originalDatasetUpdateOne = Dataset.updateOne;
   const originalFind = DatasetRow.find;
   const originalCount = DatasetRow.countDocuments;
   const originalExists = DatasetRow.exists;
   const originalSheetFindOne = DatasetSheet.findOne;
+  const originalSheetFind = DatasetSheet.find;
+  const originalSheetUpdateOne = DatasetSheet.updateOne;
 
   Dataset.findOne = (filter = {}) => {
     const matches = String(filter._id) === String(dataset._id)
@@ -87,6 +90,15 @@ export function installFakeModels(dataset, rows, sheets = []) {
 
   DatasetRow.countDocuments = (filter = {}) => Promise.resolve(rows.filter((row) => matchesFilter(row, filter)).length);
 
+  // A cell write invalidates the cached profile. Without this the service hangs
+  // on a real Mongoose buffer timeout, which looks like a validation bug and is
+  // not one.
+  Dataset.updateOne = async (filter = {}, update = {}) => {
+    if (String(filter._id) !== String(dataset._id)) return { modifiedCount: 0, matchedCount: 0 };
+    applyUpdate(dataset, update);
+    return { modifiedCount: 1, matchedCount: 1 };
+  };
+
   // Writes are applied to the in-memory rows so a service can be exercised end
   // to end without a MongoDB server. Only the operators the services actually
   // use are implemented: $set and $unset, on top-level or dotted paths.
@@ -135,16 +147,65 @@ export function installFakeModels(dataset, rows, sheets = []) {
     return { modifiedCount: 1, matchedCount: 1 };
   };
 
+  // Worksheet lists: the service sorts by position and reads them back after a
+  // write, so a fake that only answered findOne would hang on a buffer timeout.
+  DatasetSheet.find = (filter = {}) => {
+    let documents = sheets.filter((sheet) => {
+      if (filter.datasetId && String(sheet.datasetId) !== String(filter.datasetId)) return false;
+      if (filter.ownerId && String(sheet.ownerId) !== String(filter.ownerId)) return false;
+      if (filter._id && String(sheet._id) !== String(filter._id)) return false;
+      return true;
+    });
+    const chain = {
+      select() { return chain; },
+      sort(spec = {}) {
+        const keys = Object.entries(spec);
+        documents = [...documents].sort((left, right) => {
+          for (const [key, direction] of keys) {
+            const a = left[key];
+            const b = right[key];
+            if (a === b) continue;
+            if (a === undefined) return 1;
+            if (b === undefined) return -1;
+            const comparison = a < b ? -1 : 1;
+            return direction === -1 ? -comparison : comparison;
+          }
+          return 0;
+        });
+        return chain;
+      },
+      limit(value) { documents = documents.slice(0, value); return chain; },
+      lean() { return Promise.resolve(documents); },
+      then(resolve, reject) { Promise.resolve(documents).then(resolve, reject); },
+    };
+    return chain;
+  };
+
+  DatasetSheet.updateOne = async (filter = {}, update = {}) => {
+    const sheet = sheets.find((candidate) => {
+      if (filter._id && String(candidate._id) !== String(filter._id)) return false;
+      if (filter.datasetId && String(candidate.datasetId) !== String(filter.datasetId)) return false;
+      if (filter.ownerId && String(candidate.ownerId) !== String(filter.ownerId)) return false;
+      return true;
+    });
+    if (!sheet) return { modifiedCount: 0, matchedCount: 0 };
+    applyUpdate(sheet, update);
+    return { modifiedCount: 1, matchedCount: 1 };
+  };
+
   const originalBulkWrite = DatasetRow.bulkWrite;
   const originalUpdateOne = DatasetRow.updateOne;
 
   return () => {
     Dataset.findOne = originalFindOne;
+    Dataset.updateOne = originalDatasetUpdateOne;
     DatasetRow.find = originalFind;
     DatasetRow.countDocuments = originalCount;
     DatasetRow.exists = originalExists;
     DatasetSheet.findOne = originalSheetFindOne;
+    DatasetSheet.find = originalSheetFind;
     DatasetRow.bulkWrite = originalBulkWrite;
     DatasetRow.updateOne = originalUpdateOne;
+    DatasetSheet.updateOne = originalSheetUpdateOne;
   };
 }

@@ -2,12 +2,17 @@
  * Number formats, client side.
  *
  * The engine itself — the pattern tokeniser, the validator and the renderer —
- * lives in `server/src/services/numberFormat.js` and is imported through the
- * workspace link. That is deliberate. A number format is only correct if the
- * screen and the file agree, and two copies of a renderer drift the first time
- * someone fixes an edge case in one of them. Sharing the engine makes "the grid
- * shows ₹1,23,456.78 and the XLSX opens as ₹1,23,456.78" a property of the code
- * rather than a hope.
+ * lives in `@vozinsight/shared` (`shared/src/numberFormat.js`). That is
+ * deliberate. A number format is only correct if the screen and the file agree,
+ * and two copies of a renderer drift the first time someone fixes an edge case in
+ * one of them. Sharing the engine makes "the grid shows ₹1,23,456.78 and the XLSX
+ * opens as ₹1,23,456.78" a property of the code rather than a hope.
+ *
+ * The engine lives in `shared/` rather than in `server/` because the browser
+ * imports it. Reaching into the server package worked locally only by accident of
+ * the workspace symlink, and broke the Vercel build, which installs dependencies
+ * inside `client/` and so never creates that link. A browser importing server code
+ * is also the wrong direction of dependency regardless of where it resolves.
  *
  * The engine is pure: no Node built-ins, no Mongoose, no `Intl` calls that a
  * browser lacks. If that ever stops being true, this file is where the split
@@ -49,7 +54,7 @@ import {
   numberFormatToXlsx,
   sanitizeStoredNumberFormat,
   parseNumberFormat,
-} from '@vozinsight/server/src/services/numberFormat.js';
+} from '@vozinsight/shared';
 
 export {
   NUMBER_CATEGORIES,

@@ -17,6 +17,7 @@ import {
   typedValue,
 } from './spreadsheetEngine.js';
 import { buildPasteFormattingUpdates, canOverflow, selectionStyleMatrix, styleToCss } from './cellStyle.js';
+import { combinedCellCss, tableCssForCell, tableForCell } from './tableStyle.js';
 import { buildMergeLookup, mergeAt, visibleColumnSpan } from './cellMerge.js';
 import { displayFormatted, numberFormatOf } from './numberFormat.js';
 
@@ -71,6 +72,14 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
    * name. Presentation only: a merge never changes what a cell holds.
    */
   merges = [],
+  /**
+   * Excel-style table definitions on the worksheet.
+   *
+   * Presentation only: a table names a region and styles it. It stores no values,
+   * and its styling is layered UNDER the cell's own permanent formatting so the
+   * user's choices always win and deleting the table changes nothing.
+   */
+  tables = [],
 }, ref) {
   const [selection, setSelection] = useState({ startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 });
   const [editing, setEditing] = useState(null);
@@ -652,12 +661,28 @@ const SpreadsheetGrid = forwardRef(function SpreadsheetGrid({
                     // A merged rectangle takes the formatting of its anchor, which
                     // is the cell whose value it draws.
                     const style = sourceRow?.formatting?.[anchorColumn];
-                    const cellStyle = styleToCss(style, {
+                    const permanentCss = styleToCss(style, {
                       // Text may only spill into an empty neighbour, so a cell
                       // that is part of a merge never spills at all.
                       allowOverflow: style?.wrap === 'overflow' && !merge
                         && canOverflow(sourceRow, anchorColumn, visibleColumns),
                     });
+                    // Three layers, and the order is the contract:
+                    //   table presentation  (fills in what nothing else sets)
+                    //   permanent formatting (what the user applied)
+                    //   conditional formatting (a matching rule wins over both)
+                    // A rule that did not win over the cell's own fill would be
+                    // invisible whenever the cell was already coloured, which is
+                    // exactly when a highlight matters most.
+                    const table = tableForCell(tables, anchorColumn, row.rowIndex, columns);
+                    const tableCss = table
+                      ? tableCssForCell(table, anchorColumn, row.rowIndex, columns)
+                      : null;
+                    const conditionalStyle = sourceRow?.conditionalFormatting?.[anchorColumn];
+                    const conditionalCss = conditionalStyle ? styleToCss(conditionalStyle) : null;
+                    const cellStyle = (tableCss || conditionalCss)
+                      ? combinedCellCss(tableCss, permanentCss, conditionalCss)
+                      : permanentCss;
                     // The span is clamped to what the window can actually draw:
                     // a merge whose anchor is scrolled above the viewport is
                     // drawn from the first visible row, shortened by the rows

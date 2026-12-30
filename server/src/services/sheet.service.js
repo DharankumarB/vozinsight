@@ -10,6 +10,14 @@ import {
   sameMergeRange,
 } from './cellMerge.js';
 import { normalizeColumnType } from './filterEngine.js';
+import {
+  evaluateValidationRule,
+  sanitizeValidationRules,
+  validateCellWrites,
+} from './dataValidation.js';
+import { sanitizeConditionalRules } from './conditionalFormatting.js';
+import { sanitizeCharts } from './worksheetChart.js';
+import { sanitizeTables } from './spreadsheetTable.js';
 import { shiftFormulaReferences } from './formulaEngine.js';
 
 const MAX_SHEET_NAME = 31;
@@ -162,6 +170,13 @@ export function sheetPublicView(sheet) {
       : [],
     frozenRows: Number(sheet.frozenRows || 0),
     frozenColumns: Number(sheet.frozenColumns || 0),
+    // Phase 3.7 worksheet metadata. Each is an optional array that defaults to
+    // empty, so a worksheet created before this phase reads back with no rules,
+    // no tables and no charts rather than failing.
+    dataValidations: Array.isArray(sheet.dataValidations) ? sheet.dataValidations : [],
+    conditionalFormatting: Array.isArray(sheet.conditionalFormatting) ? sheet.conditionalFormatting : [],
+    tables: Array.isArray(sheet.tables) ? sheet.tables : [],
+    charts: Array.isArray(sheet.charts) ? sheet.charts : [],
   };
 }
 
@@ -171,7 +186,27 @@ export async function listSheets({ ownerId, datasetId }) {
   const sheets = await DatasetSheet.find({ datasetId: dataset._id, ownerId })
     .sort({ position: 1, _id: 1 })
     .lean();
-  const ordered = [defaultSheet, ...sheets.filter((sheet) => String(sheet._id) !== String(defaultSheet._id))];
+  // Order by the persisted `position`, which is what worksheet reordering writes.
+  //
+  // This used to pin the default sheet to the front unconditionally. That was
+  // harmless while nothing could change a position, but it made reordering
+  // impossible to observe: a user could drag the second tab to the front and the
+  // list would still return the default first, so the workbook would appear to
+  // ignore them. The default sheet is still preferred when two sheets share a
+  // position, which preserves the old behaviour for any dataset created before
+  // reordering existed.
+  const defaultId = String(defaultSheet._id);
+  const ordered = [...sheets].sort((left, right) => {
+    const leftPosition = Number(left.position);
+    const rightPosition = Number(right.position);
+    if (Number.isFinite(leftPosition) && Number.isFinite(rightPosition) && leftPosition !== rightPosition) {
+      return leftPosition - rightPosition;
+    }
+    const leftIsDefault = String(left._id) === defaultId ? 0 : 1;
+    const rightIsDefault = String(right._id) === defaultId ? 0 : 1;
+    if (leftIsDefault !== rightIsDefault) return leftIsDefault - rightIsDefault;
+    return String(left._id).localeCompare(String(right._id));
+  });
   return { dataset: { id: String(dataset._id), name: dataset.name, columns: dataset.columns, rowCount: dataset.rowCount }, sheets: ordered.map(sheetPublicView) };
 }
 
@@ -281,6 +316,65 @@ export async function duplicateSheet({ ownerId, datasetId, sheetId }) {
   }
   await DatasetSheet.updateOne({ _id: target._id }, { $set: { rowCount: copied } });
   return sheetPublicView({ ...target.toObject(), rowCount: copied });
+}
+
+/**
+ * Reorders the worksheets of a dataset.
+ *
+ * The whole ordered list is sent rather than a single move, for the same reason
+ * merges and validation rules are: the write is atomic, so a failed request
+ * cannot leave the workbook in a half-reordered state where two sheets claim the
+ * same position.
+ *
+ * The list must be exactly the sheets that exist — same ids, no more and no
+ * fewer. Sending a subset would silently drop the others from the workbook's
+ * ordering, and sending an unknown id would let a caller reorder sheets it does
+ * not own. Both are refused.
+ *
+ * @returns {Promise<{sheets: object[]}>}
+ */
+export async function reorderSheets({ ownerId, datasetId, sheetIds = [] }) {
+  const dataset = await loadOwnedDataset(ownerId, datasetId);
+  await ensureDefaultSheet({ ownerId, dataset });
+
+  if (!Array.isArray(sheetIds) || sheetIds.length === 0) {
+    throw requestError('Provide the worksheets in their new order.');
+  }
+
+  const existing = await DatasetSheet.find({ datasetId: dataset._id, ownerId })
+    .select('_id name position')
+    .lean();
+
+  const existingIds = new Set(existing.map((sheet) => String(sheet._id)));
+  const requested = sheetIds.map((id) => String(id));
+
+  if (new Set(requested).size !== requested.length) {
+    throw requestError('A worksheet appears more than once in the new order.');
+  }
+  if (requested.length !== existingIds.size) {
+    throw requestError('Provide every worksheet of this dataset, in order.');
+  }
+  for (const id of requested) {
+    if (!existingIds.has(id)) {
+      // Covers both an unknown id and an id belonging to another dataset.
+      throw requestError('The new order includes a worksheet that is not in this dataset.');
+    }
+  }
+
+  // One bulk write: either every position changes or none does.
+  await DatasetSheet.bulkWrite(
+    requested.map((id, index) => ({
+      updateOne: {
+        filter: { _id: id, datasetId: dataset._id, ownerId },
+        update: { $set: { position: index } },
+      },
+    })),
+  );
+
+  const updated = await DatasetSheet.find({ datasetId: dataset._id, ownerId })
+    .sort({ position: 1, _id: 1 })
+    .lean();
+  return { sheets: updated.map(sheetPublicView) };
 }
 
 export async function deleteSheet({ ownerId, datasetId, sheetId }) {
@@ -405,6 +499,148 @@ export async function updateSheetMerges({ ownerId, datasetId, sheetId, ranges = 
   return { sheet: sheetPublicView(updated), affected };
 }
 
+/**
+ * Replaces the worksheet's data validation rules.
+ *
+ * The whole list is sent rather than a single rule, which keeps the write atomic
+ * and makes delete trivial: a rule absent from the list is removed. Every rule is
+ * sanitised before it is stored, so an invalid rule can never reach the database
+ * and a later write cannot fail because of a rule that was accepted earlier.
+ *
+ * @returns {Promise<{rules: object[], existingViolations: object[]}>}
+ */
+/**
+ * Replaces the worksheet's conditional formatting rules.
+ *
+ * As with validation, the whole list is sent so the write is atomic and delete
+ * is simply absence. Every rule is sanitised first, so a rule that refers to a
+ * column which no longer exists, or carries a style property the renderer does
+ * not understand, can never be stored.
+ */
+export async function updateSheetConditionalFormatting({ ownerId, datasetId, sheetId, rules = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const clean = sanitizeConditionalRules(rules, sheet.columns || []);
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { conditionalFormatting: clean } },
+  );
+  return { rules: clean };
+}
+
+/**
+ * Reads the worksheet's conditional formatting rules.
+ */
+export async function getSheetConditionalFormatting({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { rules: sanitizeConditionalRules(sheet.conditionalFormatting || [], sheet.columns || []) };
+}
+
+/**
+ * Replaces the worksheet's table definitions.
+ *
+ * A table is a name for a region, so replacing the list replaces the definitions
+ * and touches no cell. Deleting a table is simply omitting it: the values it
+ * covered stay exactly where they were.
+ *
+ * @returns {Promise<{tables: object[]}>}
+ */
+export async function updateSheetTables({ ownerId, datasetId, sheetId, tables = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const clean = sanitizeTables(tables, sheet.columns || []);
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { tables: clean } },
+  );
+  return { tables: clean };
+}
+
+/**
+ * Reads the worksheet's table definitions.
+ */
+export async function getSheetTables({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { tables: sanitizeTables(sheet.tables || [], sheet.columns || []) };
+}
+
+/**
+ * Replaces the worksheet's chart definitions.
+ *
+ * A chart stores a definition — which range, which series, what title — and no
+ * data. Replacing the list therefore touches no cell, and deleting a chart
+ * deletes the definition and never the values it read.
+ */
+export async function updateSheetCharts({ ownerId, datasetId, sheetId, charts = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const clean = sanitizeCharts(charts, sheet.columns || []);
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { charts: clean } },
+  );
+  return { charts: clean };
+}
+
+/**
+ * Reads the worksheet's chart definitions.
+ */
+export async function getSheetCharts({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { charts: sanitizeCharts(sheet.charts || [], sheet.columns || []) };
+}
+
+export async function updateSheetValidations({ ownerId, datasetId, sheetId, rules = [] }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  const columns = sheet.columns || [];
+  const clean = sanitizeValidationRules(rules, columns);
+
+  // Adding a rule must not corrupt data that is already stored, and it must not
+  // silently ignore it either. Report how many existing values break a newly
+  // added rule so the caller can surface it, instead of pretending the rule
+  // retroactively applies to values written before it existed.
+  const existingIds = new Set((sheet.dataValidations || []).map((rule) => rule?.id));
+  const added = clean.filter((rule) => !existingIds.has(rule.id));
+  const existingViolations = [];
+  if (added.length > 0) {
+    const rowIndexes = [...new Set(added.flatMap((rule) => {
+      const indexes = [];
+      for (let index = rule.startRow; index <= rule.endRow; index += 1) indexes.push(index);
+      return indexes;
+    }))].slice(0, 5000);
+    const documents = await DatasetRow.find({
+      datasetId: sheet.datasetId,
+      rowIndex: { $in: rowIndexes },
+      ...sheetFilterFor(sheet),
+    })
+      .select('rowIndex rowData')
+      .lean();
+    for (const rule of added) {
+      let count = 0;
+      const samples = [];
+      for (const document of documents) {
+        if (document.rowIndex < rule.startRow || document.rowIndex > rule.endRow) continue;
+        const result = evaluateValidationRule(rule, document.rowData ? document.rowData[rule.startColumn] : null);
+        if (result.valid) continue;
+        count += 1;
+        if (samples.length < 5) samples.push({ rowIndex: document.rowIndex, value: document.rowData[rule.startColumn] });
+      }
+      if (count > 0) existingViolations.push({ ruleId: rule.id, count, samples });
+    }
+  }
+
+  await DatasetSheet.updateOne(
+    { _id: sheet._id, ownerId, datasetId },
+    { $set: { dataValidations: clean } },
+  );
+  return { rules: clean, existingViolations };
+}
+
+/**
+ * Reads the worksheet's data validation rules.
+ */
+export async function getSheetValidations({ ownerId, datasetId, sheetId }) {
+  const sheet = await getSheet({ ownerId, datasetId, sheetId });
+  return { rules: sanitizeValidationRules(sheet.dataValidations || [], sheet.columns || []) };
+}
+
 export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = [] }) {
   if (!Array.isArray(updates) || updates.length === 0) throw requestError('No cell updates were provided.');
   if (updates.length > MAX_CELL_UPDATES) throw requestError(`At most ${MAX_CELL_UPDATES} cells can be updated at once.`);
@@ -423,7 +659,63 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
   const columnTypes = await loadColumnTypes(sheet);
   const operations = [];
   const rejected = [];
+
+  // Data validation is enforced here, on the server, and not only in the client.
+  // A request that skips the UI is rejected exactly as one that used it. The
+  // gate runs before any write is built, so a violating cell cannot be partially
+  // applied: `validateCellWrites` returns only the writes that passed.
+  let rules = [];
+  try {
+    rules = sanitizeValidationRules(sheet.dataValidations || [], sheet.columns || []);
+  } catch (error) {
+    // A stored rule that no longer validates is a data-integrity problem, not a
+    // user error. Report it rather than silently validating against nothing.
+    throw requestError(`This worksheet has an invalid validation rule: ${error.message}`);
+  }
+
+  const pending = [];
   for (const update of updates) {
+    if (!mongoose.isValidObjectId(update?.rowId) || !byId.has(String(update.rowId))) {
+      rejected.push({ rowId: update?.rowId || null, reason: 'Row not found in this sheet.' });
+      continue;
+    }
+    if (!allowed.has(update.column)) {
+      rejected.push({ rowId: update.rowId, column: update.column, reason: 'Column is not part of this sheet.' });
+      continue;
+    }
+    pending.push({
+      update,
+      rowIndex: byId.get(String(update.rowId)).rowIndex,
+    });
+  }
+
+  const gate = validateCellWrites({
+    rules,
+    columns: sheet.columns || [],
+    writes: pending.map((entry) => ({
+      column: entry.update.column,
+      rowIndex: entry.rowIndex,
+      value: entry.update.value,
+    })),
+  });
+  const allowedRowIndexes = new Set(gate.accepted.map((write) => `${write.column}:${write.rowIndex}`));
+
+  for (const entry of pending) {
+    const { update, rowIndex } = entry;
+    if (!allowedRowIndexes.has(`${update.column}:${rowIndex}`)) {
+      const violation = gate.violations.find(
+        (item) => item.column === update.column && item.rowIndex === rowIndex,
+      );
+      rejected.push({
+        rowId: update.rowId,
+        column: update.column,
+        reason: violation ? violation.message : 'The value does not meet the validation rule.',
+        code: 'VALIDATION_FAILED',
+        ruleId: violation ? violation.ruleId : null,
+      });
+      continue;
+    }
+    const targetRow = byId.get(String(update.rowId));
     if (!mongoose.isValidObjectId(update?.rowId) || !byId.has(String(update.rowId))) {
       rejected.push({ rowId: update?.rowId || null, reason: 'Row not found in this sheet.' });
       continue;
@@ -435,7 +727,6 @@ export async function updateSheetCells({ ownerId, datasetId, sheetId, updates = 
     // A formula is stored separately from the raw value, so the uploaded value
     // is never overwritten by a calculated result. Clearing the formula removes
     // it from the map instead of leaving a bare "=" behind.
-    const targetRow = byId.get(String(update.rowId));
     let rawFormula = typeof update.formula === 'string' ? update.formula.trim() : '';
     if (rawFormula.length > MAX_FORMULA_LENGTH) {
       rejected.push({ rowId: update.rowId, column: update.column, reason: `Formula is too long (max ${MAX_FORMULA_LENGTH} characters).` });

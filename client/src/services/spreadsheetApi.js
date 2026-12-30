@@ -92,3 +92,93 @@ export async function fetchSheetRows(datasetId, sheetId, { page = 1, limit = 200
   const { data } = await api.get(`/datasets/${datasetId}/rows`, { params, timeout: 60000 });
   return data;
 }
+
+/**
+ * Phase 3.7.1 — worksheet metadata.
+ *
+ * The four metadata lists below are all read for free: `GET /datasets/:id/sheets`
+ * returns every array on each sheet through `sheetPublicView`, so the page holds
+ * them in `activeSheet` and only needs the writes. That is why there are four
+ * `update*` functions and no matching reads — a second read would be a second
+ * round trip for data already in hand.
+ *
+ * Every write replaces the WHOLE list, which is what makes the server contract
+ * atomic: a failed request cannot leave the workbook half-updated, and deleting an
+ * entry is simply omitting it.
+ */
+
+export async function updateSheetValidations(datasetId, sheetId, rules) {
+  const { data } = await api.put(
+    `/datasets/${datasetId}/sheets/${sheetId}/validations`,
+    { rules },
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+export async function getSheetValidations(datasetId, sheetId) {
+  const { data } = await api.get(`/datasets/${datasetId}/sheets/${sheetId}/validations`, { timeout: 30000 });
+  return data;
+}
+
+export async function updateSheetConditionalFormatting(datasetId, sheetId, rules) {
+  const { data } = await api.put(
+    `/datasets/${datasetId}/sheets/${sheetId}/conditional-formatting`,
+    { rules },
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+export async function getSheetConditionalFormatting(datasetId, sheetId) {
+  const { data } = await api.get(
+    `/datasets/${datasetId}/sheets/${sheetId}/conditional-formatting`,
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+export async function updateSheetTables(datasetId, sheetId, tables) {
+  const { data } = await api.put(
+    `/datasets/${datasetId}/sheets/${sheetId}/tables`,
+    { tables },
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+export async function getSheetTables(datasetId, sheetId) {
+  const { data } = await api.get(`/datasets/${datasetId}/sheets/${sheetId}/tables`, { timeout: 30000 });
+  return data;
+}
+
+export async function updateSheetCharts(datasetId, sheetId, charts) {
+  const { data } = await api.put(
+    `/datasets/${datasetId}/sheets/${sheetId}/charts`,
+    { charts },
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+export async function getSheetCharts(datasetId, sheetId) {
+  const { data } = await api.get(`/datasets/${datasetId}/sheets/${sheetId}/charts`, { timeout: 30000 });
+  return data;
+}
+
+/**
+ * Reorders the worksheets of a dataset.
+ *
+ * `sheetIds` must be the complete ordered list. The server refuses a partial list
+ * rather than applying it, because applying it would silently drop the unmentioned
+ * worksheets from the workbook's ordering — they would vanish from the tab bar
+ * while their rows were still in the database.
+ */
+export async function reorderSheets(datasetId, sheetIds) {
+  const { data } = await api.patch(
+    `/datasets/${datasetId}/sheets/order`,
+    { sheetIds },
+    { timeout: 30000 },
+  );
+  return data;
+}
