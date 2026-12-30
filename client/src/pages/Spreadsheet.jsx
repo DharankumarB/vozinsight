@@ -517,12 +517,20 @@ export default function Spreadsheet() {
           future: [],
         }));
       }
+      // The conditional overlay is computed by the SERVER on the rows request, so
+      // a value change must refetch or a highlight stays on a cell that no longer
+      // matches. Recomputing it here would mean a second rule engine that could
+      // disagree with the first, which is worse than one extra request. It is
+      // gated on rules existing, so a worksheet with none pays nothing.
+      if ((activeSheet?.conditionalFormatting || []).length > 0) {
+        setRowsVersion((current) => current + 1);
+      }
       setNotice(`${updates.length} cell${updates.length === 1 ? '' : 's'} updated.`);
       window.setTimeout(() => setNotice(''), 1800);
     } catch (requestError) {
       setError(requestError.response?.data?.message || 'Could not save the cell changes.');
     }
-  }, [applyUpdates]);
+  }, [applyUpdates, activeSheet]);
 
   /**
    * Records a formatting change in the same undo/redo stack as cell edits.
