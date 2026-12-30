@@ -357,7 +357,7 @@ jobs:
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
       # worksheet 5 + realApi 2 + alignmentMerge 2 + numberFormat 6.
-      EXPECTED_E2E_TESTS: '53'
+      EXPECTED_E2E_TESTS: '54'
     steps:
       - uses: actions/checkout@v4
 

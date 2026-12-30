@@ -16,6 +16,11 @@
   --about-muted: #a9a2b7;
   --about-violet: #b69aff;
   --about-violet-bright: #d0bdff;
+  /* VozLook Studios' own palette, sampled from the official logo's pixels: its
+     dominant golds are #f0e070 and #e0d060, and its violets sit near #300040. */
+  --about-gold: #e8cd85;
+  --about-gold-bright: #f6e3ab;
+  --about-studio-violet: #8a5cff;
   display: grid;
   width: min(100%, 1000px);
   gap: clamp(40px, 6vw, 64px);
@@ -347,14 +352,166 @@
 }
 
 /* --------------------------------------------------------------------------
+   Parent company — VozLook Studios
+
+   A near-black cinematic panel, kept visually distinct from the violet product
+   sections above: the product identity owns violet, the studio owns gold.
+   -------------------------------------------------------------------------- */
+
+.about-company {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  padding: clamp(34px, 5vw, 54px) clamp(22px, 4vw, 44px);
+  overflow: hidden;
+  border: 1px solid rgba(138, 92, 255, .22);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 50% 26%, rgba(122, 76, 255, .2), transparent 62%),
+    radial-gradient(circle at 50% 108%, rgba(232, 205, 133, .08), transparent 58%),
+    linear-gradient(168deg, #0d0a15 0%, #08070d 52%, #120d1c 100%);
+  text-align: center;
+}
+
+/* One hairline of studio gold along the top edge. */
+.about-company::before {
+  position: absolute;
+  top: 0;
+  right: 18%;
+  left: 18%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(232, 205, 133, .55), transparent);
+  content: '';
+}
+
+/* These three are written as `.about-company .x` on purpose: `.about-page p`
+   (specificity 0,1,1) would otherwise beat a bare class (0,1,0) and flatten the
+   studio gold to the page's muted grey. */
+.about-company .about-company-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0;
+  color: var(--about-gold);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+}
+
+.about-company .about-company-eyebrow::before,
+.about-company .about-company-eyebrow::after {
+  width: 26px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--about-gold));
+  content: '';
+  opacity: .75;
+}
+
+.about-company .about-company-eyebrow::after {
+  background: linear-gradient(90deg, var(--about-gold), transparent);
+}
+
+.about-company-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin: 20px 0 24px;
+}
+
+/* The logo is mostly deep violet — about 71% of its visible pixels are darker
+   than luminance 64 — so on a near-black panel it needs a violet halo behind it
+   to stay clearly visible. The halo is decoration only; the image is untouched. */
+.about-company-mark::before {
+  position: absolute;
+  inset: -22% -34%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(150, 110, 255, .3), rgba(122, 76, 255, .1) 46%, transparent 72%);
+  content: '';
+  filter: blur(14px);
+  pointer-events: none;
+}
+
+/* `width`/`height` stay auto so the intrinsic 512:565 ratio is preserved and the
+   logo is never cropped, stretched or squashed at any viewport. */
+.about-company-logo {
+  position: relative;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 172px);
+  max-height: clamp(104px, 15vw, 142px);
+  object-fit: contain;
+}
+
+.about-company h2 {
+  margin: 0 0 10px;
+  color: #f7f3fd;
+  font-size: clamp(24px, 3.2vw, 34px);
+  font-weight: 620;
+  letter-spacing: -1px;
+  line-height: 1.15;
+}
+
+.about-company .about-company-tagline {
+  margin: 0 0 18px;
+  color: var(--about-gold-bright);
+  font-size: clamp(14px, 1.6vw, 16px);
+  font-weight: 560;
+  letter-spacing: .4px;
+}
+
+.about-company .about-company-description {
+  max-width: 560px;
+  margin: 0;
+  color: #b6aec4;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+/* --------------------------------------------------------------------------
    Footer
    -------------------------------------------------------------------------- */
 
 .about-footer {
   display: grid;
-  gap: 8px;
-  padding: 26px 2px 4px;
+  justify-items: center;
+  gap: 12px;
+  padding: 30px 2px 6px;
   border-top: 1px solid var(--about-border);
+  text-align: center;
+}
+
+.about-footer-brands {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.about-footer-product-logo,
+.about-footer-company-logo {
+  display: block;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+/* Secondary placement: the studio mark sits smaller than the product mark. */
+.about-footer-product-logo {
+  max-width: 118px;
+  max-height: 34px;
+}
+
+.about-footer-company-logo {
+  max-width: 92px;
+  max-height: 42px;
+}
+
+.about-footer-brand-divider {
+  width: 1px;
+  height: 28px;
+  background: var(--about-border);
 }
 
 .about-footer-credit {
@@ -364,7 +521,7 @@
 }
 
 .about-footer-credit strong {
-  color: #e4dcf2;
+  color: var(--about-gold-bright);
   font-weight: 620;
 }
 
@@ -391,6 +548,16 @@
   .about-page {
     gap: 38px;
     padding-bottom: 8px;
+  }
+
+  .about-company {
+    padding: 30px 20px;
+    border-radius: 16px;
+  }
+
+  .about-company-logo {
+    max-width: min(100%, 132px);
+    max-height: 108px;
   }
 
   .about-hero {
