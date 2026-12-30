@@ -1,4 +1,5 @@
-import { observe, login, expect } from './helpers/ui.js';
+import { test, expect } from '@playwright/test';
+import { observe, login } from './helpers/ui.js';
 
 /**
  * Real-Chromium acceptance for the About page.
