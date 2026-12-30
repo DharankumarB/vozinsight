@@ -357,7 +357,7 @@ jobs:
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
       # worksheet 5 + realApi 2 + alignmentMerge 2 + numberFormat 6.
-      EXPECTED_E2E_TESTS: '43'
+      EXPECTED_E2E_TESTS: '53'
     steps:
       - uses: actions/checkout@v4
 
@@ -408,6 +408,7 @@ jobs:
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: /tmp/e2e-results.json
           RIBBON_SHOT_DIR: ${{ github.workspace }}/ribbon-shots
+          ABOUT_SHOT_DIR: ${{ github.workspace }}/about-shots
 
       # CI job logs are not downloadable from every environment, so surface the
       # failing assertions as a check-run annotation where they can be read.
@@ -485,6 +486,29 @@ jobs:
         with:
           name: vozgrid-ribbon-screenshots
           path: ribbon-shots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      # Screenshots of the About page at desktop, laptop, tablet and mobile
+      # widths, taken by `client/e2e/aboutPage.spec.js`. The page is almost
+      # entirely presentational, so these are the evidence that it actually lays
+      # out — a jsdom test cannot show a card grid collapsing or a heading
+      # overflowing. The count check makes a silently missing screenshot a job
+      # failure rather than an empty artifact.
+      - name: Verify About page screenshots were captured
+        if: always()
+        run: |
+          count=$(find about-shots -name '*.png' 2>/dev/null | wc -l)
+          echo "About screenshots captured: $count"
+          ls -la about-shots 2>/dev/null || true
+          test "$count" -ge 4
+
+      - name: Upload About page screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: about-page-screenshots
+          path: about-shots/*.png
           if-no-files-found: error
           retention-days: 14
 
