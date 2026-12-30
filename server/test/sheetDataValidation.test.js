@@ -381,6 +381,42 @@ describe('validation request schema', () => {
     assert.equal(parsed.success, false);
   });
 
+  it('accepts a null message, because the service itself produces one', () => {
+    // The sanitizer stores `message || null`, so a rule with no input message comes
+    // back from GET as `inputMessage: null`. Without `.nullable()` the boundary
+    // refused that value, so a client that read a rule and wrote it back unchanged
+    // got a 400. The browser suite caught it: every validation dialog failed to
+    // close because the blank input message was rejected.
+    const parsed = validationsSchema.safeParse({
+      rules: [{ ...PREMIUM_RULE, inputMessage: null, errorMessage: null }],
+    });
+    assert.equal(parsed.success, true);
+  });
+
+  it('round-trips a rule the way a dialog does: read it, change nothing, write it back', () => {
+    // This is the shape that actually broke. A dialog loads a stored rule, the user
+    // fills the error message but leaves the input message blank, and the payload
+    // carries `null` for it.
+    const parsed = validationsSchema.safeParse({
+      rules: [{
+        id: 'list-1',
+        startRow: 0,
+        endRow: 3,
+        startColumn: 'Status',
+        endColumn: 'Status',
+        type: 'list',
+        listValues: ['Active', 'Lapsed', 'Pending'],
+        allowBlank: true,
+        errorStyle: 'stop',
+        errorMessage: 'Status must be one of the list.',
+        inputMessage: null,
+      }],
+    });
+    assert.equal(parsed.success, true);
+    // And the service must accept the same payload, not just the schema.
+    assert.equal(typeof parsed.data.rules[0].listValues[0], 'string');
+  });
+
   it('the cell-write schema still accepts a write the validation gate will judge', () => {
     // The gate must run on a request the schema lets through; if the schema
     // rejected it first, the server-side validation would be untested by the

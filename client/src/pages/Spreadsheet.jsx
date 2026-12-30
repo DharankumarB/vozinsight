@@ -1012,6 +1012,11 @@ export default function Spreadsheet() {
       setSheets((current) => current.map((sheet) => (
         sheet.id === activeSheetId ? { ...sheet, [key]: result[key] ?? list } : sheet
       )));
+      // The conditional overlay is computed by the SERVER on the rows request, so
+      // changing a rule has to refetch the rows or the highlight never appears.
+      // Without this a user creates a rule, sees nothing happen, and concludes the
+      // feature is broken — which is exactly what the browser suite caught.
+      if (key === 'conditionalFormatting') setRowsVersion((current) => current + 1);
       setMetadataDialog('');
       setMetadataError('');
     } catch (requestError) {

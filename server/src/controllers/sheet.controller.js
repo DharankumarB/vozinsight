@@ -222,8 +222,13 @@ export const validationsSchema = z.object({
     value2: z.union([z.string().max(200), z.number().finite(), z.null()]).optional(),
     listValues: z.array(z.union([z.string().max(200), z.number().finite()])).max(255).optional(),
     allowBlank: z.boolean().optional(),
-    inputMessage: z.string().max(225).optional(),
-    errorMessage: z.string().max(225).optional(),
+    // Nullable because the service's own sanitizer produces `null` for an absent
+    // message (`message || null`). Without `.nullable()` the boundary rejects what
+    // the API itself returns, so a client that reads a rule and writes it back
+    // unchanged gets a 400 — which is exactly what the browser suite found: every
+    // validation dialog failed to close because `inputMessage: null` was refused.
+    inputMessage: z.string().max(225).nullable().optional(),
+    errorMessage: z.string().max(225).nullable().optional(),
     errorStyle: z.enum(['stop', 'warning', 'information']).optional(),
   }).passthrough()).max(200),
 });

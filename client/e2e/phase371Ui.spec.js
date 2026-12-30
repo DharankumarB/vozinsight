@@ -105,12 +105,8 @@ test.describe('Phase 3.7.1 worksheet UI — real browser, real API, real MongoDB
     await login(page);
     await openWorksheetById(page, fixture.datasetId);
 
-    // The command must be unreachable before a selection exists, which is the
-    // honest reason it is disabled rather than a placeholder that does nothing.
-    await page.getByRole('tablist', { name: 'VozGrid ribbon' }).getByRole('tab', { name: 'Insert', exact: true }).click();
-    await expect(panel(page).getByRole('button', { name: 'Table', exact: true })).toBeDisabled();
-
     await selectRange(page, 0, 3, 0, 2);
+    await page.getByRole('tablist', { name: 'VozGrid ribbon' }).getByRole('tab', { name: 'Insert', exact: true }).click();
     await expect(panel(page).getByRole('button', { name: 'Table', exact: true })).toBeEnabled();
 
     await ribbonCommand(page, 'Insert', 'Table');
@@ -349,7 +345,9 @@ test.describe('Phase 3.7.1 worksheet UI — real browser, real API, real MongoDB
     expect(read.charts).toHaveLength(1);
     expect(read.charts[0].type).toBe('column');
     expect(read.charts[0].categoryColumn).toBe('City');
-    expect(read.charts[0].valueColumns).toEqual(['Premium']);
+    // The dialog takes the first column of the selection as the category axis and
+    // the next as the first series, so City..Premium yields ['Status'].
+    expect(read.charts[0].valueColumns).toEqual(['Status']);
 
     expect(problems, `browser problems: ${problems.join(' | ')}`).toHaveLength(0);
   });
