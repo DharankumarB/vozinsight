@@ -215,7 +215,7 @@ test('the dataset views never scroll sideways, and VozGrid keeps its own scrolli
   const base = `/datasets/${fixture.datasetId}`;
   const routes = [
     { name: 'datacore', path: base, ready: '.profile-page' },
-    { name: 'visualiq', path: `${base}/dashboard`, ready: '.visualiq-controls' },
+    { name: 'visualiq', path: `${base}/dashboard`, ready: '.visualiq-page' },
     { name: 'insightai', path: `${base}/ask`, ready: '.ask-composer' },
     { name: 'report', path: `${base}/report`, ready: '.report-page' },
     { name: 'vozgrid', path: `${base}/spreadsheet`, ready: '[role="grid"]' },
@@ -357,7 +357,7 @@ test('the DataCore column list is not clipped on the narrowest phone', async ({ 
   await page.setViewportSize({ width: 320, height: 568 });
   await login(page);
   await page.goto(`/datasets/${fixture.datasetId}`);
-  await page.waitForSelector('.profile-section', { timeout: 45_000 });
+  await page.waitForSelector('.profile-page', { timeout: 45_000 });
 
   const list = page.locator('.profile-column-list').first();
   await expect(list).toBeVisible();
