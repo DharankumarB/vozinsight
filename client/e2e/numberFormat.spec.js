@@ -45,6 +45,17 @@ const FIXTURE_SCRIPT = path.join(SPEC_DIR, '..', '..', 'server', 'scripts', 'see
  */
 const AMOUNT_COLUMN = 'Premium';
 const RATE_COLUMN = 'Rate';
+const DATE_COLUMN = 'PolicyDate';
+
+/**
+ * What the fixture's first row stores for `PolicyDate`, and what the grid must draw.
+ *
+ * The fixture writes an ISO date string; the grid draws a date-only value as
+ * DD-MM-YYYY. Both halves matter: the drawn text is the fix, and the stored text
+ * is the proof that fixing the display did not rewrite the value.
+ */
+const STORED_DATE = '2024-01-01';
+const DRAWN_DATE = '01-01-2024';
 
 /** What the fixture's first row stores, and what each format must draw. */
 const STORED_AMOUNT = 1234567.89;
@@ -149,6 +160,36 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
     if (!fixture) return;
     await runFixtureScript(['purge', fixture.datasetId]);
     fixture = null;
+  });
+
+  test('draws a date column as DD-MM-YYYY and leaves the stored date untouched', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    // The fixture stores an ISO date string; the grid must draw a clean date.
+    await expect
+      .poll(() => textOfFirstCell(page, DATE_COLUMN), { timeout: 30_000 })
+      .toBe(DRAWN_DATE);
+
+    // The ISO suffix must be gone from what the user sees, not merely shortened.
+    const drawn = await textOfFirstCell(page, DATE_COLUMN);
+    expect(drawn).not.toContain('T');
+    expect(drawn).not.toContain('00:00:00');
+    expect(drawn).not.toContain('Z');
+
+    // The stored value is still the date the fixture wrote: formatting is
+    // presentation beside the value, never a rewrite of it.
+    const readBack = await page.request.get(rowsPath(fixture));
+    expect(readBack.status(), 'the rows must be readable').toBe(200);
+    const body = await readBack.json();
+    const document = (body.rows || body.data || []).find((row) => row.rowIndex === 0);
+    expect(document, 'the stored row must still exist').toBeTruthy();
+    expect(document.rowData[DATE_COLUMN], 'the stored date must be unchanged').toBe(STORED_DATE);
+
+    expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
   });
 
   test('draws a currency in Indian grouping, persists the format and leaves the stored number alone', async ({ page }) => {

@@ -6,8 +6,12 @@
  * tall enough for the text the grid will wrap, which is the property that
  * matters. Excel's own autofit measures glyphs exactly; this does not claim to.
  *
- * Everything here is pure so it can be tested without a DOM.
+ * Everything here is pure so it can be tested without a DOM. The one dependency is
+ * the spreadsheet engine's display text, so a fitted column is measured against the
+ * string the grid actually draws rather than the raw stored value.
  */
+
+import { displayDateOnly } from './spreadsheetEngine.js';
 
 /** The grid's own line height, in pixels. Matches `.sheet-cell` in styles.css. */
 export const LINE_HEIGHT = 16;
@@ -34,10 +38,9 @@ function cellText(row, column, formulaValues = {}) {
   const formula = row?.formulas?.[column];
   if (typeof formula === 'string' && formula.trim() !== '') {
     const computed = formulaValues?.[row?.id]?.[column];
-    return computed === undefined || computed === null ? formula : String(computed);
+    return computed === undefined || computed === null ? formula : displayDateOnly(computed);
   }
-  const value = row?.rowData?.[column];
-  return value === null || value === undefined ? '' : String(value);
+  return displayDateOnly(row?.rowData?.[column]);
 }
 
 /**

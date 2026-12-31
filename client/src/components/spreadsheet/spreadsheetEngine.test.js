@@ -11,8 +11,9 @@ import {
   previousMatchIndex,
   clampSelection,
   columnIndex,
-  columnLabel,
-  displayValue,
+    columnLabel,
+    displayDateOnly,
+    displayValue,
   isCellSelected,
   nextSelection,
   normalizeSelection,
@@ -134,6 +135,82 @@ describe('formula cells', () => {
   it('shows the raw value for a cell without a formula', () => {
     const row = { id: 'r1', rowData: { name: 'Asha' }, formulas: {} };
     expect(cellDisplayValue(row, 'name', {})).toBe('Asha');
+  });
+});
+
+describe('date-only cell display', () => {
+  const rowOf = (value) => ({ id: 'r1', rowData: { d: value }, formulas: {} });
+
+  it('draws an imported ISO timestamp as a clean DD-MM-YYYY date', () => {
+    expect(cellDisplayValue(rowOf('1968-02-08T00:00:00.000Z'), 'd', {})).toBe('08-02-1968');
+    expect(cellDisplayValue(rowOf('2021-08-09T00:00:00.000Z'), 'd', {})).toBe('09-08-2021');
+    expect(cellDisplayValue(rowOf('2021-08-03T00:00:00.000Z'), 'd', {})).toBe('03-08-2021');
+  });
+
+  it('draws a YYYY-MM-DD value as DD-MM-YYYY', () => {
+    expect(cellDisplayValue(rowOf('2024-12-31'), 'd', {})).toBe('31-12-2024');
+  });
+
+  it('leaves a value carrying a genuine time alone', () => {
+    // Collapsing it to a date would throw the time away.
+    expect(cellDisplayValue(rowOf('2021-08-09T14:30:00.000Z'), 'd', {})).toBe(
+      '2021-08-09T14:30:00.000Z',
+    );
+  });
+
+  it('leaves text, numbers and booleans exactly as they were', () => {
+    expect(cellDisplayValue(rowOf('Asha'), 'd', {})).toBe('Asha');
+    expect(cellDisplayValue(rowOf(42), 'd', {})).toBe('42');
+    expect(cellDisplayValue(rowOf(0.5), 'd', {})).toBe('0.5');
+    expect(cellDisplayValue(rowOf(true), 'd', {})).toBe('TRUE');
+    expect(cellDisplayValue(rowOf(null), 'd', {})).toBe('');
+    // A number is never mistaken for an Excel serial date.
+    expect(cellDisplayValue(rowOf(44421), 'd', {})).toBe('44421');
+  });
+
+  it('leaves an invalid date alone rather than inventing one', () => {
+    expect(cellDisplayValue(rowOf('2021-02-30'), 'd', {})).toBe('2021-02-30');
+    expect(cellDisplayValue(rowOf('not a date'), 'd', {})).toBe('not a date');
+  });
+
+  it('draws a date result from a formula as a date', () => {
+    const formulaRow = { id: 'r1', rowData: { d: '' }, formulas: { d: '=DATE(2021,8,9)' } };
+    expect(cellDisplayValue(formulaRow, 'd', { r1: { d: '2021-08-09T00:00:00.000Z' } })).toBe(
+      '09-08-2021',
+    );
+  });
+
+  it('keeps the raw stored value for the formula bar, the editor and the clipboard', () => {
+    // `displayValue` is what those paths read. It must stay raw: reformatting there
+    // would rewrite the stored value the moment a user committed an edit.
+    const row = rowOf('1968-02-08T00:00:00.000Z');
+    expect(displayValue(row.rowData.d)).toBe('1968-02-08T00:00:00.000Z');
+  });
+
+  it('copies the stored date, not the drawn one, so a paste cannot lose the value', () => {
+    // The clipboard is not a display path: it carries what is stored. Drawing the
+    // formatted date here would turn a copy into a destructive conversion.
+    const rows = [
+      { id: 'r1', rowIndex: 0, rowData: { d: '1968-02-08T00:00:00.000Z' }, formulas: {} },
+    ];
+    const matrix = selectionMatrix(
+      { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 },
+      rows,
+      ['d'],
+    );
+    expect(matrix).toEqual([['1968-02-08T00:00:00.000Z']]);
+  });
+
+  it('never mutates the stored value', () => {
+    const row = rowOf('1968-02-08T00:00:00.000Z');
+    expect(cellDisplayValue(row, 'd', {})).toBe('08-02-1968');
+    expect(row.rowData.d).toBe('1968-02-08T00:00:00.000Z');
+  });
+
+  it('exposes the same rendering through displayDateOnly', () => {
+    expect(displayDateOnly('1968-02-08T00:00:00.000Z')).toBe('08-02-1968');
+    expect(displayDateOnly('Asha')).toBe('Asha');
+    expect(displayDateOnly(undefined)).toBe('');
   });
 });
 
