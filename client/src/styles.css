@@ -369,7 +369,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
   .dataset-pagination > div, .preview-pagination > div { width: 100%; justify-content: space-between; }
 }
 
-.profile-page { display: grid; gap: 18px; }
+.profile-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .profile-page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
 .profile-heading-actions { display: flex; align-items: center; gap: 8px; }
 .profile-page-heading h1 { margin: 8px 0 6px; font-size: 27px; }
@@ -458,7 +458,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .quality-issue span { color: #8e8793; font-size: 12px; line-height: 1.6; }
 .profile-feedback { display: grid; min-height: 230px; place-items: center; color: #9c95a1; font-size: 14px; }
 .profile-error { color: #e29a91; }
-.user-profile-page { display: grid; max-width: 900px; gap: 20px; margin: 0 auto; }
+.user-profile-page { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 900px; gap: 20px; margin: 0 auto; }
 .user-profile-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .user-profile-heading h1 { margin: 8px 0 5px; font-size: 28px; }
 .user-profile-heading p { margin: 0; color: var(--text-secondary); font-size: 13px; }
@@ -498,7 +498,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .profile-empty p { color: #96909b; font-size: 13px; }
 .profile-empty .profile-error { color: #e29a91; }
 
-.visualiq-page { display: grid; gap: 16px; }
+.visualiq-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .visualiq-record-search { display:grid; gap:10px; padding:16px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--bg-card); }
 .visualiq-record-search-heading, .visualiq-individual-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; }
 .visualiq-record-search-heading h2, .visualiq-individual-heading h3 { margin:5px 0 0; font-size:18px; }
@@ -561,7 +561,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .visualiq-skeleton-block { border: 1px solid #2a2730; border-radius: 8px; background: linear-gradient(90deg, #17151b, #211e26, #17151b); background-size: 200% 100%; animation: visualiq-skeleton 1.8s ease-in-out infinite; }
 @keyframes visualiq-skeleton { to { background-position: -200% 0; } }
 
-.ask-page { display: grid; gap: 16px; }
+.ask-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .ask-result-table-scroll { width:100%; overflow:auto; }
 .ask-result-table { width:100%; border-collapse:collapse; font-size:12px; }
 .ask-result-table th, .ask-result-table td { padding:8px 10px; border:1px solid var(--border-subtle); text-align:left; white-space:nowrap; }
@@ -627,7 +627,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .ask-feedback p { max-width: 430px; line-height: 1.6; }
 .ask-error { color: #e29a91; }
 
-.report-page { display: grid; max-width: 1030px; gap: 19px; margin: 0 auto; color: #e7e2eb; }
+.report-page { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1030px; gap: 19px; margin: 0 auto; color: #e7e2eb; }
 .report-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .report-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .report-print-button { margin-top: 0; cursor: pointer; }

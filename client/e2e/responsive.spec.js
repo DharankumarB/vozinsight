@@ -160,9 +160,20 @@ async function horizontalOverflow(page) {
         if (parentRect.right > limit + 0.5) continue;
       }
       const className = typeof element.className === 'string' ? element.className.trim().split(/\s+/)[0] : '';
+      const style = getComputedStyle(element);
+      // Which of these is the actual cause? A stretched sibling and the element
+      // that forced the stretch look identical from the outside — same width,
+      // same right edge. The difference is that the cause is too wide *for its
+      // own box*, so its content overflows it (`self`), and it usually says so in
+      // its computed style: a `min-width` floor, `white-space: nowrap`, or an
+      // `overflow-x` that is not clipping. Reporting those turns the next failure
+      // into a diagnosis instead of another guess.
+      const self = element.scrollWidth - element.clientWidth;
       offenders.push(
         `${element.tagName.toLowerCase()}${className ? `.${className}` : ''} `
-        + `right=${Math.round(rect.right)} width=${Math.round(rect.width)}`,
+        + `right=${Math.round(rect.right)} width=${Math.round(rect.width)} `
+        + `self=${self} min-width=${style.minWidth} `
+        + `nowrap=${style.whiteSpace === 'nowrap'} overflow-x=${style.overflowX}`,
       );
       if (offenders.length >= 6) break;
     }
