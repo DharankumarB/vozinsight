@@ -5,7 +5,7 @@ import request from 'supertest';
 import { describeMongo, startMongo, stopMongo } from './helpers/mongoTestServer.js';
 import app from '../src/app.js';
 import User from '../src/models/User.js';
-import { loginLimiter } from '../src/routes/auth.routes.js';
+import { loginLimiter, loginRateLimit } from '../src/routes/auth.routes.js';
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-only-secret-that-is-long-enough-123456';
@@ -64,6 +64,35 @@ test('a Google account is created with no password and the google method', async
   assert.equal(stored.passwordHash, undefined);
   assert.deepEqual(stored.authProviders, ['google']);
   assert.equal(stored.googleId, 'google-sub-1');
+});
+
+/**
+ * Google's `name` claim is not guaranteed to satisfy the schema.
+ *
+ * `name` is `required` with `minlength: 2` and `maxlength: 80`. A one-character
+ * Google name — or a one-character email local part, which is the fallback — used
+ * to make `User.create` throw a validation error, so a real user got a 500 instead
+ * of a session. The name is display text; it must never be the reason a valid
+ * identity cannot sign in.
+ */
+test('a Google identity with an unusable name still creates an account', async () => {
+  const { findOrCreateUserFromGoogle } = await import('../src/services/auth.service.js');
+
+  for (const claims of [
+    { ...verified, sub: 'g-short', email: 'a@example.com', name: 'A' },
+    { ...verified, sub: 'g-empty', email: 'b@example.com', name: '' },
+    { ...verified, sub: 'g-missing', email: 'c@example.com', name: undefined },
+    { ...verified, sub: 'g-long', email: 'd@example.com', name: 'X'.repeat(200) },
+  ]) {
+    const { user, created } = await findOrCreateUserFromGoogle(claims);
+    assert.equal(created, true, `an account should be created for ${claims.email}`);
+    // Whatever was stored must itself satisfy the schema, or the next save fails.
+    const err = user.validateSync();
+    assert.equal(err, undefined, `${claims.email} stored an invalid name: ${err && Object.keys(err.errors)}`);
+    assert.ok(user.name.length >= 2 && user.name.length <= 80, `name length ${user.name.length} for ${claims.email}`);
+  }
+
+  assert.equal(await User.countDocuments({}), 4);
 });
 
 test('an existing password account gains Google and keeps its password', async () => {
@@ -141,42 +170,93 @@ test('the /google route rejects a missing token with a 400 and no session', asyn
   assert.equal(await User.countDocuments({}), 0);
 });
 
+/**
+ * Origin protection on the new endpoint.
+ *
+ * `/api/auth/google` is mounted behind the same `requireAllowedOrigin` middleware
+ * as every other auth route, but the existing cross-origin test only exercises
+ * `/register`. A new endpoint that silently missed the middleware would look
+ * perfectly healthy in that suite, so this asserts the property directly.
+ *
+ * This is also what stands between the flow and login CSRF: a cross-site page
+ * cannot post the victim's browser to this endpoint from another origin.
+ */
+test('the /google route rejects a request from a disallowed origin', async () => {
+  const response = await request(app)
+    .post('/api/auth/google')
+    .set('Origin', 'https://untrusted.example')
+    .send({ idToken: 'any-token' });
+
+  assert.equal(response.status, 403);
+  assert.equal(response.body.success, false);
+  // Rejected at the origin check, before any token reaches Google.
+  assert.equal(response.headers['set-cookie'], undefined);
+  assert.equal(await User.countDocuments({}), 0);
+});
+
 test('the /google route spends the login rate-limit budget', async () => {
   // A missing token is the cheapest thing to send, and it must not be free:
   // without this the endpoint could be hammered without limit.
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+  //
+  // The ceiling is read from the module rather than hardcoded, so the test states
+  // the property ("the configured budget is spent, then the next request is
+  // refused") instead of pinning a number that the environment may legitimately
+  // raise for another job.
+  for (let attempt = 0; attempt < loginRateLimit; attempt += 1) {
     const response = await request(app).post('/api/auth/google').send({});
     assert.equal(response.status, 400, `attempt ${attempt + 1} should reach validation`);
   }
 
   const limited = await request(app).post('/api/auth/google').send({});
   assert.equal(limited.status, 429);
+  // A refused request must not have created anything.
+  assert.equal(await User.countDocuments({}), 0);
 });
 
-test('the profile payload reports which methods an account has, never a hash', async () => {
-  const { toSafeUser } = await import('../src/utils/auth.js');
-  const googleUser = await User.create({
-    name: 'Google User',
-    email: verified.email,
-    googleId: verified.sub,
-    authProviders: ['google'],
-  });
-  const passwordUser = await User.create({
-    name: 'Password User',
-    email: 'password@example.com',
-    passwordHash: EXISTING_PASSWORD_HASH,
-    authProviders: ['password'],
-  });
+/**
+ * The profile payload, exercised through the real endpoint rather than by calling
+ * `toSafeUser` on an in-memory document.
+ *
+ * The distinction matters and is the reason this test looks the way it does. A
+ * freshly created document still holds `passwordHash` in memory, so calling the
+ * helper directly cannot tell you what an API response will contain — and it did
+ * not catch a real defect: `passwordHash` is `select: false` on the schema, so
+ * `/api/users/me` returned `hasPassword: false` for every account, including
+ * password accounts. Only a request against the running app sees the projection
+ * that a query actually applies.
+ */
+test('the profile endpoint reports a password account as having a password', async () => {
+  // An agent, so the session cookie the register response set is sent back
+  // exactly as a browser would send it.
+  const agent = request.agent(app);
+  const registered = await agent
+    .post('/api/auth/register')
+    .send({ name: 'Password User', email: 'password@example.com', password: 'Vozinsight#2026' });
+  assert.equal(registered.status, 201);
 
-  const googleSafe = toSafeUser(googleUser);
-  assert.deepEqual(googleSafe.authProviders, ['google']);
-  assert.equal(googleSafe.hasPassword, false);
+  const profile = await agent.get('/api/users/me');
+
+  assert.equal(profile.status, 200);
+  assert.deepEqual(profile.body.user.authProviders, ['password']);
+  // The whole point: a password account must be reported as having a password,
+  // or the client hides the password form from the users who need it.
+  assert.equal(profile.body.user.hasPassword, true);
   // Neither the hash nor the external identity may leave the server.
-  assert.equal(googleSafe.passwordHash, undefined);
-  assert.equal(googleSafe.googleId, undefined);
+  assert.equal(profile.body.user.passwordHash, undefined);
+  assert.equal(profile.body.user.googleId, undefined);
+});
 
-  const passwordSafe = toSafeUser(passwordUser);
-  assert.deepEqual(passwordSafe.authProviders, ['password']);
-  assert.equal(passwordSafe.hasPassword, true);
-  assert.equal(passwordSafe.passwordHash, undefined);
+test('the profile endpoint reports a Google account as having no password', async () => {
+  const { findOrCreateUserFromGoogle } = await import('../src/services/auth.service.js');
+  const { createAuthToken } = await import('../src/utils/auth.js');
+  const { user } = await findOrCreateUserFromGoogle(verified);
+  const cookie = `vozinsight_token=${createAuthToken(user._id)}; Path=/api`;
+
+  const profile = await request(app).get('/api/users/me').set('Cookie', cookie);
+
+  assert.equal(profile.status, 200);
+  assert.deepEqual(profile.body.user.authProviders, ['google']);
+  assert.equal(profile.body.user.hasPassword, false);
+  assert.equal(profile.body.user.passwordHash, undefined);
+  assert.equal(profile.body.user.googleId, undefined);
 });

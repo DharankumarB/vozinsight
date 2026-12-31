@@ -61,7 +61,11 @@ export async function googleLogin(request, response) {
 }
 
 export async function currentUser(request, response) {
-  const user = await User.findById(request.authUserId);
+  // `passwordHash` is `select: false` on the schema, so it is omitted unless
+  // explicitly requested. `toSafeUser` derives `hasPassword` from it, and without
+  // this the client is told a password account has no password — which would hide
+  // the password form from exactly the users who need it.
+  const user = await User.findById(request.authUserId).select('+passwordHash');
   if (!user) {
     const error = new Error('Authentication required.');
     error.statusCode = 401;

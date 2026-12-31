@@ -27,6 +27,46 @@ To set it up:
 The client id is public by design — it is embedded in the page and identifies the
 application to Google. It is not a credential and must not be treated as one.
 
+### Redirect URIs: none are required
+
+This is worth stating explicitly because the OAuth client id is created in the same
+console that asks for them, and leaving the field blank can look like an omission.
+
+Google Identity Services — the rendered button this application uses — is the
+**implicit** flow. Google's script produces an ID token in the browser and hands it
+to the page's callback; there is no redirect to Google and no redirect back. So:
+
+- **Authorised redirect URIs:** leave empty. Nothing on this application uses them.
+- **Authorised JavaScript origins:** required, and this is the one that matters.
+  Every origin that renders the button must be listed, or Google refuses to
+  initialise on it.
+
+If a future change moves to the authorisation-code flow (server-side exchange of a
+`code`), a redirect URI becomes mandatory and this section must be updated then.
+
+### Vercel
+
+The two variables live on different projects, because one is read at build time in
+the browser and the other at runtime on the server.
+
+| Project | Variable | Why |
+| --- | --- | --- |
+| `vozinsight-frontend` | `VITE_GOOGLE_CLIENT_ID` | Inlined into the client bundle at build time |
+| `vozinsight-backend` | `GOOGLE_CLIENT_ID` | Read per request by `verifyGoogleIdToken` |
+
+Two consequences that are easy to get wrong:
+
+- **`VITE_` variables are baked in at build time.** Changing one in the dashboard
+  does nothing until the frontend is redeployed. A stale bundle keeps the old id —
+  or no button at all.
+- **The two ids must match.** If they differ, every token fails audience
+  verification and the endpoint answers `401` for a correctly configured Google
+  account. The symptom is indistinguishable from a bad token, so check the pair
+  first when sign-in fails in a deployed environment.
+
+Set them in the Vercel project settings, then redeploy both projects. Neither is a
+secret and neither needs the "sensitive" flag.
+
 ## How it works
 
 ```

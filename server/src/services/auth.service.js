@@ -6,6 +6,32 @@ import { verifyGoogleIdToken } from './googleAuth.js';
 const BCRYPT_ROUNDS = 12;
 const DUMMY_PASSWORD_HASH = '$2b$12$I2dofNLXLCKQUaPKT3wlI.6m9SzluDJHHl7tZTOY6xq.BAHKBH95q';
 
+/**
+ * Picks the display name for an account created from a Google identity.
+ *
+ * Google's `name` claim is not guaranteed to be usable: it can be missing, it can
+ * be a single character, and it can exceed the schema's 80-character limit. The
+ * `name` field is `required` with `minlength: 2`, so feeding a claim straight in
+ * makes validation reject the whole sign-in — a real user with a one-character
+ * name would get a 500 instead of a session. The email local part is not a safe
+ * fallback either: `a@gmail.com` is one character too.
+ *
+ * So each candidate is tested against the same bounds the schema enforces, and a
+ * name that is merely too long is truncated rather than discarded, because it is
+ * still the user's actual name. Only when nothing fits does this fall back to a
+ * neutral label. The name is display text; it must never be the reason an
+ * otherwise valid identity cannot sign in.
+ */
+function deriveDisplayName(claims) {
+  const candidates = [claims.name, claims.email?.split('@')[0], 'VozInsight User'];
+  for (const candidate of candidates) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed.length > 80) return trimmed.slice(0, 80);
+    if (trimmed.length >= 2) return trimmed;
+  }
+  return 'VozInsight User';
+}
+
 /** Adds a provider to a user's method list, without duplicating it. */
 function addProvider(user, provider) {
   const providers = new Set(user.authProviders || []);
@@ -42,9 +68,9 @@ export async function findOrCreateUserFromGoogle(claims) {
   const existingUser = await User.findOne({ email: claims.email });
 
   if (!existingUser) {
-    // A name is required by the schema and Google does not guarantee one, so a
-    // local-part fallback keeps the profile usable. It is ordinary display text.
-    const name = claims.name || claims.email.split('@')[0] || 'VozInsight User';
+    // The name is display text and must never block a valid sign-in, so it is
+    // derived rather than trusted: see `deriveDisplayName`.
+    const name = deriveDisplayName(claims);
     let user;
     try {
       user = await User.create({
