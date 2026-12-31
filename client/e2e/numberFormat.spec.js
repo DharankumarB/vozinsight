@@ -57,6 +57,18 @@ const DATE_COLUMN = 'PolicyDate';
 const STORED_DATE = '2024-01-01';
 const DRAWN_DATE = '01-01-2024';
 
+/**
+ * The exact value from the bug report, and what the grid must draw for it.
+ *
+ * This is deliberately not the fixture's own date. The fixture stores
+ * `YYYY-MM-DD`, which exercises the same code path but never proves the reported
+ * case — a full ISO timestamp with a `T00:00:00.000Z` suffix reaching the screen.
+ * One test below writes this string into the date column so the reported input is
+ * the input that is tested.
+ */
+const REPORTED_ISO = '1968-02-08T00:00:00.000Z';
+const REPORTED_DRAWN = '08-02-1968';
+
 /** What the fixture's first row stores, and what each format must draw. */
 const STORED_AMOUNT = 1234567.89;
 
@@ -188,6 +200,51 @@ test.describe('VozGrid worksheet — number formats against the real API', () =>
     const document = (body.rows || body.data || []).find((row) => row.rowIndex === 0);
     expect(document, 'the stored row must still exist').toBeTruthy();
     expect(document.rowData[DATE_COLUMN], 'the stored date must be unchanged').toBe(STORED_DATE);
+
+    expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
+  });
+
+  /**
+   * The exact value from the bug report, end to end.
+   *
+   * The fixture stores `YYYY-MM-DD`, so the test above cannot prove the reported
+   * case: a full ISO timestamp with a `T00:00:00.000Z` suffix reaching the screen.
+   * This writes that exact string into the date column, through the same control a
+   * user types into, and asserts the cell draws a clean date, that no part of the
+   * suffix is visible, and that the stored value is still the exact string written.
+   */
+  test('draws the reported ISO timestamp as 08-02-1968 and stores it unchanged', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    await login(page);
+    await openWorksheetById(page, fixture.datasetId);
+
+    const { columnIndex } = await selectFirstCellInColumn(page, DATE_COLUMN);
+    const formulaBar = page.getByLabel('Formula bar', { exact: true });
+    await formulaBar.fill(REPORTED_ISO);
+    await formulaBar.press('Enter');
+
+    const cell = page.locator('tr.sheet-row').first().locator('td.sheet-cell').nth(columnIndex);
+    const value = cell.locator('.sheet-cell-value');
+    await expect(value, 'the cell must draw a clean date').toHaveText(REPORTED_DRAWN, { timeout: 20_000 });
+
+    // The unwanted suffix must be gone from what is visible, not merely truncated.
+    const drawn = (await value.innerText()).trim();
+    expect(drawn).toBe(REPORTED_DRAWN);
+    expect(drawn).not.toContain('T');
+    expect(drawn).not.toContain('00:00:00');
+    expect(drawn).not.toContain('Z');
+    expect(drawn).not.toContain('1968-02-08');
+
+    // The stored value is the exact string that was written: formatting is
+    // presentation beside the value, never a rewrite of it.
+    const readBack = await page.request.get(rowsPath(fixture));
+    expect(readBack.status(), 'the rows must be readable').toBe(200);
+    const body = await readBack.json();
+    const document = (body.rows || body.data || []).find((row) => row.rowIndex === 0);
+    expect(document, 'the stored row must still exist').toBeTruthy();
+    expect(document.rowData[DATE_COLUMN], 'the stored date must be unchanged').toBe(REPORTED_ISO);
 
     expect(problems, `browser reported problems: ${problems.join(' | ')}`).toEqual([]);
   });
