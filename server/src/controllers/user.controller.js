@@ -50,7 +50,10 @@ async function storeProfilePhoto(request, contentType) {
 }
 
 export async function getMyProfile(request, response) {
-  const user = await User.findById(request.authUserId);
+  // See the note in auth.controller: `hasPassword` is derived from `passwordHash`,
+  // which is `select: false`, so it must be requested explicitly or every account
+  // would report that it has no password.
+  const user = await User.findById(request.authUserId).select('+passwordHash');
   if (!user) throw httpError('Authentication required.', 401);
   response.json({ success: true, user: toSafeUser(user) });
 }
@@ -100,7 +103,7 @@ export async function updateMyProfile(request, response) {
     throw httpError('The selected file is not a valid JPG, PNG, or WebP image.', 415);
   }
 
-  const user = await User.findById(request.authUserId);
+  const user = await User.findById(request.authUserId).select('+passwordHash');
   if (!user) throw httpError('Authentication required.', 401);
   const previousPhotoId = user.profilePhotoId;
   let newPhotoId = null;
