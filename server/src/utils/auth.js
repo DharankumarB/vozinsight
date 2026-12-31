@@ -51,5 +51,12 @@ export function toSafeUser(user) {
     profilePhotoUrl: user.profilePhotoId
       ? `/api/users/me/photo?v=${updatedAt}`
       : null,
+    // Which sign-in methods this account actually has, read from the stored list
+    // rather than inferred from `googleId` presence so the two cannot disagree.
+    // The profile page uses this to offer Google sign-in only for an account that
+    // genuinely has it, and a password form only for one that genuinely has a
+    // password. The hash itself is never included: `hasPassword` is a boolean.
+    authProviders: (user.authProviders || []).filter(Boolean),
+    hasPassword: Boolean(user.passwordHash),
   };
 }

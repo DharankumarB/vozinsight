@@ -40,6 +40,20 @@ export function AuthProvider({ children }) {
     return data.user;
   }
 
+  /**
+   * Exchanges a Google ID token for a VozInsight session.
+   *
+   * The token is passed straight through and never stored: the session is the
+   * cookie the server sets in response, exactly as with a password login, so the
+   * rest of the application cannot tell the two apart.
+   */
+  async function loginWithGoogle(idToken) {
+    const { data } = await api.post('/auth/google', { idToken });
+    setUser(data.user);
+    setStatus('authenticated');
+    return data.user;
+  }
+
   async function logout() {
     await api.post('/auth/logout');
     setUser(null);
@@ -65,7 +79,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, status, register, login, logout, refreshUser, updateProfile, syncUser }}>
+    <AuthContext.Provider value={{ user, status, register, login, loginWithGoogle, logout, refreshUser, updateProfile, syncUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -217,6 +217,32 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .auth-submit:disabled { cursor: wait; opacity: .7; }
 .auth-submit span { font-size: 15px; font-weight: 400; }
 .auth-switch { margin: 20px 0 0; color: #938d99; font-size: 13px; text-align: center; }
+
+/* --- Google sign-in -------------------------------------------------------
+   A hairline divider with a centred "or", then Google's own button. The
+   colours are the same tokens the rest of the auth page uses, so the Google
+   control reads as part of this form rather than as a widget dropped onto it. */
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 16px;
+  color: #7d7683;
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle, #2a2730);
+}
+.google-signin { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.google-signin-button { display: flex; justify-content: center; min-height: 44px; width: 100%; }
+.google-signin-note { margin: 0; color: #938d99; font-size: 13px; text-align: center; }
+
 .auth-switch a { color: #d1bb70; }
 .auth-switch a:hover { color: #ead78e; text-decoration: underline; }
 .form-message { margin: -3px 0 0; font-size: 13px; line-height: 1.5; }

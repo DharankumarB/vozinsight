@@ -19,3 +19,15 @@ export const loginSchema = z.object({
     .max(128)
     .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'Password must be 72 bytes or fewer.'),
 });
+
+/**
+ * The body the browser posts after Google's own script has produced an ID token.
+ *
+ * The token is validated only as a non-empty string. Its authenticity cannot be
+ * decided from its shape — `verifyGoogleIdToken` is the only component that can —
+ * so keeping this minimal means a change to Google's token format shows up as a
+ * verification failure with a clear cause, not as a confusing 400 here.
+ */
+export const googleAuthSchema = z.object({
+  idToken: z.string().trim().min(1, 'A Google credential is required.').max(5000),
+});

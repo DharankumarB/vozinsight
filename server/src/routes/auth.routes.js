@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { currentUser, login, logout, register } from '../controllers/auth.controller.js';
+import { currentUser, googleLogin, login, logout, register } from '../controllers/auth.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 
 const router = Router();
@@ -51,7 +51,13 @@ export const registerLimiter = rateLimit({
   },
 });
 
-const loginLimiter = rateLimit({
+// Login is limited separately from registration: this is the endpoint that accepts
+// a password, so it is the one worth hammering. Ten requests per fifteen minutes.
+//
+// Exported so a test can reset it between cases. This limit stands in for account
+// lockout: without a reset, one test that exhausts the budget makes every later
+// test in the same process fail on a 429 rather than on what it meant to check.
+export const loginLimiter = rateLimit({
   windowMs: loginRateWindowMs,
   limit: loginRateLimit,
   standardHeaders: 'draft-8',
@@ -66,6 +72,18 @@ const loginLimiter = rateLimit({
 
 router.post('/register', registerLimiter, register);
 router.post('/login', loginLimiter, login);
+
+// Exchanging a Google credential for a VozInsight session.
+//
+// Rate limited with the login limiter rather than its own: it is the same kind of
+// endpoint — one that grants a session — and it accepts a token an attacker can
+// submit repeatedly. Google does the verification; this limit is about the
+// endpoint itself not being usable as a hammer. The body is validated by
+// `googleAuthSchema` in the controller, the same way /login and /register are
+// validated, so a malformed or missing token is rejected before any request is
+// made to Google.
+router.post('/google', loginLimiter, googleLogin);
+
 router.get('/me', requireAuth, currentUser);
 router.post('/logout', requireAuth, logout);
 
