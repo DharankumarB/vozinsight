@@ -28,6 +28,7 @@ import Dataset from '../src/models/Dataset.js';
 import DatasetRow from '../src/models/DatasetRow.js';
 import DatasetSheet from '../src/models/DatasetSheet.js';
 import User from '../src/models/User.js';
+import { profileStoredDataset } from '../src/services/profiling.persistence.service.js';
 
 const URI = process.env.MONGODB_URI || '';
 const EMAIL = process.env.E2E_EMAIL || 'e2e@example.test';
@@ -124,6 +125,12 @@ async function seed() {
     });
   }
   const created = await DatasetRow.insertMany(rows);
+
+  // Profile through the same function an upload uses, so the fixture is
+  // representative of a real dataset rather than of a half-created one.
+  if (!(await profileStoredDataset({ datasetId: dataset._id, dataset }))) {
+    throw new Error('The fixture dataset could not be profiled.');
+  }
 
   // One JSON line, and nothing else, so the caller can parse stdout directly.
   console.log(JSON.stringify({
