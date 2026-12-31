@@ -87,8 +87,13 @@ test('a Google identity with an unusable name still creates an account', async (
     const { user, created } = await findOrCreateUserFromGoogle(claims);
     assert.equal(created, true, `an account should be created for ${claims.email}`);
     // Whatever was stored must itself satisfy the schema, or the next save fails.
+    //
+    // `validateSync` reports "valid" as a falsy value, and which falsy value it is
+    // has changed between Mongoose versions (`undefined` here, `null` elsewhere).
+    // Asserting on the value rather than on its truthiness made this test fail
+    // against a document that was perfectly valid — so test the property.
     const err = user.validateSync();
-    assert.equal(err, undefined, `${claims.email} stored an invalid name: ${err && Object.keys(err.errors)}`);
+    assert.ok(!err, `${claims.email} stored an invalid name: ${err && Object.keys(err.errors)}`);
     assert.ok(user.name.length >= 2 && user.name.length <= 80, `name length ${user.name.length} for ${claims.email}`);
   }
 
