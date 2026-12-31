@@ -300,3 +300,54 @@ describe('SpreadsheetGrid formatting', () => {
     expect(onFormatCommit).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * The cell tooltip.
+ *
+ * The tooltip is deliberately *not* a display path, and this is the decision that
+ * keeps it that way. A formula cell's tooltip shows its formula rather than its
+ * result, so a date cell's tooltip shows what it is stored as rather than how it
+ * is drawn. That parallel is the point: the tooltip is the one place the underlying
+ * value stays visible, and it is what lets a user tell a stored ISO string from a
+ * real date.
+ *
+ * Retaining the raw value here is intentional, not an oversight. It is also why the
+ * fix did not simply route every `title` through the display formatter — that would
+ * have hidden the stored value and broken the parallel with formula cells. If the
+ * tooltip should ever show the drawn text instead, that is a product decision to be
+ * made explicitly, and these two tests are what would change.
+ */
+describe('the cell tooltip reveals underlying content, not the drawn text', () => {
+  it('shows the raw ISO timestamp on a date cell that draws a clean date', () => {
+    const dateRows = [
+      { id: 'row-1', rowIndex: 0, rowData: { When: '1968-02-08T00:00:00.000Z' } },
+    ];
+    render(<SpreadsheetGrid columns={['When']} rows={dateRows} totalRows={1} sheet={sheet} />);
+
+    const drawn = within(screen.getByRole('grid')).getByText('08-02-1968');
+    expect(drawn.getAttribute('title')).toBe('1968-02-08T00:00:00.000Z');
+  });
+
+  it('shows a formula cell its formula, the same reveal', () => {
+    const dateRows = [
+      {
+        id: 'row-1',
+        rowIndex: 0,
+        rowData: { When: '' },
+        formulas: { When: '=DATE(1968,2,8)' },
+      },
+    ];
+    render(
+      <SpreadsheetGrid
+        columns={['When']}
+        rows={dateRows}
+        totalRows={1}
+        sheet={sheet}
+        formulaValues={{ 'row-1': { When: '1968-02-08T00:00:00.000Z' } }}
+      />,
+    );
+
+    const drawn = within(screen.getByRole('grid')).getByText('08-02-1968');
+    expect(drawn.getAttribute('title')).toBe('=DATE(1968,2,8)');
+  });
+});
