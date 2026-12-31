@@ -125,11 +125,35 @@ async function horizontalOverflow(page) {
     // An element is reported only when its own right edge passes the viewport but
     // its parent's does not. That walks up to the first element that actually
     // breaks out, instead of listing every descendant dragged along with it.
+    /**
+     * Is this element clipped by an ancestor, and therefore harmless?
+     *
+     * `getBoundingClientRect` reports an element's box whether or not anything
+     * actually shows it. `.metric-decoration` is absolutely positioned with a
+     * negative offset inside `.metric-card`, which clips its overflow — its box
+     * pokes past the viewport, but nothing is visible and it cannot contribute to
+     * `scrollWidth`. Reporting it would send the next person chasing a decoration
+     * that is working exactly as intended.
+     *
+     * So: if some ancestor clips its overflow and that ancestor's own right edge
+     * is inside the viewport, anything poking past the viewport within it is cut
+     * off there and is not the cause.
+     */
+    function isClippedByAncestor(element) {
+      for (let node = element.parentElement; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+        if (node.getBoundingClientRect().right <= limit + 0.5) return true;
+      }
+      return false;
+    }
+
     const offenders = [];
     for (const element of document.querySelectorAll('body *')) {
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) continue;
       if (rect.right <= limit + 0.5) continue;
+      if (isClippedByAncestor(element)) continue;
       const parent = element.parentElement;
       if (parent && parent !== document.body) {
         const parentRect = parent.getBoundingClientRect();
