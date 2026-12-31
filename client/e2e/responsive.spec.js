@@ -214,7 +214,7 @@ test('the dataset views never scroll sideways, and VozGrid keeps its own scrolli
 
   const base = `/datasets/${fixture.datasetId}`;
   const routes = [
-    { name: 'datacore', path: base, ready: '.profile-section' },
+    { name: 'datacore', path: base, ready: '.profile-page' },
     { name: 'visualiq', path: `${base}/dashboard`, ready: '.visualiq-controls' },
     { name: 'insightai', path: `${base}/ask`, ready: '.ask-composer' },
     { name: 'report', path: `${base}/report`, ready: '.report-page' },

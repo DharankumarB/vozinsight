@@ -197,7 +197,7 @@ export default function DashboardLayout() {
             <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-divider">/</span> {breadcrumbTitle}</div>
           </div>
           <div className="topbar-right">
-            <span className="connection-indicator"><i /><span className="connection-indicator-text">Local environment</span></span>
+            <span className="connection-indicator"><i /> Local environment</span>
             <div className="profile-menu-anchor" ref={profileMenuRef} onKeyDown={handleProfileMenuKeyDown}>
               <button
                 ref={profileTriggerRef}

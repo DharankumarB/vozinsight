@@ -178,17 +178,15 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
   .main-column { margin-left: 0; }
   .topbar { height: 48px; padding: 0 18px; }
   .topbar-right { gap: 10px; }
+  /* Every workspace route renders its own <h1>, so the breadcrumb's
+     "Workspace / <page>" restates what the page already says. At 320px it is also
+     the difference between a topbar that fits and one that does not: the row has
+     296px of content box, and the navigation toggle plus the profile menu are the
+     two things that genuinely have to be reachable there. Dropping the duplicate
+     leaves real slack instead of a few pixels. Nothing is hidden that the page
+     does not already state. */
+  .breadcrumb { display: none; }
   .connection-indicator { font-size: 12px; }
-  /* The topbar is a `space-between` flex row, and a flex item will not shrink below
-     its content's min-content size unless it is told it may. On a phone the
-     indicator's text is the largest single contributor on the right-hand side, and
-     a bare text node cannot truncate at all — so the row could not yield the few
-     pixels it needed and the document overflowed the viewport by 3px at 320px.
-     A zero floor plus an ellipsis on the inner span lets the label shorten instead
-     of pushing the page sideways. The status dot stays at full size, so the
-     indicator still reads as an indicator even when the words are cut. */
-  .connection-indicator { min-width: 0; }
-  .connection-indicator-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .page-content { padding: 32px 18px 20px; }
   .welcome-row { align-items: flex-start; flex-direction: column; gap: 13px; margin-bottom: 21px; }
   h1 { font-size: 25px; }
