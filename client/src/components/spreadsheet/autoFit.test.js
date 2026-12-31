@@ -81,6 +81,18 @@ describe('auto-fitting', () => {
     expect(empty).toBeLessThan(width);
   });
 
+  it('measures a date column by the date the grid draws, not the stored ISO string', () => {
+    // The grid shows `08-02-1968`; sizing the column against the 24-character ISO
+    // string it is stored as would leave it needlessly wide.
+    const rows = [row(0, { Name: '1968-02-08T00:00:00.000Z', Note: '' })];
+    const fromStored = autoFitColumnWidth('Name', rows);
+    const fromDrawn = autoFitColumnWidth('Name', [row(0, { Name: '08-02-1968', Note: '' })]);
+    expect(fromStored).toBe(fromDrawn);
+    // A value carrying a genuine time is not a date, so it is measured as stored.
+    const timed = autoFitColumnWidth('Name', [row(0, { Name: '2021-08-09T14:30:00.000Z', Note: '' })]);
+    expect(timed).toBeGreaterThan(fromStored);
+  });
+
   it('measures a wrapped column by its longest word, not its longest line', () => {
     const rows = [row(0, { Name: 'a very long unwrapped value here', Note: '' }, { Name: { wrap: 'wrap' } })];
     const wrapped = autoFitColumnWidth('Name', rows);

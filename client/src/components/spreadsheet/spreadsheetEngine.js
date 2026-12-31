@@ -4,6 +4,8 @@
  * or browser APIs are used.
  */
 
+import { formatDateOnly } from '@vozinsight/shared';
+
 export function columnLabel(index) {
   let value = Number(index);
   if (!Number.isInteger(value) || value < 0) return '';
@@ -66,18 +68,40 @@ export function isFormulaInput(raw) {
 }
 
 /**
- * The value a cell should display: a formula's calculated result when the cell
+ * The text a cell should render: a formula's calculated result when the cell
  * holds one, otherwise the raw stored value. A formula whose result is not yet
  * known shows a blank rather than a fabricated number.
+ *
+ * This is a *display* path, and the one place a stored value is drawn differently
+ * from how it is stored. A value that is a calendar date with no time component is
+ * drawn as DD-MM-YYYY: imported XLSX dates are stored as full ISO strings, so
+ * `1968-02-08T00:00:00.000Z` would otherwise be printed in full, time and all.
+ *
+ * Only the string on screen changes. `displayValue` below is what the formula bar,
+ * the cell editor and the clipboard use, and it is deliberately left untouched, so
+ * a date is never rewritten into the stored value and a genuine date-time is never
+ * collapsed to a date.
  */
 export function cellDisplayValue(row, column, formulaValues = {}) {
   const formula = row?.formulas?.[column];
   if (typeof formula === 'string' && formula.trim() !== '') {
     const computed = formulaValues?.[row?.id]?.[column];
     if (computed === undefined || computed === null) return '';
-    return String(computed);
+    return displayDateOnly(computed);
   }
-  return displayValue(row?.rowData?.[column]);
+  return displayDateOnly(row?.rowData?.[column]);
+}
+
+/**
+ * The rendered text of a stored value: a date-only value as DD-MM-YYYY, and
+ * everything else exactly as `displayValue` would draw it.
+ *
+ * Exported so auto-fit measures the same string the grid draws. A column sized
+ * against the raw ISO text would come out far wider than the date it shows.
+ */
+export function displayDateOnly(value) {
+  const dateOnly = formatDateOnly(value);
+  return dateOnly === null ? displayValue(value) : dateOnly;
 }
 
 export function displayValue(value) {

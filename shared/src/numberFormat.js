@@ -1542,6 +1542,128 @@ function normalizeDateForFormat(value) {
 }
 
 /**
+ * The pattern a date-only value is drawn with when the cell carries no date
+ * format of its own.
+ *
+ * `dd-mm-yyyy`, so a stored `1968-02-08T00:00:00.000Z` reads as `08-02-1968`.
+ * This is a literal pattern rather than a `DATE_PRESETS` id on purpose: the
+ * presets are the formats a user can pick in the ribbon, and this is the default
+ * the grid applies when they have picked none.
+ */
+export const DEFAULT_DATE_ONLY_PATTERN = 'dd-mm-yyyy';
+
+/**
+ * True when `year-month-day` names a real calendar day.
+ *
+ * The check round-trips through `setUTCFullYear` rather than `Date.UTC`, because
+ * `Date.UTC` maps years 0-99 into 1900-1999 and would happily accept a day that
+ * does not exist. Leap years fall out of the round-trip for free.
+ */
+function isRealCalendarDate(year, month, day) {
+  if (!Number.isInteger(year) || year < 1 || year > 9999) return false;
+  if (!Number.isInteger(month) || month < 1 || month > 12) return false;
+  if (!Number.isInteger(day) || day < 1 || day > 31) return false;
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  return probe.getUTCFullYear() === year
+    && probe.getUTCMonth() === month - 1
+    && probe.getUTCDate() === day;
+}
+
+/**
+ * The UTC timestamp of a real calendar day.
+ *
+ * Built with `setUTCFullYear` for the same reason as the validation above, so a
+ * year below 100 is never silently rewritten to 19xx.
+ */
+function utcDayNumber(year, month, day) {
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  return probe.getTime();
+}
+
+/**
+ * Parses a value that is a calendar date with no meaningful time component,
+ * returning its UTC day number, or null when it is not one.
+ *
+ * This is deliberately stricter than "looks like a date". Three things must hold:
+ *
+ *  - the calendar date must be real: `2021-02-30` and `2021-13-01` are rejected,
+ *    and `2020-02-29` is accepted while `2021-02-29` is not;
+ *  - a stated time must be exactly midnight: `2021-08-09T14:30:00.000Z` is a
+ *    date-time, and drawing it as a date would silently discard the time;
+ *  - the value must be a `Date` or a date-shaped string. A bare number is never
+ *    a date here: a cell holding `42` holds a count, not the 42nd day after
+ *    1899-12-30, and drawing it as a date would be wrong. Excel serial numbers
+ *    are only read as dates once a date format has been applied explicitly, which
+ *    is what `normalizeDateForFormat` is for.
+ *
+ * The wall-clock a value states is taken as the date, with no zone conversion, so
+ * a value never shifts by a day in any timezone. That matches how
+ * `normalizeDateForFormat` already resolves an ISO string.
+ */
+function parseDateOnlyValue(value) {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    // A Date always carries an instant; only a midnight-UTC one is a date.
+    if (value.getUTCHours() !== 0 || value.getUTCMinutes() !== 0
+      || value.getUTCSeconds() !== 0 || value.getUTCMilliseconds() !== 0) return null;
+    return utcDayNumber(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate());
+  }
+  if (typeof value !== 'string') return null;
+
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+
+  // `YYYY-MM-DD`, optionally followed by a time and an offset. The time, when
+  // present, has to be midnight; the offset is not converted, because the stated
+  // wall-clock is the date the value means.
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(trimmed);
+  if (!match) return null;
+
+  const [, year, month, day, hours, minutes, seconds, fraction] = match;
+  if (hours !== undefined) {
+    // A stated time must be midnight. Anything else is a date-time, not a date.
+    if (Number(hours) !== 0 || Number(minutes) !== 0) return null;
+    if (seconds !== undefined && Number(seconds) !== 0) return null;
+    if (fraction !== undefined && Number(fraction) !== 0) return null;
+  }
+
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!isRealCalendarDate(y, m, d)) return null;
+  return utcDayNumber(y, m, d);
+}
+
+/**
+ * True when a stored value is a calendar date with no time component.
+ *
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isDateOnlyValue(value) {
+  return parseDateOnlyValue(value) !== null;
+}
+
+/**
+ * Draws a date-only value with the default date-only pattern.
+ *
+ * Returns null when the value is not a date-only value, so the caller keeps its
+ * own display instead of being handed an empty string for something that simply
+ * is not a date. The stored value is never modified.
+ *
+ * @param {*} value
+ * @param {{ locale?: string }} [options]
+ * @returns {string|null}
+ */
+export function formatDateOnly(value, options = {}) {
+  const day = parseDateOnlyValue(value);
+  if (day === null) return null;
+  return renderDateTime(day, DEFAULT_DATE_ONLY_PATTERN, options);
+}
+
+/**
  * Validates a number format from a request.
  *
  * Only the properties supplied are validated, and only non-default values are

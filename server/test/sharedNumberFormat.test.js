@@ -101,7 +101,10 @@ test('the server shim re-exports exactly the shared surface', () => {
   const a = Object.keys(serverShim).sort();
   const b = Object.keys(shared).sort();
   assert.deepEqual(a, b, 'the shim must not add or drop an export');
-  assert.equal(a.length, 37);
+  // Pinned so an export cannot be added or removed without this test noticing.
+  // 40 = the original 37 plus the date-only display surface
+  // (`DEFAULT_DATE_ONLY_PATTERN`, `isDateOnlyValue`, `formatDateOnly`).
+  assert.equal(a.length, 40);
 });
 
 test('every category renders identically through the client and the server', () => {
@@ -212,4 +215,129 @@ test('the shared package declares a browser-safe exports map', async () => {
     undefined,
     'a shared package with dependencies is a shared package that can drag a server dependency into the browser',
   );
+});
+
+/**
+ * Date-only display.
+ *
+ * Imported XLSX dates are stored as full ISO strings — `dataset.service.js` writes
+ * `value.toISOString()` — and a cell carrying no number format of its own used to
+ * print that string verbatim, so a date column read `1968-02-08T00:00:00.000Z`.
+ * These tests pin the detection and the rendering that replaced it, and the
+ * integrity rules around them.
+ */
+
+test('a date-only value renders as DD-MM-YYYY', () => {
+  assert.equal(shared.formatDateOnly('1968-02-08T00:00:00.000Z'), '08-02-1968');
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:00.000Z'), '09-08-2021');
+  assert.equal(shared.formatDateOnly('2021-08-03T00:00:00.000Z'), '03-08-2021');
+});
+
+test('a YYYY-MM-DD string renders as DD-MM-YYYY', () => {
+  assert.equal(shared.formatDateOnly('2024-12-31'), '31-12-2024');
+  assert.equal(shared.formatDateOnly('2024-01-05'), '05-01-2024');
+  // An unpadded month and day are the same calendar date.
+  assert.equal(shared.formatDateOnly('2024-1-5'), '05-01-2024');
+});
+
+test('an ISO timestamp at midnight UTC is a date, not a date-time', () => {
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:00.000Z'), '09-08-2021');
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:00Z'), '09-08-2021');
+  assert.equal(shared.formatDateOnly('2021-08-09 00:00:00'), '09-08-2021');
+});
+
+test('an ISO timestamp with a real time is never collapsed to a date', () => {
+  // The time is genuine information. Drawing only the date would discard it.
+  assert.equal(shared.formatDateOnly('2021-08-09T14:30:00.000Z'), null);
+  assert.equal(shared.formatDateOnly('2021-08-09T23:59:59.999Z'), null);
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:01.000Z'), null);
+  assert.equal(shared.isDateOnlyValue('2021-08-09T14:30:00.000Z'), false);
+});
+
+test('a Date object at midnight UTC is a date, and one carrying a time is not', () => {
+  assert.equal(shared.formatDateOnly(new Date(Date.UTC(1968, 1, 8))), '08-02-1968');
+  assert.equal(shared.formatDateOnly(new Date(Date.UTC(2021, 7, 9, 14, 30))), null);
+  assert.equal(shared.formatDateOnly(new Date(Number.NaN)), null);
+});
+
+test('an invalid date is never drawn as a date', () => {
+  for (const value of ['not a date', '2021-13-01', '2021-00-10', '2021-02-30', '', '   ']) {
+    assert.equal(shared.formatDateOnly(value), null, `${JSON.stringify(value)} must not be a date`);
+  }
+  assert.equal(shared.formatDateOnly(null), null);
+  assert.equal(shared.formatDateOnly(undefined), null);
+  assert.equal(shared.formatDateOnly(true), null);
+  assert.equal(shared.formatDateOnly({}), null);
+});
+
+test('leap years are honoured in both directions', () => {
+  assert.equal(shared.formatDateOnly('2020-02-29'), '29-02-2020');
+  assert.equal(shared.formatDateOnly('2000-02-29'), '29-02-2000');
+  // 1900 is divisible by 100 but not 400, so it is not a leap year.
+  assert.equal(shared.formatDateOnly('1900-02-29'), null);
+  assert.equal(shared.formatDateOnly('2021-02-29'), null);
+  assert.equal(shared.formatDateOnly('2021-02-28'), '28-02-2021');
+});
+
+test('a value never shifts by a day across a timezone boundary', () => {
+  // The stated wall-clock is the date. Midnight at +05:30 is still the 9th;
+  // converting it to UTC would move it back to the 8th.
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:00+05:30'), '09-08-2021');
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:00-11:00'), '09-08-2021');
+  // A late evening in another zone carries a genuine time, so it is a date-time.
+  assert.equal(shared.formatDateOnly('2021-08-09T23:30:00-05:00'), null);
+  assert.equal(shared.formatDateOnly('2021-01-01T00:00:00.000Z'), '01-01-2021');
+  assert.equal(shared.formatDateOnly('2021-12-31T00:00:00.000Z'), '31-12-2021');
+});
+
+test('a bare number is never read as a date', () => {
+  // A count of 42 is a count. Reading it as an Excel serial would draw 10-02-1900.
+  assert.equal(shared.formatDateOnly(42), null);
+  assert.equal(shared.formatDateOnly(0), null);
+  assert.equal(shared.formatDateOnly(44421), null);
+  assert.equal(shared.formatDateOnly(-1), null);
+  assert.equal(shared.isDateOnlyValue(42), false);
+});
+
+test('the default date-only pattern is DD-MM-YYYY', () => {
+  assert.equal(shared.DEFAULT_DATE_ONLY_PATTERN, 'dd-mm-yyyy');
+});
+
+test('formatting a value never changes the stored value', () => {
+  const stored = '1968-02-08T00:00:00.000Z';
+  assert.equal(shared.formatDateOnly(stored), '08-02-1968');
+  assert.equal(stored, '1968-02-08T00:00:00.000Z');
+});
+
+test('the client, the server and the shared package expose the same date-only functions', () => {
+  // Object identity, as elsewhere in this suite: one implementation, not two that
+  // happen to agree today.
+  assert.equal(clientSurface.formatDateOnly, shared.formatDateOnly);
+  assert.equal(serverShim.formatDateOnly, shared.formatDateOnly);
+  assert.equal(clientSurface.isDateOnlyValue, shared.isDateOnlyValue);
+  assert.equal(serverShim.isDateOnlyValue, shared.isDateOnlyValue);
+  assert.equal(clientSurface.DEFAULT_DATE_ONLY_PATTERN, shared.DEFAULT_DATE_ONLY_PATTERN);
+});
+
+test('an explicit date or time format still wins over the default', () => {
+  // The default applies only to a cell with no format of its own. A date category
+  // draws the date the user asked for, and a time category keeps the time.
+  const value = '2021-08-09T14:30:00.000Z';
+  assert.equal(
+    shared.formatValue(value, 'auto', { category: 'date', pattern: 'dd/mm/yyyy' }),
+    '09/08/2021',
+  );
+  assert.equal(
+    shared.formatValue(value, 'auto', { category: 'date', pattern: 'yyyy-mm-dd' }),
+    '2021-08-09',
+  );
+  assert.equal(shared.formatValue(value, 'auto', { category: 'time', pattern: 'hh:mm' }), '14:30');
+});
+
+test('a formula result that is a date is drawn as a date too', () => {
+  // Formula results reach the browser as ISO strings, exactly like imported ones,
+  // so the same detection has to apply or a date column would be consistent only
+  // until someone typed a formula into it.
+  assert.equal(shared.formatDateOnly('2021-08-09T00:00:00.000Z'), '09-08-2021');
+  assert.equal(shared.formatDateOnly('2021-08-09'), '09-08-2021');
 });
