@@ -187,6 +187,20 @@ describe('date-only cell display', () => {
     expect(displayValue(row.rowData.d)).toBe('1968-02-08T00:00:00.000Z');
   });
 
+  it('copies the stored date, not the drawn one, so a paste cannot lose the value', () => {
+    // The clipboard is not a display path: it carries what is stored. Drawing the
+    // formatted date here would turn a copy into a destructive conversion.
+    const rows = [
+      { id: 'r1', rowIndex: 0, rowData: { d: '1968-02-08T00:00:00.000Z' }, formulas: {} },
+    ];
+    const matrix = selectionMatrix(
+      { startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 },
+      rows,
+      ['d'],
+    );
+    expect(matrix).toEqual([['1968-02-08T00:00:00.000Z']]);
+  });
+
   it('never mutates the stored value', () => {
     const row = rowOf('1968-02-08T00:00:00.000Z');
     expect(cellDisplayValue(row, 'd', {})).toBe('08-02-1968');
