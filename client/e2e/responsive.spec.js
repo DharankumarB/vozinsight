@@ -116,17 +116,46 @@ test.afterAll(async () => {
 async function horizontalOverflow(page) {
   return page.evaluate(() => {
     const root = document.documentElement;
+    const limit = root.clientWidth;
+
+    // Name the element that is actually too wide. "The page is 3px too wide" is
+    // not actionable on its own — the fix depends entirely on which element is
+    // poking past the edge, and guessing at it costs a full CI cycle per guess.
+    //
+    // An element is reported only when its own right edge passes the viewport but
+    // its parent's does not. That walks up to the first element that actually
+    // breaks out, instead of listing every descendant dragged along with it.
+    const offenders = [];
+    for (const element of document.querySelectorAll('body *')) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (rect.right <= limit + 0.5) continue;
+      const parent = element.parentElement;
+      if (parent && parent !== document.body) {
+        const parentRect = parent.getBoundingClientRect();
+        if (parentRect.right > limit + 0.5) continue;
+      }
+      const className = typeof element.className === 'string' ? element.className.trim().split(/\s+/)[0] : '';
+      offenders.push(
+        `${element.tagName.toLowerCase()}${className ? `.${className}` : ''} `
+        + `right=${Math.round(rect.right)} width=${Math.round(rect.width)}`,
+      );
+      if (offenders.length >= 6) break;
+    }
+
     return {
       scrollWidth: root.scrollWidth,
-      clientWidth: root.clientWidth,
+      clientWidth: limit,
       bodyScrollWidth: document.body.scrollWidth,
+      offenders,
     };
   });
 }
 
 function overflowMessage(label, measured) {
+  const detail = measured.offenders?.length ? ` — overflowing: ${measured.offenders.join(', ')}` : '';
   return `${label}: document is ${measured.scrollWidth}px wide but the viewport is `
-    + `${measured.clientWidth}px (body ${measured.bodyScrollWidth}px)`;
+    + `${measured.clientWidth}px (body ${measured.bodyScrollWidth}px)${detail}`;
 }
 
 test('the workspace pages never scroll sideways at any target viewport', async ({ page }) => {
