@@ -91,22 +91,12 @@ a { color: inherit; text-decoration: none; }
 .company-lockup img { width: 25px; height: 28px; object-fit: contain; }
 .main-column { min-height: 100vh; margin-left: 248px; }
 .topbar { display: flex; height: 65px; align-items: center; justify-content: space-between; padding: 0 46px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-main); }
-/* The topbar is a `space-between` flex row, and a flex item will not shrink below
-   its content's min-content size unless it is told to. For a text run that floor is
-   the longest unbreakable word, so "Workspace / Overview" could not give up any
-   width at all — at a 320px viewport the row needed about 290px and had 284px,
-   which pushed the document 3px past the edge on every page.
-   A zero floor plus an ellipsis lets the breadcrumb yield the width it does not
-   need. Nothing is removed from the page; it truncates only when space runs out.
-   Note the sibling groups must KEEP their automatic minimum: giving
-   `.topbar-right` a zero floor makes it shrink below its own content and spill
-   its children past the viewport, which is worse than the original defect. */
-.breadcrumb { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color: var(--text-main); font-size: 14px; }
+.breadcrumb { color: var(--text-main); font-size: 14px; }
 .breadcrumb > span:first-child { color: var(--text-secondary); }
 .breadcrumb-divider { padding: 0 9px; color: var(--text-secondary); opacity: 0.5; }
 .topbar-right { display: flex; align-items: center; gap: 20px; }
 .connection-indicator { display: flex; align-items: center; gap: 7px; color: var(--text-secondary); font-size: 13px; }
-.connection-indicator i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-gold); }
+.connection-indicator i { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-gold); }
 .avatar { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid rgba(200, 169, 107, 0.45); border-radius: 50%; background: rgba(200, 169, 107, 0.12); color: var(--accent-gold); font-size: 13px; font-weight: 600; }
 .page-content { width: min(1140px, 100%); margin: 0 auto; padding: 44px 46px 28px; }
 .welcome-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 29px; }
@@ -189,6 +179,16 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
   .topbar { height: 48px; padding: 0 18px; }
   .topbar-right { gap: 10px; }
   .connection-indicator { font-size: 12px; }
+  /* The topbar is a `space-between` flex row, and a flex item will not shrink below
+     its content's min-content size unless it is told it may. On a phone the
+     indicator's text is the largest single contributor on the right-hand side, and
+     a bare text node cannot truncate at all — so the row could not yield the few
+     pixels it needed and the document overflowed the viewport by 3px at 320px.
+     A zero floor plus an ellipsis on the inner span lets the label shorten instead
+     of pushing the page sideways. The status dot stays at full size, so the
+     indicator still reads as an indicator even when the words are cut. */
+  .connection-indicator { min-width: 0; }
+  .connection-indicator-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .page-content { padding: 32px 18px 20px; }
   .welcome-row { align-items: flex-start; flex-direction: column; gap: 13px; margin-bottom: 21px; }
   h1 { font-size: 25px; }
