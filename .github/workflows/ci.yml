@@ -356,8 +356,12 @@ jobs:
       AUTH_LOGIN_RATE_LIMIT: '200'
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
-      # worksheet 5 + realApi 2 + alignmentMerge 2 + numberFormat 6.
-      EXPECTED_E2E_TESTS: '56'
+      #
+      # Breakdown, per spec file: phase371Ui 13 + phase37Advanced 11 + aboutPage 11
+      # + numberFormat 8 + responsive 5 + worksheet 5 + formattingPersistence 4
+      # + realApi 2 + alignmentMerge 2 = 61. Update this line whenever a spec is
+      # added or removed; the guard below fails the job on any drift.
+      EXPECTED_E2E_TESTS: '61'
     steps:
       - uses: actions/checkout@v4
 
