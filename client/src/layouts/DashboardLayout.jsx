@@ -15,6 +15,19 @@ export default function DashboardLayout() {
     catch { return false; }
   });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  /**
+   * Whether the sidebar is currently an off-canvas drawer rather than a fixed
+   * column — the same breakpoint the stylesheet uses.
+   *
+   * The toggle has to describe what it actually does, and on a phone it opens a
+   * drawer while on a desktop it collapses a column. Reading the media query here
+   * is what lets one button carry the right name and the right expanded state at
+   * both sizes; before this it always announced "collapse sidebar" and reported
+   * the desktop collapse flag even on a phone, where that flag means nothing.
+   */
+  const [isMobile, setIsMobile] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches
+  ));
   const breadcrumbTitle = location.pathname === '/about' ? 'About VOZINSIGHT' : 'Overview';
   const profileMenuRef = useRef(null);
   const profileTriggerRef = useRef(null);
@@ -46,6 +59,48 @@ export default function DashboardLayout() {
 
   useEffect(() => setProfileMenuOpen(false), [location.pathname]);
 
+  /**
+   * Close the drawer when the route changes.
+   *
+   * The drawer is an overlay, so leaving it open after a navigation covers the
+   * page the user just asked for — they would have to dismiss a menu to see what
+   * they tapped. The profile menu has always closed on navigation; the drawer did
+   * not, because nothing was watching the route for it.
+   */
+  useEffect(() => setMobileSidebarOpen(false), [location.pathname]);
+
+  /**
+   * Behaviour that applies only while the drawer is open: stop the page behind it
+   * from scrolling, and let Escape dismiss it.
+   *
+   * Scrolling the document underneath a fixed overlay moves content the user
+   * cannot see and leaves the page in an unexpected position once the menu closes.
+   * The previous overflow value is captured and restored, so unmounting with the
+   * menu open cannot leave the page permanently unscrollable.
+   */
+  useEffect(() => {
+    if (!mobileSidebarOpen) return undefined;
+    const { body } = document;
+    const previousOverflow = body.style.overflow;
+    body.style.overflow = 'hidden';
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [mobileSidebarOpen]);
+
+  /** Keep the toggle's name and state honest when the window crosses the breakpoint. */
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 640px)');
+    const handleChange = (event) => setIsMobile(event.matches);
+    query.addEventListener('change', handleChange);
+    return () => query.removeEventListener('change', handleChange);
+  }, []);
+
   function handleProfileMenuKeyDown(event) {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -69,7 +124,7 @@ export default function DashboardLayout() {
   }
 
   function toggleSidebar() {
-    if (window.matchMedia('(max-width: 640px)').matches) {
+    if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
     }
@@ -90,12 +145,16 @@ export default function DashboardLayout() {
         </Link>
 
         <div className="workspace-label">WORKSPACE</div>
-        <nav className="sidebar-nav" aria-label="Main navigation">
+        <nav className="sidebar-nav" id="app-navigation" aria-label="Main navigation">
           {navigation.map((item) => (
             <NavLink
               className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
               key={item.label}
               to={item.to}
+              /* Close the drawer on selection. The route-change effect covers
+                 navigation, but not re-selecting the page you are already on,
+                 which produces no route change and would leave the menu open. */
+              onClick={() => setMobileSidebarOpen(false)}
               title={sidebarCollapsed ? item.label : undefined}
             >
               <span className="nav-symbol" aria-hidden="true">{item.symbol}</span>
@@ -123,10 +182,15 @@ export default function DashboardLayout() {
             <button
               className="sidebar-toggle"
               type="button"
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-expanded={!sidebarCollapsed}
+              aria-controls="app-navigation"
+              aria-label={isMobile
+                ? (mobileSidebarOpen ? 'Close navigation menu' : 'Open navigation menu')
+                : (sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar')}
+              aria-expanded={isMobile ? mobileSidebarOpen : !sidebarCollapsed}
               onClick={toggleSidebar}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isMobile
+                ? (mobileSidebarOpen ? 'Close navigation' : 'Open navigation')
+                : (sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar')}
             >
               <span aria-hidden="true">☰</span>
             </button>

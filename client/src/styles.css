@@ -152,20 +152,28 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 }
 @media (max-width: 640px) {
   body { min-width: 320px; }
-  .sidebar { position: fixed; width:248px; height:100vh; padding:28px 18px 20px; transform:translateX(-100%); border-right:1px solid var(--border-subtle); }
+  /* `100dvh` tracks the dynamic mobile viewport (the URL bar collapsing and
+     expanding); `100vh` is kept as the fallback for browsers without it. The
+     drawer scrolls internally so its contents stay reachable on a short screen
+     in landscape, and `overscroll-behavior: contain` stops a scroll at the end
+     of the menu from chaining into the page behind it. */
+  .sidebar { position: fixed; width:248px; height:100vh; height:100dvh; padding:28px 18px 20px; transform:translateX(-100%); border-right:1px solid var(--border-subtle); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
   .mobile-sidebar-open .sidebar { transform:translateX(0); }
   .sidebar-mobile-backdrop { display:block; position:fixed; inset:0; z-index:1; border:0; background:#0009; }
   .mobile-sidebar-open .sidebar-toggle { position:relative; z-index:3; }
   .main-column, .sidebar-collapsed .main-column { margin-left:0; }
-  .workspace-label { display:block; }
-  .sidebar-bottom { display:block; }
   .sidebar-collapsed .sidebar { width:248px; transform:translateX(-100%); }
   .mobile-sidebar-open.sidebar-collapsed .sidebar { transform:translateX(0); }
   .brand { padding: 0; }
   .brand-logo { max-width: 80px; }
-  .workspace-label, .sidebar-bottom, .nav-link:not(.active) { display: none; }
-  .sidebar-nav { position: absolute; top: 18px; right: 16px; }
-  .nav-link { height: 27px; padding: 0 9px; font-size: 13px; }
+  .workspace-label, .sidebar-bottom { display: none; }
+  /* The drawer is the mobile navigation menu, so every destination has to be
+     reachable from it. This rule used to hide `.nav-link:not(.active)` and pin
+     the nav to the top-right corner, which left the drawer with no links at all
+     on any route other than the overview — the one route you were already on.
+     A vertical list of full-size targets replaces it. */
+  .sidebar-nav { position: static; display: grid; gap: 6px; margin: 26px 0 0; }
+  .nav-link { height: 42px; padding: 0 12px; font-size: 13px; }
   .nav-symbol { display: none; }
   .main-column { margin-left: 0; }
   .topbar { height: 48px; padding: 0 18px; }
@@ -311,8 +319,15 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .dataset-pagination, .preview-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 19px; border-top: 1px solid #2a2730; color: #89838f; font-size: 12px; }
 .dataset-pagination > div, .preview-pagination > div { display: flex; align-items: center; gap: 10px; }
 .dataset-pagination .secondary-button, .preview-pagination .secondary-button { padding: 6px 8px; }
-.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: #08070bb8; }
-.confirm-modal { width: min(100%, 400px); padding: 23px; border: 1px solid #403747; border-radius: 9px; background: #19171e; box-shadow: 0 18px 55px #00000066; }
+/* A confirm dialog must stay reachable on a short screen — a phone in landscape,
+   or any phone with the on-screen keyboard up. `.confirm-modal` had no height
+   limit and the backdrop had no overflow, so a dialog taller than the viewport
+   was centred and clipped at both ends: the Cancel and destructive buttons sat
+   outside the visible area with no way to scroll to them. `.sheet-dialog`
+   already capped its height; this makes the confirm dialog match it.
+   The backdrop's 18px padding on each side is what the `36px` below accounts for. */
+.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: #08070bb8; overflow: auto; overscroll-behavior: contain; }
+.confirm-modal { width: min(100%, 400px); max-height: calc(100vh - 36px); max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain; padding: 23px; border: 1px solid #403747; border-radius: 9px; background: #19171e; box-shadow: 0 18px 55px #00000066; }
 .confirm-modal h2 { margin: 11px 0 7px; color: #f0ecf4; font-size: 17px; font-weight: 550; }
 .confirm-modal p { margin: 0; color: #99929f; font-size: 13px; line-height: 1.7; }
 .confirm-modal p strong { color: #ddd6e2; font-weight: 550; }
@@ -400,7 +415,14 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .profile-section-heading { display: flex; align-items: center; justify-content: space-between; padding: 16px 19px; border-bottom: 1px solid #2a2730; }
 .profile-section-heading .eyebrow { margin-bottom: 5px; font-size: 12px; }
 .profile-section-heading > span { color: #8c8691; font-size: 12px; }
-.profile-column-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; padding: 18px; }
+/* `minmax(min(320px, 100%), 1fr)` rather than `minmax(320px, 1fr)`. The fixed
+   320px floor was wider than the space actually available on a phone — at a 320px
+   viewport the page padding and this list's own 18px padding leave about 248px —
+   and the enclosing `.profile-section` clips its overflow, so the right edge of
+   every column card was cut off rather than the page scrolling. `min()` lets the
+   track shrink to the container on small screens and keeps the 320px card width
+   everywhere it fits. */
+.profile-column-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; padding: 18px; }
 .profile-column { display: grid; gap: 10px; align-content: start; padding: 16px 18px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); transition: border-color .16s ease, transform .16s ease; }
 .profile-column:hover { border-color: rgba(167, 139, 250, 0.35); transform: translateY(-1px); }
 .profile-column-heading { display: flex; align-items: center; gap: 9px; }
@@ -684,7 +706,11 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .report-feedback .back-link { margin-top: 3px; }
 .report-error { color: #e29a91; }
 .report-skeleton-line { width: min(460px, 75vw); height: 130px; border-radius: 8px; background: #211e26; }
-.report-skeleton-grid { display: grid; grid-template-columns: repeat(4, 70px); gap: 8px; }
+/* Four fixed 70px tracks plus three 8px gaps is 304px, which is wider than the
+   content box on a 320px phone (about 284px), so the report skeleton pushed the
+   page into horizontal scrolling for as long as it was on screen. Allowing the
+   tracks to shrink keeps the four-across rhythm wherever it fits. */
+.report-skeleton-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 70px)); gap: 8px; }
 .report-skeleton-grid i { height: 50px; border-radius: 6px; background: #211e26; }
 .report-skeleton-block { width: min(650px, 80vw); height: 180px; border-radius: 8px; background: #211e26; }
 
@@ -1080,7 +1106,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .sheet-cell-formula { color: var(--accent-gold); font-style: italic; }
 .sheet-formula-address { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent-gold); min-width: 44px; }
 .sheet-formula-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); }
+.sheet-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); overflow: auto; overscroll-behavior: contain; }
 .sheet-modal { width: min(470px, 100%); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 24px 70px rgba(0, 0, 0, .45); }
 .sheet-modal h2 { margin: 0; font-size: 18px; }
 .sheet-modal label { display: flex; flex-direction: column; gap: 5px; color: var(--text-secondary); font-size: 12px; }
@@ -1090,8 +1116,8 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .sheet-modal-status { margin: 0; color: var(--text-secondary); font-size: 12px; }
 /* The merge confirmation lists the cells a merge will hide. It exists so the
    user sees what is affected before anything is written. */
-.sheet-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); }
-.sheet-dialog { width: min(520px, 100%); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 24px 70px rgba(0, 0, 0, .45); }
+.sheet-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); overflow: auto; overscroll-behavior: contain; }
+.sheet-dialog { width: min(520px, 100%); max-height: 88vh; max-height: 88dvh; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 24px 70px rgba(0, 0, 0, .45); }
 .sheet-dialog h2 { margin: 0; font-size: 18px; }
 .sheet-dialog p { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .sheet-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
