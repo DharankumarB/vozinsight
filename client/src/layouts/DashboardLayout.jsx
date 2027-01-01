@@ -170,7 +170,7 @@ export default function DashboardLayout() {
           </div>
           <Link className="company-lockup" to="/about" aria-label="About VozLook Studios">
             <img src="/vozlook-studios-logo.png" alt="" />
-            <span>VozLook Studios</span>
+            <span className="company-lockup-name">VozLook Studios</span>
             <small>Imagine. Design. Build. Impact.</small>
           </Link>
         </div>
@@ -225,7 +225,7 @@ export default function DashboardLayout() {
                   <Link role="menuitem" to="/profile">View Profile</Link>
                   <Link role="menuitem" to="/profile/edit">Edit Profile</Link>
                   <Link role="menuitem" to="/about">About VOZINSIGHT</Link>
-                  <button role="menuitem" type="button" onClick={handleLogout} disabled={loggingOut}>
+                  <button role="menuitem" type="button" className="profile-menu-signout" onClick={handleLogout} disabled={loggingOut}>
                     {loggingOut ? 'Signing out…' : 'Sign Out'}
                   </button>
                   {logoutError && <p className="profile-menu-error" role="alert">{logoutError}</p>}
