@@ -427,6 +427,11 @@ export default function DatasetProfile() {
                 <thead>
                   <tr>
                     <th scope="col" className="preview-select-cell">
+                      {/* Wrapped in a label so the whole cell is the target. A bare
+                          13px checkbox is below the 24px minimum; the cell is 30px
+                          wide and a full row tall, and the label expands into the
+                          cell's padding to claim all of it. */}
+                      <label className="preview-select-label">
                       <input
                         type="checkbox"
                         aria-label="Select all visible records"
@@ -435,6 +440,7 @@ export default function DatasetProfile() {
                           ? [...new Set([...selectedRowIds, ...rows.map((row) => row.id)])]
                           : selectedRowIds.filter((id) => !rows.some((row) => row.id === id)))}
                       />
+                      </label>
                     </th>
                     <th scope="col">#</th>
                     {tableColumns.map((column) => {
@@ -485,6 +491,7 @@ export default function DatasetProfile() {
                   ) : rows.map((row) => (
                     <tr key={row.rowIndex} className={selectedRowIds.includes(row.id) ? 'selected' : ''}>
                       <td className="preview-select-cell">
+                        <label className="preview-select-label">
                         <input
                           type="checkbox"
                           aria-label={`Select record ${row.rowIndex + 1}`}
@@ -493,6 +500,7 @@ export default function DatasetProfile() {
                             current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id]
                           ))}
                         />
+                        </label>
                       </td>
                       <td className="preview-row-index">{row.rowIndex + 1}</td>
                       {tableColumns.map((column) => {
