@@ -357,6 +357,13 @@ jobs:
       # job only; the production default is unchanged and is asserted by
       # server/test/authLoginRateLimit.test.js.
       AUTH_LOGIN_RATE_LIMIT: '200'
+      # The report page issues an `/ask` call on load, and the browser suite runs
+      # 66 tests against one API from one IP. Production's 30-per-15-minutes
+      # ceiling is exhausted long before the suite finishes, so later report
+      # assertions fail on a 429 rather than on what they check. This raises the
+      # ceiling for this job only; the production default is unchanged and is
+      # asserted by server/test/analyticalQuestionRateLimit.test.js.
+      ANALYTICAL_QUESTION_RATE_LIMIT: '2000'
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
       #
