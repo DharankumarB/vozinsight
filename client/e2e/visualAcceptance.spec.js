@@ -33,10 +33,19 @@ const VIEWPORTS = [
   { name: 'desktop-1920', width: 1920, height: 1080 },
 ];
 
-/** Pages that need no dataset, and the selector that proves each has rendered. */
-const PUBLIC_PAGES = [
+/**
+ * The auth pages must be visited while logged OUT. Once a session exists, `/login`
+ * and `/register` redirect to the dashboard, so visiting them after `login()` in
+ * the same context would wait for a form that never appears — a 30-second timeout
+ * that reads like a broken page rather than a test-ordering mistake.
+ */
+const AUTH_PAGES = [
   { name: 'login', path: '/login', ready: 'form.auth-form' },
   { name: 'register', path: '/register', ready: 'form.auth-form' },
+];
+
+/** Pages behind the auth guard, and the selector that proves each has rendered. */
+const GUARDED_PAGES = [
   { name: 'about', path: '/about', ready: '.about-page' },
   { name: 'profile', path: '/profile', ready: '.user-profile-page' },
   { name: 'edit-profile', path: '/profile/edit', ready: '.user-profile-page' },
@@ -82,15 +91,25 @@ test('every page renders without overflow, clipped controls or invisible borders
   const fixtureBase = process.env.E2E_DATASET_BASE;
   expect(fixtureBase, 'E2E_DATASET_BASE must be set so the dataset pages can be visited').toBeTruthy();
 
-  const routes = [...PUBLIC_PAGES, ...datasetPages(fixtureBase)];
+  const authRoutes = AUTH_PAGES;
+  const routes = [...GUARDED_PAGES, ...datasetPages(fixtureBase)];
+
   const failures = [];
   let shotCount = 0;
 
-  for (const viewport of VIEWPORTS) {
-    await page.setViewportSize({ width: viewport.width, height: viewport.height });
-
-    for (const route of routes) {
-      await page.goto(route.path);
+  /**
+   * Visit one set of routes at every viewport.
+   *
+   * Two passes are needed because `/login` and `/register` redirect to the
+   * dashboard once a session exists. Visiting them after `login()` in the same
+   * context waits 30 seconds for a form that never renders, which reads like a
+   * broken page rather than a test-ordering mistake.
+   */
+  async function visit(routeList) {
+    for (const viewport of VIEWPORTS) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      for (const route of routeList) {
+        await page.goto(route.path);
       await page.waitForSelector(route.ready, { timeout: 30_000 });
 
       const measured = await page.evaluate((routeName) => {
@@ -219,18 +238,26 @@ test('every page renders without overflow, clipped controls or invisible borders
         failures.push(`${label}: spreadsheet controls are too large — ${measured.oversizedTargets.slice(0, 5).join(', ')}`);
       }
 
-      await page.screenshot({
-        path: path.join(SHOT_DIR, `${viewport.name}-${route.name}.png`),
-        fullPage: false,
-      });
-      shotCount += 1;
+        await page.screenshot({
+          path: path.join(SHOT_DIR, `${viewport.name}-${route.name}.png`),
+          fullPage: false,
+        });
+        shotCount += 1;
+      }
     }
   }
+
+  // Pass one: anonymous. Pass two: authenticated.
+  await visit(authRoutes);
+  await login(page);
+  await visit(routes);
+
+  const totalRoutes = authRoutes.length + routes.length;
 
   // A silently missing screenshot is worse than a failed assertion, because it
   // looks like success. Assert the count the loop should have produced.
   expect(shotCount, 'every page at every viewport must produce a screenshot')
-    .toBe(VIEWPORTS.length * routes.length);
+    .toBe(VIEWPORTS.length * totalRoutes);
 
   expect(failures, `visual/functional failures:\n${failures.join('\n')}`).toEqual([]);
   expect(problems, 'no console errors or failed requests').toEqual([]);
@@ -242,12 +269,22 @@ test('the Inter face is actually loaded and used, with a fallback that renders i
   await page.waitForSelector('.welcome-row');
 
   const loaded = await page.evaluate(async () => {
-    await document.fonts.ready;
+    // `document.fonts.check` reports false until the face has actually been
+    // requested, and `fonts.ready` only waits for loads that are already
+    // pending. Asking for the face explicitly is the only reliable way to know
+    // whether it is available.
+    let loaded = false;
+    try {
+      const faces = await document.fonts.load('15px "Inter Variable"');
+      loaded = faces.length > 0;
+    } catch {
+      loaded = false;
+    }
     const families = [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`);
     const bodyStyle = getComputedStyle(document.body);
     return {
       family: bodyStyle.fontFamily,
-      interLoaded: document.fonts.check('15px "Inter Variable"'),
+      interLoaded: loaded && document.fonts.check('15px "Inter Variable"'),
       families: [...new Set(families)],
     };
   });
