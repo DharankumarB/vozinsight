@@ -104,6 +104,47 @@ function datasetPages(base) {
   ];
 }
 
+/**
+ * Wait for a page to settle, and say *how* it settled.
+ *
+ * A bare `waitForSelector` timeout reports "waiting for .report-page" and nothing
+ * else, which cannot distinguish a slow page from one that rendered its error
+ * state instead. These pages each have a distinct failure surface
+ * (`.report-error`, `.visualiq-error`), so waiting for either and then reporting
+ * which one appeared turns a 30-second mystery into a one-line diagnosis.
+ */
+async function waitForReady(page, route) {
+  const errorSelector = {
+    datacore: '.profile-page [role="alert"]',
+    visualiq: '.visualiq-feedback.visualiq-error',
+    insightai: '.ask-error',
+    report: '.report-feedback.report-error',
+    vozgrid: '.spreadsheet-error',
+  }[route.name];
+
+  const candidates = errorSelector ? `${route.ready}, ${errorSelector}` : route.ready;
+
+  try {
+    await page.waitForSelector(candidates, { timeout: 45_000 });
+  } catch {
+    // Neither the page nor its error state appeared. Report what *is* on screen
+    // rather than only the selector that is missing.
+    const body = (await page.evaluate(() => document.body.innerText)).slice(0, 400);
+    throw new Error(
+      `${route.path} rendered neither ${route.ready}${errorSelector ? ` nor ${errorSelector}` : ''}.\n`
+      + `Page text was: ${JSON.stringify(body)}`,
+    );
+  }
+
+  if (errorSelector) {
+    const error = await page.$(errorSelector);
+    if (error) {
+      const text = (await error.textContent())?.trim().slice(0, 300);
+      throw new Error(`${route.path} rendered its error state instead of ${route.ready}: ${text}`);
+    }
+  }
+}
+
 function parseColor(value) {
   const m = value.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?/);
   if (!m) return null;
@@ -151,7 +192,7 @@ test('every page renders without overflow, clipped controls or invisible borders
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       for (const route of routeList) {
         await page.goto(route.path);
-      await page.waitForSelector(route.ready, { timeout: 30_000 });
+      await waitForReady(page, route);
 
       const measured = await page.evaluate((routeName) => {
         const root = document.documentElement;
