@@ -118,77 +118,142 @@ async function horizontalOverflow(page) {
     const root = document.documentElement;
     const limit = root.clientWidth;
 
-    // Name the element that is actually too wide. "The page is 3px too wide" is
-    // not actionable on its own — the fix depends entirely on which element is
-    // poking past the edge, and guessing at it costs a full CI cycle per guess.
-    //
-    // An element is reported only when its own right edge passes the viewport but
-    // its parent's does not. That walks up to the first element that actually
-    // breaks out, instead of listing every descendant dragged along with it.
     /**
-     * Is this element clipped by an ancestor, and therefore harmless?
-     *
-     * `getBoundingClientRect` reports an element's box whether or not anything
-     * actually shows it. `.metric-decoration` is absolutely positioned with a
-     * negative offset inside `.metric-card`, which clips its overflow — its box
-     * pokes past the viewport, but nothing is visible and it cannot contribute to
-     * `scrollWidth`. Reporting it would send the next person chasing a decoration
-     * that is working exactly as intended.
-     *
-     * So: if some ancestor clips its overflow and that ancestor's own right edge
-     * is inside the viewport, anything poking past the viewport within it is cut
-     * off there and is not the cause.
+     * Walk up from `element` and report whether some ancestor clips its
+     * overflow. A clipped descendant cannot contribute to `scrollWidth`, so it is
+     * a false positive — but it is still worth *listing*, annotated, because the
+     * previous version of this diagnostic dropped them silently and that is how a
+     * real overflow went unnamed for a whole CI cycle.
      */
-    function isClippedByAncestor(element) {
+    function clippingAncestor(element) {
       for (let node = element.parentElement; node; node = node.parentElement) {
         const style = getComputedStyle(node);
-        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
-        if (node.getBoundingClientRect().right <= limit + 0.5) return true;
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+          return `${node.tagName.toLowerCase()}.${
+            typeof node.className === 'string' ? node.className.trim().split(/\s+/)[0] : ''
+          }`;
+        }
       }
-      return false;
+      return null;
     }
 
-    const offenders = [];
+    /**
+     * Does this element own an absolutely-positioned pseudo-element?
+     *
+     * Pseudo-elements have no DOM node, so `querySelectorAll('body *')` cannot
+     * see them and no rect can be measured for them — yet they can still widen
+     * the document. When nothing else explains an overflow, this is the usual
+     * reason, so flag the owner rather than leaving the report empty.
+     */
+    function positionedPseudo(element) {
+      for (const which of ['::before', '::after']) {
+        const style = getComputedStyle(element, which);
+        const hasContent = style.content && style.content !== 'none' && style.content !== 'normal';
+        if (hasContent && style.position === 'absolute') return which;
+      }
+      return null;
+    }
+
+    /**
+     * Report the widest offenders unconditionally.
+     *
+     * The earlier version only reported an element whose *parent* stayed inside
+     * the viewport, on the theory that this walks up to the first real breaker.
+     * That is true when the breaker is a DOM element, and false otherwise: with
+     * every element skipped, the report came back empty while the document was
+     * still 15px too wide, which is worse than no diagnostic at all. Ranking by
+     * right edge always names something.
+     */
+    const all = [];
     for (const element of document.querySelectorAll('body *')) {
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) continue;
       if (rect.right <= limit + 0.5) continue;
-      if (isClippedByAncestor(element)) continue;
-      const parent = element.parentElement;
-      if (parent && parent !== document.body) {
-        const parentRect = parent.getBoundingClientRect();
-        if (parentRect.right > limit + 0.5) continue;
-      }
-      const className = typeof element.className === 'string' ? element.className.trim().split(/\s+/)[0] : '';
+      const className = typeof element.className === 'string'
+        ? element.className.trim().split(/\s+/)[0]
+        : '';
       const style = getComputedStyle(element);
-      // Which of these is the actual cause? A stretched sibling and the element
-      // that forced the stretch look identical from the outside — same width,
-      // same right edge. The difference is that the cause is too wide *for its
-      // own box*, so its content overflows it (`self`), and it usually says so in
-      // its computed style: a `min-width` floor, `white-space: nowrap`, or an
-      // `overflow-x` that is not clipping. Reporting those turns the next failure
-      // into a diagnosis instead of another guess.
-      const self = element.scrollWidth - element.clientWidth;
-      offenders.push(
-        `${element.tagName.toLowerCase()}${className ? `.${className}` : ''} `
-        + `right=${Math.round(rect.right)} width=${Math.round(rect.width)} `
-        + `self=${self} min-width=${style.minWidth} `
-        + `nowrap=${style.whiteSpace === 'nowrap'} overflow-x=${style.overflowX}`,
-      );
-      if (offenders.length >= 6) break;
+      all.push({
+        right: rect.right,
+        label: `${element.tagName.toLowerCase()}${className ? `.${className}` : ''}`,
+        width: Math.round(rect.width),
+        self: element.scrollWidth - element.clientWidth,
+        minWidth: style.minWidth,
+        overflowX: style.overflowX,
+        clippedBy: clippingAncestor(element),
+        pseudo: positionedPseudo(element),
+      });
     }
+
+    all.sort((a, b) => b.right - a.right);
+
+    /**
+     * Fallback evidence when no element's rect is past the edge.
+     *
+     * `scrollWidth` can exceed every element's right edge when the overflow is
+     * produced by a pseudo-element, a box-shadow-free fixed/absolute child, or a
+     * container whose own `scrollWidth` grows from content that is itself
+     * scroll-clipped. In that case report the widest elements regardless of
+     * whether they break the viewport, plus any element that is internally
+     * scrollable — those two lists are what actually locate the culprit.
+     */
+    const widest = [...document.querySelectorAll('body *')]
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        const className = typeof element.className === 'string'
+          ? element.className.trim().split(/\s+/)[0]
+          : '';
+        return {
+          label: `${element.tagName.toLowerCase()}${className ? `.${className}` : ''}`,
+          right: rect.right,
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+          position: getComputedStyle(element).position,
+        };
+      })
+      .filter((e) => e.right > 0)
+      .sort((a, b) => b.right - a.right)
+      .slice(0, 6)
+      .map((e) => `${e.label} right=${Math.round(e.right)} `
+        + `scroll=${e.scrollWidth}/${e.clientWidth} pos=${e.position}`);
+
+    const scrollers = [...document.querySelectorAll('body *')]
+      .filter((element) => element.scrollWidth - element.clientWidth > 0)
+      .slice(0, 6)
+      .map((element) => {
+        const className = typeof element.className === 'string'
+          ? element.className.trim().split(/\s+/)[0]
+          : '';
+        return `${element.tagName.toLowerCase()}${className ? `.${className}` : ''} `
+          + `scroll=${element.scrollWidth}/${element.clientWidth} `
+          + `overflow-x=${getComputedStyle(element).overflowX}`;
+      });
 
     return {
       scrollWidth: root.scrollWidth,
       clientWidth: limit,
       bodyScrollWidth: document.body.scrollWidth,
-      offenders,
+      widest,
+      scrollers,
+      offenders: all.slice(0, 8).map((o) => {
+        const notes = [];
+        if (o.clippedBy) notes.push(`clipped-by=${o.clippedBy}`);
+        if (o.pseudo) notes.push(`has-${o.pseudo}-absolute`);
+        return `${o.label} right=${Math.round(o.right)} width=${o.width} `
+          + `self=${o.self} min-width=${o.minWidth} overflow-x=${o.overflowX}`
+          + (notes.length ? ` ${notes.join(' ')}` : '');
+      }),
     };
   });
 }
 
 function overflowMessage(label, measured) {
-  const detail = measured.offenders?.length ? ` — overflowing: ${measured.offenders.join(', ')}` : '';
+  const detail = measured.offenders?.length
+    ? ` — overflowing: ${measured.offenders.join(', ')}`
+    : measured.widest
+      ? ` — no element past the edge; widest: ${measured.widest.join(', ')}`
+        + `; internally scrolling: ${(measured.scrollers || []).join(', ') || 'none'}`
+      : '';
   return `${label}: document is ${measured.scrollWidth}px wide but the viewport is `
     + `${measured.clientWidth}px (body ${measured.bodyScrollWidth}px)${detail}`;
 }
