@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import FormField from '../components/ui/FormField.jsx';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
 import { isGoogleSignInEnabled } from '../services/googleSignIn.js';
 
@@ -51,33 +52,29 @@ export default function Login() {
       <h1>Welcome back.</h1>
       <p className="auth-description">Sign in to your personal workspace.</p>
       <form className="auth-form" onSubmit={handleSubmit}>
-        <label className="form-field">
-          <span>Email address</span>
-          <input
-            autoComplete="email"
-            autoFocus
-            type="email"
-            name="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@company.com"
-            required
-            maxLength={254}
-          />
-        </label>
-        <label className="form-field">
-          <span>Password</span>
-          <input
-            autoComplete="current-password"
-            type="password"
-            name="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Enter your password"
-            required
-            maxLength={128}
-          />
-        </label>
+        <FormField
+          label="Email address"
+          name="email"
+          autoComplete="email"
+          autoFocus
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="you@company.com"
+          required
+          maxLength={254}
+        />
+        <FormField
+          label="Password"
+          name="password"
+          autoComplete="current-password"
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="Enter your password"
+          required
+          maxLength={128}
+        />
         {error && <p className="form-message form-error" role="alert">{error}</p>}
         <button className="auth-submit" type="submit" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'} <span aria-hidden="true">→</span>
