@@ -7,7 +7,8 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "audit:design-system": "node scripts/audit-design-system.mjs"
   },
   "dependencies": {
     "axios": "^1.9.0",

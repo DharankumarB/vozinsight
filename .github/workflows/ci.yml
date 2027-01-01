@@ -291,6 +291,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit the design system
+        run: npm run audit:design-system --workspace client
+
       - name: Run client tests
         id: clienttests
         run: |
