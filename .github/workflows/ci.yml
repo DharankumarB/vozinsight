@@ -364,7 +364,7 @@ jobs:
       # + numberFormat 8 + responsive 5 + worksheet 5 + formattingPersistence 4
       # + realApi 2 + alignmentMerge 2 = 61. Update this line whenever a spec is
       # added or removed; the guard below fails the job on any drift.
-      EXPECTED_E2E_TESTS: '61'
+      EXPECTED_E2E_TESTS: '64'
     steps:
       - uses: actions/checkout@v4
 
