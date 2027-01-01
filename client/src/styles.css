@@ -96,7 +96,7 @@ a { color: inherit; text-decoration: none; }
 .breadcrumb-divider { padding: 0 9px; color: var(--text-secondary); opacity: 0.5; }
 .topbar-right { display: flex; align-items: center; gap: 20px; }
 .connection-indicator { display: flex; align-items: center; gap: 7px; color: var(--text-secondary); font-size: 13px; }
-.connection-indicator i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-gold); }
+.connection-indicator i { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-gold); }
 .avatar { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid rgba(200, 169, 107, 0.45); border-radius: 50%; background: rgba(200, 169, 107, 0.12); color: var(--accent-gold); font-size: 13px; font-weight: 600; }
 .page-content { width: min(1140px, 100%); margin: 0 auto; padding: 44px 46px 28px; }
 .welcome-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 29px; }
@@ -152,24 +152,40 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 }
 @media (max-width: 640px) {
   body { min-width: 320px; }
-  .sidebar { position: fixed; width:248px; height:100vh; padding:28px 18px 20px; transform:translateX(-100%); border-right:1px solid var(--border-subtle); }
+  /* `100dvh` tracks the dynamic mobile viewport (the URL bar collapsing and
+     expanding); `100vh` is kept as the fallback for browsers without it. The
+     drawer scrolls internally so its contents stay reachable on a short screen
+     in landscape, and `overscroll-behavior: contain` stops a scroll at the end
+     of the menu from chaining into the page behind it. */
+  .sidebar { position: fixed; width:248px; height:100vh; height:100dvh; padding:28px 18px 20px; transform:translateX(-100%); border-right:1px solid var(--border-subtle); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
   .mobile-sidebar-open .sidebar { transform:translateX(0); }
   .sidebar-mobile-backdrop { display:block; position:fixed; inset:0; z-index:1; border:0; background:#0009; }
   .mobile-sidebar-open .sidebar-toggle { position:relative; z-index:3; }
   .main-column, .sidebar-collapsed .main-column { margin-left:0; }
-  .workspace-label { display:block; }
-  .sidebar-bottom { display:block; }
   .sidebar-collapsed .sidebar { width:248px; transform:translateX(-100%); }
   .mobile-sidebar-open.sidebar-collapsed .sidebar { transform:translateX(0); }
   .brand { padding: 0; }
   .brand-logo { max-width: 80px; }
-  .workspace-label, .sidebar-bottom, .nav-link:not(.active) { display: none; }
-  .sidebar-nav { position: absolute; top: 18px; right: 16px; }
-  .nav-link { height: 27px; padding: 0 9px; font-size: 13px; }
+  .workspace-label, .sidebar-bottom { display: none; }
+  /* The drawer is the mobile navigation menu, so every destination has to be
+     reachable from it. This rule used to hide `.nav-link:not(.active)` and pin
+     the nav to the top-right corner, which left the drawer with no links at all
+     on any route other than the overview — the one route you were already on.
+     A vertical list of full-size targets replaces it. */
+  .sidebar-nav { position: static; display: grid; gap: 6px; margin: 26px 0 0; }
+  .nav-link { height: 42px; padding: 0 12px; font-size: 13px; }
   .nav-symbol { display: none; }
   .main-column { margin-left: 0; }
   .topbar { height: 48px; padding: 0 18px; }
   .topbar-right { gap: 10px; }
+  /* Every workspace route renders its own <h1>, so the breadcrumb's
+     "Workspace / <page>" restates what the page already says. At 320px it is also
+     the difference between a topbar that fits and one that does not: the row has
+     296px of content box, and the navigation toggle plus the profile menu are the
+     two things that genuinely have to be reachable there. Dropping the duplicate
+     leaves real slack instead of a few pixels. Nothing is hidden that the page
+     does not already state. */
+  .breadcrumb { display: none; }
   .connection-indicator { font-size: 12px; }
   .page-content { padding: 32px 18px 20px; }
   .welcome-row { align-items: flex-start; flex-direction: column; gap: 13px; margin-bottom: 21px; }
@@ -311,8 +327,15 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .dataset-pagination, .preview-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 19px; border-top: 1px solid #2a2730; color: #89838f; font-size: 12px; }
 .dataset-pagination > div, .preview-pagination > div { display: flex; align-items: center; gap: 10px; }
 .dataset-pagination .secondary-button, .preview-pagination .secondary-button { padding: 6px 8px; }
-.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: #08070bb8; }
-.confirm-modal { width: min(100%, 400px); padding: 23px; border: 1px solid #403747; border-radius: 9px; background: #19171e; box-shadow: 0 18px 55px #00000066; }
+/* A confirm dialog must stay reachable on a short screen — a phone in landscape,
+   or any phone with the on-screen keyboard up. `.confirm-modal` had no height
+   limit and the backdrop had no overflow, so a dialog taller than the viewport
+   was centred and clipped at both ends: the Cancel and destructive buttons sat
+   outside the visible area with no way to scroll to them. `.sheet-dialog`
+   already capped its height; this makes the confirm dialog match it.
+   The backdrop's 18px padding on each side is what the `36px` below accounts for. */
+.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: #08070bb8; overflow: auto; overscroll-behavior: contain; }
+.confirm-modal { width: min(100%, 400px); max-height: calc(100vh - 36px); max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain; padding: 23px; border: 1px solid #403747; border-radius: 9px; background: #19171e; box-shadow: 0 18px 55px #00000066; }
 .confirm-modal h2 { margin: 11px 0 7px; color: #f0ecf4; font-size: 17px; font-weight: 550; }
 .confirm-modal p { margin: 0; color: #99929f; font-size: 13px; line-height: 1.7; }
 .confirm-modal p strong { color: #ddd6e2; font-weight: 550; }
@@ -346,9 +369,9 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
   .dataset-pagination > div, .preview-pagination > div { width: 100%; justify-content: space-between; }
 }
 
-.profile-page { display: grid; gap: 18px; }
-.profile-page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
-.profile-heading-actions { display: flex; align-items: center; gap: 8px; }
+.profile-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.profile-page-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.profile-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .profile-page-heading h1 { margin: 8px 0 6px; font-size: 27px; }
 .profile-page-heading p { margin: 0; color: #938d99; font-size: 13px; }
 .profile-eyebrow { margin-top: 20px; }
@@ -400,7 +423,14 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .profile-section-heading { display: flex; align-items: center; justify-content: space-between; padding: 16px 19px; border-bottom: 1px solid #2a2730; }
 .profile-section-heading .eyebrow { margin-bottom: 5px; font-size: 12px; }
 .profile-section-heading > span { color: #8c8691; font-size: 12px; }
-.profile-column-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; padding: 18px; }
+/* `minmax(min(320px, 100%), 1fr)` rather than `minmax(320px, 1fr)`. The fixed
+   320px floor was wider than the space actually available on a phone — at a 320px
+   viewport the page padding and this list's own 18px padding leave about 248px —
+   and the enclosing `.profile-section` clips its overflow, so the right edge of
+   every column card was cut off rather than the page scrolling. `min()` lets the
+   track shrink to the container on small screens and keeps the 320px card width
+   everywhere it fits. */
+.profile-column-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; padding: 18px; }
 .profile-column { display: grid; gap: 10px; align-content: start; padding: 16px 18px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); transition: border-color .16s ease, transform .16s ease; }
 .profile-column:hover { border-color: rgba(167, 139, 250, 0.35); transform: translateY(-1px); }
 .profile-column-heading { display: flex; align-items: center; gap: 9px; }
@@ -428,8 +458,8 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .quality-issue span { color: #8e8793; font-size: 12px; line-height: 1.6; }
 .profile-feedback { display: grid; min-height: 230px; place-items: center; color: #9c95a1; font-size: 14px; }
 .profile-error { color: #e29a91; }
-.user-profile-page { display: grid; max-width: 900px; gap: 20px; margin: 0 auto; }
-.user-profile-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.user-profile-page { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 900px; gap: 20px; margin: 0 auto; }
+.user-profile-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .user-profile-heading h1 { margin: 8px 0 5px; font-size: 28px; }
 .user-profile-heading p { margin: 0; color: var(--text-secondary); font-size: 13px; }
 .user-profile-card { display: grid; gap: 24px; padding: 24px; border: 1px solid #203858; border-radius: 10px; background: var(--bg-card); }
@@ -468,7 +498,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .profile-empty p { color: #96909b; font-size: 13px; }
 .profile-empty .profile-error { color: #e29a91; }
 
-.visualiq-page { display: grid; gap: 16px; }
+.visualiq-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .visualiq-record-search { display:grid; gap:10px; padding:16px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--bg-card); }
 .visualiq-record-search-heading, .visualiq-individual-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; }
 .visualiq-record-search-heading h2, .visualiq-individual-heading h3 { margin:5px 0 0; font-size:18px; }
@@ -491,7 +521,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .visualiq-individual-fields small, .visualiq-individual-fields strong { display:block; overflow-wrap:anywhere; }
 .visualiq-individual-fields small { color:var(--text-secondary); font-size:10px; }
 .visualiq-individual-fields strong { margin-top:3px; font-size:12px; }
-.visualiq-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.visualiq-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px; }
 .visualiq-heading h1 { margin: 8px 0 6px; color: #eeeaf1; font-size: 27px; }
 .visualiq-heading p { margin: 0; color: #938d99; font-size: 13px; }
 .visualiq-eyebrow { margin-top: 20px; }
@@ -520,7 +550,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .visualiq-feedback p { max-width: 420px; }
 .visualiq-error { color: #e29a91; }
 .visualiq-inline-error { margin: 0; color: #e29a91; font-size: 12px; }
-.visualiq-heading-actions { display: flex; align-items: center; gap: 8px; }
+.visualiq-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .visualiq-skeleton-heading { display: flex; justify-content: space-between; gap: 16px; }
 .visualiq-skeleton-heading span { width: min(45%, 340px); height: 66px; border-radius: 6px; background: #211e26; }
 .visualiq-skeleton-heading i { width: 76px; height: 31px; border-radius: 6px; background: #211e26; }
@@ -531,12 +561,12 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .visualiq-skeleton-block { border: 1px solid #2a2730; border-radius: 8px; background: linear-gradient(90deg, #17151b, #211e26, #17151b); background-size: 200% 100%; animation: visualiq-skeleton 1.8s ease-in-out infinite; }
 @keyframes visualiq-skeleton { to { background-position: -200% 0; } }
 
-.ask-page { display: grid; gap: 16px; }
+.ask-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .ask-result-table-scroll { width:100%; overflow:auto; }
 .ask-result-table { width:100%; border-collapse:collapse; font-size:12px; }
 .ask-result-table th, .ask-result-table td { padding:8px 10px; border:1px solid var(--border-subtle); text-align:left; white-space:nowrap; }
 .ask-result-table th { color:#5ed4e9; background:#142747; }
-.ask-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.ask-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px; }
 .ask-heading h1 { margin: 8px 0 6px; color: #eeeaf1; font-size: 27px; }
 .ask-heading p { margin: 0; color: #938d99; font-size: 13px; }
 .ask-heading p strong { color: #d7c47e; font-weight: 550; }
@@ -597,8 +627,8 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .ask-feedback p { max-width: 430px; line-height: 1.6; }
 .ask-error { color: #e29a91; }
 
-.report-page { display: grid; max-width: 1030px; gap: 19px; margin: 0 auto; color: #e7e2eb; }
-.report-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.report-page { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1030px; gap: 19px; margin: 0 auto; color: #e7e2eb; }
+.report-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .report-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .report-print-button { margin-top: 0; cursor: pointer; }
 .report-export-error { margin: -7px 0 0; color: #e29a91; font-size: 12px; }
@@ -684,7 +714,11 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .report-feedback .back-link { margin-top: 3px; }
 .report-error { color: #e29a91; }
 .report-skeleton-line { width: min(460px, 75vw); height: 130px; border-radius: 8px; background: #211e26; }
-.report-skeleton-grid { display: grid; grid-template-columns: repeat(4, 70px); gap: 8px; }
+/* Four fixed 70px tracks plus three 8px gaps is 304px, which is wider than the
+   content box on a 320px phone (about 284px), so the report skeleton pushed the
+   page into horizontal scrolling for as long as it was on screen. Allowing the
+   tracks to shrink keeps the four-across rhythm wherever it fits. */
+.report-skeleton-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 70px)); gap: 8px; }
 .report-skeleton-grid i { height: 50px; border-radius: 6px; background: #211e26; }
 .report-skeleton-block { width: min(650px, 80vw); height: 180px; border-radius: 8px; background: #211e26; }
 
@@ -1080,7 +1114,7 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .sheet-cell-formula { color: var(--accent-gold); font-style: italic; }
 .sheet-formula-address { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent-gold); min-width: 44px; }
 .sheet-formula-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheet-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); }
+.sheet-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); overflow: auto; overscroll-behavior: contain; }
 .sheet-modal { width: min(470px, 100%); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 24px 70px rgba(0, 0, 0, .45); }
 .sheet-modal h2 { margin: 0; font-size: 18px; }
 .sheet-modal label { display: flex; flex-direction: column; gap: 5px; color: var(--text-secondary); font-size: 12px; }
@@ -1090,8 +1124,8 @@ h1 { margin: 12px 0 7px; color: var(--text-main); font-size: clamp(26px, 3vw, va
 .sheet-modal-status { margin: 0; color: var(--text-secondary); font-size: 12px; }
 /* The merge confirmation lists the cells a merge will hide. It exists so the
    user sees what is affected before anything is written. */
-.sheet-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); }
-.sheet-dialog { width: min(520px, 100%); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 24px 70px rgba(0, 0, 0, .45); }
+.sheet-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 16, .72); overflow: auto; overscroll-behavior: contain; }
+.sheet-dialog { width: min(520px, 100%); max-height: 88vh; max-height: 88dvh; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-card); box-shadow: 0 24px 70px rgba(0, 0, 0, .45); }
 .sheet-dialog h2 { margin: 0; font-size: 18px; }
 .sheet-dialog p { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .sheet-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
