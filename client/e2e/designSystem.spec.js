@@ -73,16 +73,22 @@ test('the resolved border token is a real colour, and borders are actually paint
     const rootStyle = getComputedStyle(document.documentElement);
     const tokenValue = rootStyle.getPropertyValue('--border-subtle').trim();
 
+    // Measure all four edges. A surface may legitimately declare only one side —
+    // `.section-heading` has a `border-bottom` and no top border — so asserting
+    // on the top edge alone reports a false failure. What matters is that every
+    // side that *is* declared is actually painted, and that at least one side is.
+    const edges = ['Top', 'Right', 'Bottom', 'Left'];
     const cards = selectors.map(([selector]) => {
       const element = document.querySelector(selector);
       if (!element) return { selector, missing: true };
       const style = getComputedStyle(element);
-      return {
-        selector,
-        topWidth: parseFloat(style.borderTopWidth) || 0,
-        topStyle: style.borderTopStyle,
-        topColor: style.borderTopColor,
-      };
+      const sides = edges.map((edge) => ({
+        edge,
+        style: style[`border${edge}Style`],
+        width: parseFloat(style[`border${edge}Width`]) || 0,
+        color: style[`border${edge}Color`],
+      }));
+      return { selector, sides };
     });
 
     return { tokenValue, cards };
@@ -97,14 +103,24 @@ test('the resolved border token is a real colour, and borders are actually paint
 
   for (const card of report.cards) {
     if (card.missing) continue;
-    // A declared `1px` border that is not painted is the exact failure this
-    // regression covers: the width collapses to zero when the colour is invalid.
-    expect(card.topStyle, `${card.selector} must declare a border style`)
-      .not.toBe('none');
-    expect(card.topWidth, `${card.selector} must paint a visible border`)
-      .toBeGreaterThan(0);
-    expect(parseColor(card.topColor), `${card.selector} border colour must resolve`)
-      .not.toBeNull();
+    for (const side of card.sides) {
+      // A declared border that is not painted is the exact failure this
+      // regression covers: the width collapses to zero when the colour is
+      // invalid, so `border-style` stays `solid` while `border-width` reads 0.
+      if (side.style === 'none') continue;
+      expect(
+        side.width,
+        `${card.selector} declares a ${side.edge.toLowerCase()} border but it is not painted`,
+      ).toBeGreaterThan(0);
+      expect(
+        parseColor(side.color),
+        `${card.selector} ${side.edge.toLowerCase()} border colour must resolve`,
+      ).not.toBeNull();
+    }
+    expect(
+      card.sides.some((side) => side.style !== 'none' && side.width > 0),
+      `${card.selector} must paint at least one visible border edge`,
+    ).toBe(true);
   }
 
   expect(problems, 'no browser console errors or failed requests').toEqual([]);
