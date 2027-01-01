@@ -320,9 +320,17 @@ test('every page renders without overflow, clipped controls or invisible borders
           if (el.tagName !== 'INPUT') return false;
           const label = el.closest('label');
           if (!label) return false;
+
           const labelRect = label.getBoundingClientRect();
-          const hasText = (label.textContent || '').trim().length > 0;
-          return hasText && labelRect.height >= 24 && labelRect.width >= 24;
+          if (labelRect.width < 24 || labelRect.height < 24) return false;
+
+          // The label has to *be* the bigger target, not merely exist. Requiring
+          // it to be at least half again as large in both axes stops a label that
+          // hugs its input from satisfying the rule by wrapping alone — which is
+          // how this check would be gamed into reporting success.
+          const wider = labelRect.width >= rect.width * 1.5;
+          const taller = labelRect.height >= rect.height * 1.5;
+          return wider || taller;
         }
 
         function isInlineTextLink(el, rect, style) {
