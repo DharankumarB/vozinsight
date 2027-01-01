@@ -16,8 +16,9 @@
   --about-muted: var(--text-secondary);
   --about-violet: var(--accent-primary);
   --about-violet-bright: var(--accent-primary-hover);
-  /* VozLook Studios' own palette, sampled from the official logo's pixels: its
-     dominant golds are #f0e070 and #e0d060, and its violets sit near #300040. */
+  /* VozLook Studios' own accent, sampled from the official logo's pixels. It is
+     expressed through the shared brand token so the parent company and the
+     product cannot drift apart again. */
   --about-gold: var(--accent-brand);
   --about-gold-bright: var(--accent-brand-hover);
   --about-studio-violet: var(--accent-primary);
@@ -54,11 +55,11 @@
   isolation: isolate;
   overflow: hidden;
   padding: clamp(32px, 5vw, 56px);
-  border: 1px solid rgba(177, 139, 255, .18);
+  border: 1px solid rgba(139, 92, 246, 0.18);
   border-radius: 22px;
   background:
-    radial-gradient(ellipse at 78% 22%, rgba(118, 73, 199, .17), transparent 38%),
-    linear-gradient(132deg, #100c19 0%, #0c0912 58%, #171022 100%);
+    radial-gradient(ellipse at 78% 22%, rgba(139, 92, 246, 0.17), transparent 38%),
+    linear-gradient(132deg, var(--surface-0) 0%, var(--surface-0) 58%, color-mix(in srgb, var(--surface-0) 78%, var(--accent-primary)) 100%);
 }
 
 .about-hero::after {
@@ -166,16 +167,16 @@
 }
 
 .about-button-primary {
-  border-color: rgba(200, 177, 255, .34);
-  background: linear-gradient(115deg, #7643bd, #573397);
-  box-shadow: 0 8px 28px rgba(100, 55, 172, .24);
+  border-color: rgba(139, 92, 246, 0.34);
+  background: linear-gradient(115deg, var(--accent-primary), var(--accent-primary-active));
+  box-shadow: 0 8px 28px rgba(139, 92, 246, 0.24);
   color: var(--text-primary);
 }
 
 .about-button-primary:hover {
-  border-color: rgba(224, 209, 255, .64);
-  background: linear-gradient(115deg, #8752d0, #6841ad);
-  box-shadow: 0 10px 34px rgba(124, 73, 208, .34);
+  border-color: rgba(157, 116, 248, 0.64);
+  background: linear-gradient(115deg, var(--accent-primary-hover), var(--accent-primary));
+  box-shadow: 0 10px 34px rgba(139, 92, 246, 0.34);
 }
 
 /* --------------------------------------------------------------------------
@@ -367,9 +368,9 @@
   border: 1px solid rgba(138, 92, 255, .22);
   border-radius: 20px;
   background:
-    radial-gradient(circle at 50% 26%, rgba(122, 76, 255, .2), transparent 62%),
-    radial-gradient(circle at 50% 108%, rgba(232, 205, 133, .08), transparent 58%),
-    linear-gradient(168deg, #0d0a15 0%, #08070d 52%, #120d1c 100%);
+    radial-gradient(circle at 50% 26%, rgba(139, 92, 246, 0.2), transparent 62%),
+    radial-gradient(circle at 50% 108%, rgba(212, 175, 55, 0.08), transparent 58%),
+    linear-gradient(168deg, var(--surface-0) 0%, var(--surface-0) 52%, color-mix(in srgb, var(--surface-0) 80%, var(--accent-primary)) 100%);
   text-align: center;
 }
 
