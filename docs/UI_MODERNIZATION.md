@@ -40,8 +40,8 @@ literals onto it.** Not edit the variables and hope.
 
 | Token | Value | Role |
 |---|---|---|
-| `--surface-0` | `#0B0D12` | App background |
-| `--surface-1` | `#151923` | Cards, panels, table rows |
+| `--surface-0` | `#090B10` | App background — **obsidian** |
+| `--surface-1` | `#131720` | Cards, panels, table rows — **graphite** |
 | `--surface-2` | `#1B2030` | Hover, inset wells, secondary panels |
 | `--surface-3` | `#232838` | Active / pressed |
 | `--surface-4` | `#2C3243` | Highest inset, disabled fills |
@@ -52,8 +52,13 @@ panel, a row being hovered, and a control inside that row.
 
 ### Text — four steps plus inverse
 
-`--text-primary #F4F5F8`, `--text-secondary #A7ADBC`, `--text-tertiary #767E90`,
-`--text-disabled #565D6E`, `--text-inverse #0B0D12`.
+`--text-primary #F4F5F7` (**platinum**), `--text-secondary #A7ADBC`,
+`--text-tertiary #7E8698`, `--text-disabled #565D6E`, `--text-inverse #090B10`.
+
+`--text-tertiary` is a measured adjustment, not a taste call: at `#767E90` it was
+**4.40:1** on graphite, and it is the most-used small text in the app — every
+micro-caption, KPI label and table footnote at 11.5px, all of which need 4.5:1.
+Lifting it to `#7E8698` reaches 4.91:1 at the same hue.
 
 **`--text-disabled` is not a "dimmer grey".** It is for disabled controls only. An
 early pass auto-mapped every low-contrast grey onto it, which made live text look
@@ -183,6 +188,19 @@ made printed reports unreadable, so the script skips that range explicitly.
 | `Spinner` | `role="status"` plus an `.sr-only` label |
 | `EmptyState` | Renders real `h3`/`p` so existing `.empty-state` rules apply |
 | `InlineError` | `role="alert"`; shows retry only when a handler is supplied |
+| `FormField` | `<label htmlFor>` + `aria-describedby` pointing at a real hint; `useId`; `children` render prop for selects/textareas |
+
+**On `FormField`.** The auth pages previously wrapped each input in a `<label>` and
+relied on implicit association. That works, but it gives nowhere to hang a hint or
+an error, so the label text and the password rules were visually adjacent without
+being programmatically related — a screen reader announced "Email address, edit
+text" and nothing about the constraints. Association is now explicit, so the rules
+are announced with the field.
+
+It is a presentational wrapper and deliberately does not manage state or
+validation: `maxLength`, `minLength`, `pattern`, `title`, `required`,
+`autoComplete`, `type`, `value` and `onChange` are all passed through untouched, so
+the registration contract is unchanged.
 
 Two defects were fixed while building `Button`, and both are worth stating because
 they were invisible in a static reading:
@@ -243,8 +261,79 @@ page was reviewed by eye during development.
 
 ---
 
-## 7. Remaining work
+## 7. Accessibility, measured rather than asserted
 
-- **Load Inter or drop the name.** It is declared and never fetched.
-- Stages 4–7: VisualIQ, InsightAI, VozGrid, About/profile/reports, final regression.
-- Spec components not yet built: inputs, selects, dropdowns, cards, dialogs, tabs, tables, tooltips, toasts.
+`scripts/audit-design-system.mjs` computes WCAG 2.1 contrast from the real token
+values, against the threshold the type actually requires. These are the current
+numbers, not intentions:
+
+| Pair | Ratio | Needs | Verdict |
+|---|---|---|---|
+| platinum on obsidian | 18.04:1 | 4.5 | AA |
+| platinum on graphite | 16.44:1 | 4.5 | AA |
+| secondary on graphite | 7.98:1 | 4.5 | AA |
+| tertiary on graphite | 4.91:1 | 4.5 | AA |
+| violet as text | 5.37:1 | 4.5 | AA |
+| cyan as text | 9.92:1 | 4.5 | AA |
+| gold as text | 8.53:1 | 4.5 | AA |
+| success / warning / error | 9.33 / 10.74 / 6.48 | 4.5 | AA |
+| white on the button fill | 5.06:1 | 4.5 | AA |
+| white on the button fill, hover | 5.74:1 | 4.5 | AA |
+| white on the button fill, active | 6.34:1 | 4.5 | AA |
+| button border vs surface | 3.55:1 | 3.0 | AA non-text |
+
+Two of these needed a real decision:
+
+**White on the signature violet is 4.23:1**, and a 14px/600 button label is normal
+text, not "large". Rather than change the specified brand colour, the filled button
+gets its own ladder at the same 258-degree hue — `#7C4DEE` / `#7345E0` / `#6D3ED6`
+— so it passes at rest, hover and press while `#8B5CF6` remains the accent for
+borders, tints, focus rings and active navigation, where it is a non-text colour
+needing only 3:1. **The hover state was the worst offender at 3.34:1** — worse than
+resting, and hover is where a user lingers.
+
+**No glassmorphism.** There is no `backdrop-filter` anywhere. The three
+`filter: blur()` calls are decorative halos on the About page.
+
+## 8. The audit exists because two silent defects shipped
+
+Both of these passed every test, because jsdom has no layout engine and does not
+resolve custom properties against a real cascade:
+
+1. **Undefined `var()`.** Not a parse error — invalid at computed-value time, so
+   the element inherits its parent's colour and the UI merely looks "a bit off".
+   Two tokens were in this state, one used in twelve places.
+2. **Circular `var()`.** `--border-subtle: var(--border-subtle)`, introduced by a
+   migration script that ran `replace()` across the whole file and so rewrote the
+   token's own definition. A self-referential custom property is invalid, so all
+   **82** `border: 1px solid var(--border-subtle)` declarations dropped out. Most
+   borders in the application were simply absent.
+
+The script is proven to fail: reintroducing the circular token exits 1 and names
+it; an undefined token is named with its use count. It runs in CI before the unit
+tests.
+
+## 9. Spacing
+
+A census found **51 distinct pixel values across 920 padding/margin/gap
+declarations** — the kind of inconsistency that makes an interface look assembled
+rather than designed. `--space-1` … `--space-12` are defined from what was actually
+in use, not invented.
+
+They are deliberately **not** mass-applied. Rewriting all 920 at once would shift
+every pixel-tuned responsive rule, including the 320px overflow fixes, and a diff
+that size hides a regression. Migration is opportunistic.
+
+## 10. Remaining work
+
+- **Load Inter or drop the name.** It is declared in `font-family` but there is no
+  `@font-face`, no font file and no dependency, so the system stack is what
+  renders. Shipping the face means adding a file and its licence.
+- **Stage 7**: the final regression pass and the full §18 report, including
+  before/after screenshots — which cannot be captured in this environment.
+- **Components still to build**: cards, dialogs, tabs, tables, tooltips, toasts.
+  `FormField` covers inputs and, through its render prop, selects. Dialogs are the
+  largest remaining gap and the riskiest to change, because the existing dialogs
+  own their own focus management and Escape handling.
+- **Spacing migration**: 51 distinct values remain; the scale exists but is not
+  yet applied broadly.
