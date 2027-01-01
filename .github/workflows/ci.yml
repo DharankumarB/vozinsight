@@ -381,16 +381,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Seed isolated test account and dataset
-        run: |
-          set -o pipefail
-          output=$(node server/scripts/seed-e2e.mjs)
-          echo "$output"
-          # The visual acceptance spec visits the dataset-scoped pages, so it needs
-          # the seeded dataset's id. Export it rather than hardcoding one: the id is
-          # generated per run, and a stale id would visit a 404 and pass vacuously.
-          dataset_id=$(echo "$output" | tail -1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).datasetId))')
-          echo "E2E_DATASET_BASE=/datasets/$dataset_id" >> "$GITHUB_ENV"
-          echo "Seeded dataset base: /datasets/$dataset_id"
+        run: node server/scripts/seed-e2e.mjs
 
       - name: Start API
         run: |

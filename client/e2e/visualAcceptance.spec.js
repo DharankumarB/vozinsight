@@ -1,8 +1,21 @@
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { test, expect } from '@playwright/test';
-import { login, observe } from './helpers/ui.js';
+import { EMAIL, login, observe } from './helpers/ui.js';
 
+const execFileAsync = promisify(execFile);
+
+/**
+ * The dataset fixture script, the same one `responsive.spec.js` drives.
+ *
+ * It is run from the spec rather than read from an environment variable. The
+ * CI-seeded `seed-e2e.mjs` account dataset is not the fixture the dataset-scoped
+ * pages are built against, and a stale or mis-parsed id would send every dataset
+ * route to a 404 — which renders an error state rather than the page, so the
+ * failure looks like a broken VisualIQ rather than a bad id.
+ */
 /**
  * Visual acceptance: real Chromium, real API, real MongoDB.
  *
@@ -24,6 +37,34 @@ import { login, observe } from './helpers/ui.js';
 
 const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SHOT_DIR = path.join(SPEC_DIR, '..', '..', 'visual-shots');
+
+const FIXTURE_SCRIPT = path.join(SPEC_DIR, '..', '..', 'server', 'scripts', 'seed-realapi-fixture.mjs');
+
+let fixture = null;
+
+test.beforeAll(async () => {
+  const { stdout } = await execFileAsync('node', [FIXTURE_SCRIPT, 'seed'], {
+    env: { ...process.env, E2E_EMAIL: EMAIL },
+    timeout: 120_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const lines = stdout.trim().split('\n').filter(Boolean);
+  try {
+    fixture = JSON.parse(lines[lines.length - 1]);
+  } catch (error) {
+    throw new Error(`The fixture script did not print JSON. stdout was: ${stdout.slice(0, 800)}`, { cause: error });
+  }
+  expect(fixture.datasetId, 'the fixture script must report a dataset id').toMatch(/^[a-f0-9]{24}$/);
+});
+
+test.afterAll(async () => {
+  if (!fixture) return;
+  await execFileAsync('node', [FIXTURE_SCRIPT, 'cleanup', fixture.datasetId], {
+    env: { ...process.env, E2E_EMAIL: EMAIL },
+    timeout: 120_000,
+    maxBuffer: 8 * 1024 * 1024,
+  }).catch(() => {});
+});
 
 /** The four viewports named in the brief, plus the narrowest supported phone. */
 const VIEWPORTS = [
@@ -88,8 +129,8 @@ test('every page renders without overflow, clipped controls or invisible borders
   const problems = [];
   observe(page, problems);
 
-  const fixtureBase = process.env.E2E_DATASET_BASE;
-  expect(fixtureBase, 'E2E_DATASET_BASE must be set so the dataset pages can be visited').toBeTruthy();
+  expect(fixture?.datasetId, 'the dataset fixture must be seeded before the pages are visited').toBeTruthy();
+  const fixtureBase = `/datasets/${fixture.datasetId}`;
 
   const authRoutes = AUTH_PAGES;
   const routes = [...GUARDED_PAGES, ...datasetPages(fixtureBase)];
