@@ -56,10 +56,20 @@ function composite(fg, bg) {
   };
 }
 
-const DASHBOARD_SELECTORS = [
-  ['.metric-card', 'a KPI card'],
-  ['.dataset-panel', 'the dataset panel'],
-  ['.section-heading', 'the dataset section heading'],
+/**
+ * Surfaces that consume `--border-subtle`, paired with the edges their rule
+ * actually declares.
+ *
+ * The edges have to be named explicitly. Tailwind's preflight applies
+ * `border-width: 0; border-style: solid` to every element, so a computed
+ * `border-style` of `solid` with a width of `0` means "no border declared on this
+ * side", not "a border failed to paint". Reading the cascade alone cannot tell
+ * those apart, so the expectation has to come from the stylesheet.
+ */
+const DASHBOARD_SURFACES = [
+  ['.metric-card', 'a KPI card', ['Top', 'Right', 'Bottom', 'Left']],
+  ['.dataset-panel', 'the dataset panel', ['Top', 'Right', 'Bottom', 'Left']],
+  ['.section-heading', 'the dataset section heading', ['Bottom']],
 ];
 
 test('the resolved border token is a real colour, and borders are actually painted', async ({ page }) => {
@@ -73,16 +83,11 @@ test('the resolved border token is a real colour, and borders are actually paint
     const rootStyle = getComputedStyle(document.documentElement);
     const tokenValue = rootStyle.getPropertyValue('--border-subtle').trim();
 
-    // Measure all four edges. A surface may legitimately declare only one side —
-    // `.section-heading` has a `border-bottom` and no top border — so asserting
-    // on the top edge alone reports a false failure. What matters is that every
-    // side that *is* declared is actually painted, and that at least one side is.
-    const edges = ['Top', 'Right', 'Bottom', 'Left'];
-    const cards = selectors.map(([selector]) => {
+    const cards = selectors.map(([selector, , declaredEdges]) => {
       const element = document.querySelector(selector);
       if (!element) return { selector, missing: true };
       const style = getComputedStyle(element);
-      const sides = edges.map((edge) => ({
+      const sides = declaredEdges.map((edge) => ({
         edge,
         style: style[`border${edge}Style`],
         width: parseFloat(style[`border${edge}Width`]) || 0,
@@ -92,7 +97,7 @@ test('the resolved border token is a real colour, and borders are actually paint
     });
 
     return { tokenValue, cards };
-  }, DASHBOARD_SELECTORS);
+  }, DASHBOARD_SURFACES);
 
   // The token must resolve to a literal colour. `var(--border-subtle)` (circular)
   // or an empty string both mean the property is invalid at computed-value time.
@@ -105,22 +110,21 @@ test('the resolved border token is a real colour, and borders are actually paint
     if (card.missing) continue;
     for (const side of card.sides) {
       // A declared border that is not painted is the exact failure this
-      // regression covers: the width collapses to zero when the colour is
-      // invalid, so `border-style` stays `solid` while `border-width` reads 0.
-      if (side.style === 'none') continue;
+      // regression covers: the shorthand becomes invalid at computed-value time
+      // when its colour token is circular, and the edge collapses to nothing.
       expect(
         side.width,
         `${card.selector} declares a ${side.edge.toLowerCase()} border but it is not painted`,
       ).toBeGreaterThan(0);
       expect(
+        side.style,
+        `${card.selector} ${side.edge.toLowerCase()} border style must be declared`,
+      ).not.toBe('none');
+      expect(
         parseColor(side.color),
         `${card.selector} ${side.edge.toLowerCase()} border colour must resolve`,
       ).not.toBeNull();
     }
-    expect(
-      card.sides.some((side) => side.style !== 'none' && side.width > 0),
-      `${card.selector} must paint at least one visible border edge`,
-    ).toBe(true);
   }
 
   expect(problems, 'no browser console errors or failed requests').toEqual([]);
