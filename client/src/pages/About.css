@@ -12,7 +12,9 @@
  */
 
 .about-page {
-  --about-border: rgba(139, 92, 246, 0.16);
+  /* A 16% violet edge, fainter than --accent-primary-border (38%) because it
+     frames panels rather than outlining a control. */
+  --about-border: var(--accent-primary-subtle);
   --about-muted: var(--text-secondary);
   --about-violet: var(--accent-primary);
   --about-violet-bright: var(--accent-primary-hover);
@@ -55,7 +57,7 @@
   isolation: isolate;
   overflow: hidden;
   padding: clamp(32px, 5vw, 56px);
-  border: 1px solid rgba(139, 92, 246, 0.18);
+  border: 1px solid var(--about-border);
   border-radius: 22px;
   background:
     radial-gradient(ellipse at 78% 22%, rgba(139, 92, 246, 0.17), transparent 38%),
@@ -109,6 +111,12 @@
   line-height: 1.1;
 }
 
+/* `.about-page p` (0,1,1) outranks a bare `.about-tagline` (0,1,0), so the
+   tagline was inheriting the muted body colour instead of the violet declared
+   here — the product's own tagline was the least prominent line in the hero.
+   Matching the element to the ancestor fixes it at the same specificity rather
+   than reaching for `!important`. */
+.about-hero-copy .about-tagline,
 .about-tagline {
   margin: 0 0 20px;
   color: var(--about-violet-bright);
@@ -167,14 +175,14 @@
 }
 
 .about-button-primary {
-  border-color: rgba(139, 92, 246, 0.34);
+  border-color: var(--accent-primary-border);
   background: linear-gradient(115deg, var(--accent-primary), var(--accent-primary-active));
   box-shadow: 0 8px 28px rgba(139, 92, 246, 0.24);
   color: var(--text-primary);
 }
 
 .about-button-primary:hover {
-  border-color: rgba(157, 116, 248, 0.64);
+  border-color: var(--accent-primary-hover);
   background: linear-gradient(115deg, var(--accent-primary-hover), var(--accent-primary));
   box-shadow: 0 10px 34px rgba(139, 92, 246, 0.34);
 }
@@ -227,7 +235,7 @@
   width: 120px;
   height: 120px;
   border-radius: 50%;
-  background: rgba(139, 94, 205, .08);
+  background: var(--accent-primary-subtle);
   content: '';
   filter: blur(20px);
   transition: background .2s ease;
@@ -235,13 +243,13 @@
 
 .about-feature-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(186, 152, 255, .35);
+  border-color: var(--accent-primary-border);
   background: linear-gradient(145deg, rgba(30, 22, 44, .98), rgba(16, 12, 24, .98));
   box-shadow: 0 16px 38px rgba(0, 0, 0, .19);
 }
 
 .about-feature-card:hover::before {
-  background: rgba(151, 102, 222, .17);
+  background: var(--accent-primary-subtle);
 }
 
 .about-feature-card-top {
@@ -257,9 +265,9 @@
   width: 42px;
   height: 42px;
   place-items: center;
-  border: 1px solid rgba(180, 145, 244, .2);
+  border: 1px solid var(--accent-primary-border);
   border-radius: 10px;
-  background: rgba(127, 79, 198, .1);
+  background: var(--accent-primary-subtle);
   color: var(--accent-primary);
 }
 
@@ -306,7 +314,7 @@
   padding: 18px;
   border: 1px solid var(--about-border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, .018);
+  background: var(--surface-2);
 }
 
 .about-step-number {
@@ -315,9 +323,9 @@
   width: 26px;
   height: 26px;
   place-items: center;
-  border: 1px solid rgba(180, 145, 244, .26);
+  border: 1px solid var(--accent-primary-border);
   border-radius: 8px;
-  background: rgba(127, 79, 198, .12);
+  background: var(--accent-primary-subtle);
   color: var(--about-violet-bright);
   font-size: 11px;
   font-weight: 700;
@@ -365,7 +373,7 @@
   justify-items: center;
   padding: clamp(34px, 5vw, 54px) clamp(22px, 4vw, 44px);
   overflow: hidden;
-  border: 1px solid rgba(138, 92, 255, .22);
+  border: 1px solid var(--accent-primary-border);
   border-radius: 20px;
   background:
     radial-gradient(circle at 50% 26%, rgba(139, 92, 246, 0.2), transparent 62%),
