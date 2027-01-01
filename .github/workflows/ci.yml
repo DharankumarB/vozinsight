@@ -362,9 +362,10 @@ jobs:
       #
       # Breakdown, per spec file: phase371Ui 13 + phase37Advanced 11 + aboutPage 11
       # + numberFormat 8 + responsive 5 + worksheet 5 + formattingPersistence 4
-      # + realApi 2 + alignmentMerge 2 = 61. Update this line whenever a spec is
-      # added or removed; the guard below fails the job on any drift.
-      EXPECTED_E2E_TESTS: '64'
+      # + realApi 2 + alignmentMerge 2 + designSystem 3 + visualAcceptance 2 = 66.
+      # Update this line whenever a spec is added or removed; the guard below
+      # fails the job on any drift.
+      EXPECTED_E2E_TESTS: '66'
     steps:
       - uses: actions/checkout@v4
 
@@ -380,7 +381,16 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Seed isolated test account and dataset
-        run: node server/scripts/seed-e2e.mjs
+        run: |
+          set -o pipefail
+          output=$(node server/scripts/seed-e2e.mjs)
+          echo "$output"
+          # The visual acceptance spec visits the dataset-scoped pages, so it needs
+          # the seeded dataset's id. Export it rather than hardcoding one: the id is
+          # generated per run, and a stale id would visit a 404 and pass vacuously.
+          dataset_id=$(echo "$output" | tail -1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).datasetId))')
+          echo "E2E_DATASET_BASE=/datasets/$dataset_id" >> "$GITHUB_ENV"
+          echo "Seeded dataset base: /datasets/$dataset_id"
 
       - name: Start API
         run: |
@@ -493,6 +503,26 @@ jobs:
         with:
           name: vozgrid-ribbon-screenshots
           path: ribbon-shots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      # Visual acceptance captures every page at 390 / 768 / 1366 / 1920. The count
+      # check makes a silently missing capture a job failure rather than a green
+      # run with no evidence.
+      - name: Verify visual acceptance screenshots were captured
+        if: always()
+        run: |
+          count=$(find visual-shots -name '*.png' 2>/dev/null | wc -l)
+          echo "Visual acceptance screenshots captured: $count"
+          ls visual-shots 2>/dev/null | head -20 || true
+          test "$count" -ge 44
+
+      - name: Upload visual acceptance screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-acceptance-screenshots
+          path: visual-shots/*.png
           if-no-files-found: error
           retention-days: 14
 

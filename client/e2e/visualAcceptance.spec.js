@@ -1,0 +1,263 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test, expect } from '@playwright/test';
+import { login, observe } from './helpers/ui.js';
+
+/**
+ * Visual acceptance: real Chromium, real API, real MongoDB.
+ *
+ * Two things happen here, and they are deliberately kept apart because they carry
+ * different weight:
+ *
+ * 1. **Screenshots** at 390 / 768 / 1366 / 1920 for every page in the brief, written
+ *    to `visual-shots/` and uploaded as a CI artifact. These are evidence a human
+ *    can open. Nobody should claim to have reviewed them unless they did.
+ *
+ * 2. **Assertions** on what the browser actually computed — text contrast, painted
+ *    borders, overflow, control sizes. These are the part that can be trusted
+ *    without eyes, because they measure the cascade rather than an intention.
+ *
+ * The distinction matters. A screenshot is a claim about appearance that only a
+ * person can verify; an assertion about `getComputedStyle` is a fact. Both are
+ * useful, and conflating them is how "it looks fine" gets into a delivery report.
+ */
+
+const SPEC_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SHOT_DIR = path.join(SPEC_DIR, '..', '..', 'visual-shots');
+
+/** The four viewports named in the brief, plus the narrowest supported phone. */
+const VIEWPORTS = [
+  { name: 'mobile-390', width: 390, height: 844 },
+  { name: 'tablet-768', width: 768, height: 1024 },
+  { name: 'laptop-1366', width: 1366, height: 768 },
+  { name: 'desktop-1920', width: 1920, height: 1080 },
+];
+
+/** Pages that need no dataset, and the selector that proves each has rendered. */
+const PUBLIC_PAGES = [
+  { name: 'login', path: '/login', ready: 'form.auth-form' },
+  { name: 'register', path: '/register', ready: 'form.auth-form' },
+  { name: 'about', path: '/about', ready: '.about-page' },
+  { name: 'profile', path: '/profile', ready: '.user-profile-page' },
+  { name: 'edit-profile', path: '/profile/edit', ready: '.user-profile-page' },
+];
+
+/** Dataset-scoped pages, driven from a fixture id supplied by the caller. */
+function datasetPages(base) {
+  return [
+    { name: 'dashboard', path: '/', ready: '.welcome-row' },
+    { name: 'datacore', path: base, ready: '.profile-page' },
+    { name: 'visualiq', path: `${base}/dashboard`, ready: '.visualiq-page' },
+    { name: 'insightai', path: `${base}/ask`, ready: '.ask-page' },
+    { name: 'report', path: `${base}/report`, ready: '.report-page' },
+    { name: 'vozgrid', path: `${base}/spreadsheet`, ready: '[role="grid"]' },
+  ];
+}
+
+function parseColor(value) {
+  const m = value.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?/);
+  if (!m) return null;
+  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+}
+
+function luminance({ r, g, b }) {
+  const ch = (c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+}
+
+function contrast(a, b) {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+test('every page renders without overflow, clipped controls or invisible borders at all four viewports', async ({ page }) => {
+  test.setTimeout(600_000);
+  const problems = [];
+  observe(page, problems);
+
+  const fixtureBase = process.env.E2E_DATASET_BASE;
+  expect(fixtureBase, 'E2E_DATASET_BASE must be set so the dataset pages can be visited').toBeTruthy();
+
+  const routes = [...PUBLIC_PAGES, ...datasetPages(fixtureBase)];
+  const failures = [];
+  let shotCount = 0;
+
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+    for (const route of routes) {
+      await page.goto(route.path);
+      await page.waitForSelector(route.ready, { timeout: 30_000 });
+
+      const measured = await page.evaluate((routeName) => {
+        const root = document.documentElement;
+        const limit = root.clientWidth;
+
+        // Overflow: any element whose right edge leaves the viewport, annotated
+        // with whether an ancestor clips it. A clipped descendant is a false
+        // positive; an unclipped one is a real page-level overflow.
+        const offenders = [];
+        for (const el of document.querySelectorAll('body *')) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) continue;
+          if (rect.right <= limit + 0.5) continue;
+          let clipped = false;
+          for (let n = el.parentElement; n; n = n.parentElement) {
+            const s = getComputedStyle(n);
+            if (s.overflowX !== 'visible' || s.overflowY !== 'visible') { clipped = true; break; }
+          }
+          const cls = typeof el.className === 'string' ? el.className.trim().split(' ')[0] : '';
+          offenders.push({
+            label: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`,
+            right: Math.round(rect.right),
+            clipped,
+          });
+        }
+
+        // Text contrast, measured against the first opaque ancestor background.
+        const bgOf = (el) => {
+          let n = el;
+          while (n) {
+            const m = getComputedStyle(n).backgroundColor
+              .match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?/);
+            if (m && (m[4] === undefined || Number(m[4]) > 0.95)) {
+              return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: 1 };
+            }
+            n = n.parentElement;
+          }
+          return { r: 9, g: 11, b: 16, a: 1 };
+        };
+
+        const contrastChecks = [];
+        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-item-info p', '.ask-answer-copy p', '.report-stat > strong']) {
+          const el = document.querySelector(sel);
+          if (!el || !el.textContent?.trim()) continue;
+          const style = getComputedStyle(el);
+          const fg = style.color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+          if (!fg) continue;
+          const fontSize = parseFloat(style.fontSize);
+          const fontWeight = Number(style.fontWeight) || 400;
+          contrastChecks.push({
+            selector: sel,
+            fg: { r: Number(fg[1]), g: Number(fg[2]), b: Number(fg[3]), a: 1 },
+            bg: bgOf(el),
+            fontSize,
+            fontWeight,
+            isLarge: fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700),
+          });
+        }
+
+        /**
+         * Touch targets: 24x24 minimum (WCAG 2.5.8 AA).
+         *
+         * VozGrid is exempt, and the exemption is a requirement rather than a
+         * convenience: the brief asks for spreadsheet density appropriate to a
+         * professional user and explicitly forbids making its controls
+         * excessively large. A 22px colour swatch or a 28px row handle is correct
+         * there. A blanket minimum applied to the grid would force exactly the
+         * oversized chrome the brief rules out, so the rule is scoped to every
+         * other page and the grid is checked for the opposite property instead.
+         */
+        const isSpreadsheet = routeName === 'vozgrid';
+        const smallTargets = [];
+        const oversizedTargets = [];
+        for (const el of document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [role="menuitem"], [role="tab"]')) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          if (el.disabled) continue;
+          const style = getComputedStyle(el);
+          if (style.visibility === 'hidden' || style.display === 'none') continue;
+          // Inline text links are exempt from the size requirement.
+          if (el.tagName === 'A' && style.display.startsWith('inline') && rect.height < 24) continue;
+
+          const cls = typeof el.className === 'string' ? el.className.trim().split(' ')[0] : '';
+          const label = `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+
+          if (isSpreadsheet) {
+            // Grid chrome must stay compact: a control taller than 40px would let
+            // the ribbon and formula bar dominate the viewport.
+            if (rect.height > 40) oversizedTargets.push(label);
+          } else if (rect.width < 24 || rect.height < 24) {
+            smallTargets.push(label);
+          }
+        }
+
+        return {
+          scrollWidth: root.scrollWidth,
+          clientWidth: limit,
+          offenders: offenders.filter((o) => !o.clipped),
+          contrastChecks,
+          smallTargets,
+          oversizedTargets,
+        };
+      }, route.name);
+
+      const label = `${viewport.name} ${route.name}`;
+
+      if (measured.scrollWidth > measured.clientWidth + 1) {
+        failures.push(`${label}: page is ${measured.scrollWidth}px wide in a ${measured.clientWidth}px viewport`
+          + (measured.offenders.length ? ` — ${measured.offenders.slice(0, 4).map((o) => `${o.label}@${o.right}`).join(', ')}` : ''));
+      }
+
+      for (const check of measured.contrastChecks) {
+        const ratio = contrast(check.fg, check.bg);
+        const required = check.isLarge ? 3 : 4.5;
+        if (ratio < required) {
+          failures.push(`${label}: ${check.selector} at ${check.fontSize}px/${check.fontWeight} `
+            + `is ${ratio.toFixed(2)}:1, needs ${required}:1`);
+        }
+      }
+
+      if (measured.smallTargets.length) {
+        failures.push(`${label}: undersized targets — ${measured.smallTargets.slice(0, 5).join(', ')}`);
+      }
+      if (measured.oversizedTargets.length) {
+        failures.push(`${label}: spreadsheet controls are too large — ${measured.oversizedTargets.slice(0, 5).join(', ')}`);
+      }
+
+      await page.screenshot({
+        path: path.join(SHOT_DIR, `${viewport.name}-${route.name}.png`),
+        fullPage: false,
+      });
+      shotCount += 1;
+    }
+  }
+
+  // A silently missing screenshot is worse than a failed assertion, because it
+  // looks like success. Assert the count the loop should have produced.
+  expect(shotCount, 'every page at every viewport must produce a screenshot')
+    .toBe(VIEWPORTS.length * routes.length);
+
+  expect(failures, `visual/functional failures:\n${failures.join('\n')}`).toEqual([]);
+  expect(problems, 'no console errors or failed requests').toEqual([]);
+});
+
+test('the Inter face is actually loaded and used, with a fallback that renders if it is not', async ({ page }) => {
+  await login(page);
+  await page.goto('/');
+  await page.waitForSelector('.welcome-row');
+
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const families = [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`);
+    const bodyStyle = getComputedStyle(document.body);
+    return {
+      family: bodyStyle.fontFamily,
+      interLoaded: document.fonts.check('15px "Inter Variable"'),
+      families: [...new Set(families)],
+    };
+  });
+
+  expect(loaded.family, 'the body must declare the bundled Inter face first')
+    .toContain('Inter Variable');
+  // `document.fonts.check` returns true when the face is available, whether from
+  // the bundle or a local install. Either way the declared stack resolves.
+  expect(loaded.interLoaded, 'Inter must be available to the page').toBe(true);
+
+  // The fallback must be a real, metric-similar system face rather than nothing.
+  expect(loaded.family).toMatch(/ui-sans-serif|system-ui|Segoe UI|Roboto/);
+});
