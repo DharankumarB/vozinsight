@@ -1602,7 +1602,11 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 .filter-bar-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-tertiary); font-size: var(--type-micro); }
 .filter-bar-compact { padding: 10px 0; border-bottom: 0; background: transparent; }
 
-.column-filter-trigger { display: inline-grid; width: 22px; height: 22px; place-items: center; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text-tertiary); cursor: pointer; }
+/* 24x24, not 22x22: WCAG 2.5.8 AA sets that as the minimum pointer target, and
+   this is a real control — the per-column filter button in a table header, not a
+   label or a text link. It sits in a 30px header cell, so the two extra pixels
+   cost no layout. */
+.column-filter-trigger { display: inline-grid; width: 24px; height: 24px; place-items: center; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text-tertiary); cursor: pointer; }
 .column-filter-trigger:hover { border-color: var(--border-default); color: var(--accent-brand); }
 .column-filter-trigger.active { border-color: var(--accent-analytics-border); background: var(--accent-analytics-subtle); color: var(--accent-analytics); }
 .column-filter-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: grid; gap: 9px; width: min(330px, calc(100vw - 48px)); max-height: min(520px, 70vh); overflow: auto; padding: 13px; border: 1px solid var(--border-default); border-radius: 9px; background: var(--surface-2); box-shadow: var(--shadow-lg); color: var(--text-primary); }
