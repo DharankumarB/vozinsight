@@ -110,11 +110,22 @@ which is what makes a dense analytics UI legible without enlarging anything.
 token in a perceptual space rather than by RGB distance. It is idempotent, supports
 `--dry`, and skips the `@media print` block.
 
-**536 literals were migrated** in two passes (431 + 105). Nine more alpha-hex
-values were tokenised by hand. The script was worth writing: it is reproducible,
-reviewable, and the two mistakes it made were both in the *classifier*, not the
-matching — which is exactly the kind of error a human reviewer catches once and a
-script can be told about.
+**536 literals were migrated** in two passes (431 + 105), nine more alpha-hex
+values by hand, and a further **70 `rgb()`/`rgba()` declarations** afterwards. The
+script was worth writing: it is reproducible, reviewable, and the two mistakes it
+made were both in the *classifier*, not the matching — exactly the kind of error a
+human reviewer catches once and a script can be told about.
+
+**The hex-only migration was not sufficient, and claiming otherwise was a mistake.**
+A block-aware audit — one that excludes `:root` and the print theme rather than
+counting them as violations — found 69 raw `rgb()`/`rgba()` declarations across 49
+lines that the hex census had never seen. Most were the **old palette**: the VozGrid
+ribbon, sheet dialogs and number-format editor were still using violet `122,76,255`,
+cyan `25,200,238`, navy `15,23,42` and deep navy `2,6,16`. Those surfaces would have
+kept rendering pre-2.0 colours regardless of the token layer — the same defect as the
+undefined-token fallbacks, but harder to spot because the values are spelled out
+rather than inherited. The lesson is that a colour audit has to count every colour
+notation, not just hex, and has to know which blocks are allowed to hold literals.
 
 ### Mistake 1 — classifying by value instead of by property
 
