@@ -18,8 +18,14 @@ function formatNumber(value) {
 }
 
 function SelectControl({ label, value, options, onChange, noneLabel }) {
+  // `data-active` is presentation only: it tells the stylesheet that this
+  // control is doing something, so an applied filter is visible at a glance
+  // instead of being indistinguishable from the empty state. The `value` prop,
+  // the `value` attribute and the onChange handler are untouched — the same
+  // `'none'` sentinel still drives the component.
+  const active = Boolean(value) && value !== 'none';
   return (
-    <label className="visualiq-control">
+    <label className="visualiq-control" data-active={active ? 'true' : 'false'}>
       <span>{label}</span>
       <select value={value || 'none'} onChange={(event) => onChange(event.target.value)}>
         <option value="none">{noneLabel}</option>
