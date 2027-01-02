@@ -477,20 +477,33 @@ test('the dataset preview filter bar is sized by its content on every mobile wid
     const measured = await page.evaluate(() => {
       const bar = document.querySelector('.filter-bar');
       if (!bar) return null;
-      const style = getComputedStyle(bar);
-      const padTop = parseFloat(style.paddingTop) || 0;
-      const padBottom = parseFloat(style.paddingBottom) || 0;
-      const rowGap = parseFloat(style.rowGap) || 0;
-
-      const children = [...bar.children].filter((el) => {
-        const s = getComputedStyle(el);
-        return s.display !== 'none' && s.visibility !== 'hidden';
-      });
-      const contentHeight = padTop + padBottom
-        + children.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0)
-        + rowGap * Math.max(0, children.length - 1);
 
       const box = bar.getBoundingClientRect();
+
+      /*
+        Measure the height the bar *wants*, not the height its children report.
+
+        Summing the children does not work here, and the reason is the defect
+        itself. `.filter-bar` is `display: grid` with a single row, and grid's
+        initial `align-content` is `normal`, which behaves as `stretch`: when the
+        container is inflated to 420px the row stretches to fill it, so the child
+        reports ~392px and the sum comes back to ~420px. The comparison would then
+        match and the test would pass against the very bug it exists to catch.
+
+        So ask the element directly. Removing the flex basis makes the container
+        content-sized, and what it reports is the intrinsic height — which is
+        exactly the property under test. The style is restored immediately, inside
+        a finally, so a throw cannot leave the page dirty.
+      */
+      const previousFlex = bar.style.flex;
+      let intrinsic;
+      try {
+        bar.style.flex = '0 0 auto';
+        intrinsic = bar.getBoundingClientRect().height;
+      } finally {
+        bar.style.flex = previousFlex;
+      }
+
 
       // Every control the user named must be inside the bar's own box. A bar
       // that grew around its controls rather than because of them would still
@@ -512,8 +525,8 @@ test('the dataset preview filter bar is sized by its content on every mobile wid
 
       return {
         barHeight: box.height,
-        contentHeight,
-        childCount: children.length,
+        // The height the bar would take if it were sized by its content.
+        intrinsic,
         controls,
         // Where the records actually start, relative to the viewport: the
         // symptom the user described was records pushed below the fold.
@@ -529,10 +542,10 @@ test('the dataset preview filter bar is sized by its content on every mobile wid
 
     // 1px tolerance for sub-pixel rounding between getBoundingClientRect and the
     // computed box.
-    if (measured.barHeight > measured.contentHeight + 1) {
-      failures.push(`${viewport.name}: filter bar is ${measured.barHeight.toFixed(0)}px tall but its `
-        + `content is only ${measured.contentHeight.toFixed(0)}px — `
-        + `${(measured.barHeight - measured.contentHeight).toFixed(0)}px of stretched blank space`);
+    if (measured.barHeight > measured.intrinsic + 1) {
+      failures.push(`${viewport.name}: filter bar is ${measured.barHeight.toFixed(0)}px tall but wants `
+        + `only ${measured.intrinsic.toFixed(0)}px — `
+        + `${(measured.barHeight - measured.intrinsic).toFixed(0)}px of stretched blank space`);
     }
 
     const clipped = measured.controls.filter((c) => !c.inside);
