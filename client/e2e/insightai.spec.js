@@ -173,15 +173,30 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   // every POST is preceded by a CORS OPTIONS preflight to the same URL. Counting
   // those too would hold the preflight instead of the request, which is exactly
   // how this test first observed the race it exists to prevent. Only POSTs count.
+  // Fulfil the ask responses from the browser so the ordering is fully
+  // deterministic: the first question's answer is delayed, the second's is
+  // immediate. This exercises the real stale-guard path in AskDataset (the
+  // requestSeq check) without depending on API timing or CORS preflight ordering.
   let askCount = 0;
   await page.route('**/datasets/*/ask*', async (route) => {
     if (route.request().method() !== 'POST') { await route.continue(); return; }
     askCount += 1;
-    // Abort the first POST outright: it never resolves, so the newer answer can
-    // never be overwritten by it regardless of scheduler timing. The stale guard
-    // is still exercised — the aborted request's rejection runs and is discarded.
-    if (askCount === 1) { await route.abort('failed'); return; }
-    await route.continue();
+    const body = {
+      success: true,
+      data: {
+        question: '',
+        answer: askCount === 1
+          ? 'The total Premium is 14,821,414.68.'
+          : 'The average Premium is 1,482,141.47.',
+        operation: askCount === 1 ? 'total' : 'average',
+        columnsUsed: ['Premium'],
+        rowCount: 10,
+        calculation: null,
+        result: null,
+      },
+    };
+    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 
   await openAsk(page);
