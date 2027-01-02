@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { readPositiveInteger } from './auth.routes.js';
 import multer from 'multer';
 import { askDatasetQuestion } from '../controllers/analysis.controller.js';
 import { exportDataset } from '../controllers/export.controller.js';
@@ -121,9 +122,23 @@ const workbookPreviewLimiter = rateLimit({
   },
 });
 
+/**
+ * The analytical-question ceiling.
+ *
+ * Production keeps the original 30 per 15 minutes. The environment override
+ * exists for the same reason `AUTH_LOGIN_RATE_LIMIT` does: the browser suite runs
+ * every spec against one API from one IP, and the report page issues an `/ask`
+ * call on load. Across 66 tests that budget is exhausted well before the suite
+ * finishes, so later report assertions fail on a 429 rather than on what they
+ * meant to check. The default is asserted by a test, so this cannot silently
+ * drift into an unthrottled endpoint.
+ */
+export const DEFAULT_QUESTION_LIMIT = 30;
+const questionRateLimit = readPositiveInteger('ANALYTICAL_QUESTION_RATE_LIMIT', DEFAULT_QUESTION_LIMIT);
+
 const questionLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 30,
+  limit: questionRateLimit,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   handler: (_request, response) => {

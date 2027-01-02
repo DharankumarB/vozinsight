@@ -11,6 +11,7 @@
     "audit:design-system": "node scripts/audit-design-system.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.3",
     "axios": "^1.9.0",
     "lucide-react": "^1.94.0",
     "react": "^19.1.0",

@@ -357,14 +357,22 @@ jobs:
       # job only; the production default is unchanged and is asserted by
       # server/test/authLoginRateLimit.test.js.
       AUTH_LOGIN_RATE_LIMIT: '200'
+      # The report page issues an `/ask` call on load, and the browser suite runs
+      # 66 tests against one API from one IP. Production's 30-per-15-minutes
+      # ceiling is exhausted long before the suite finishes, so later report
+      # assertions fail on a 429 rather than on what they check. This raises the
+      # ceiling for this job only; the production default is unchanged and is
+      # asserted by server/test/analyticalQuestionRateLimit.test.js.
+      ANALYTICAL_QUESTION_RATE_LIMIT: '2000'
       # How many browser tests this suite must run. At job level because the
       # guard step reads it, not only the step that runs Playwright.
       #
       # Breakdown, per spec file: phase371Ui 13 + phase37Advanced 11 + aboutPage 11
       # + numberFormat 8 + responsive 5 + worksheet 5 + formattingPersistence 4
-      # + realApi 2 + alignmentMerge 2 = 61. Update this line whenever a spec is
-      # added or removed; the guard below fails the job on any drift.
-      EXPECTED_E2E_TESTS: '61'
+      # + realApi 2 + alignmentMerge 2 + designSystem 3 + visualAcceptance 2 = 66.
+      # Update this line whenever a spec is added or removed; the guard below
+      # fails the job on any drift.
+      EXPECTED_E2E_TESTS: '66'
     steps:
       - uses: actions/checkout@v4
 
@@ -493,6 +501,26 @@ jobs:
         with:
           name: vozgrid-ribbon-screenshots
           path: ribbon-shots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+      # Visual acceptance captures every page at 390 / 768 / 1366 / 1920. The count
+      # check makes a silently missing capture a job failure rather than a green
+      # run with no evidence.
+      - name: Verify visual acceptance screenshots were captured
+        if: always()
+        run: |
+          count=$(find visual-shots -name '*.png' 2>/dev/null | wc -l)
+          echo "Visual acceptance screenshots captured: $count"
+          ls visual-shots 2>/dev/null | head -20 || true
+          test "$count" -ge 44
+
+      - name: Upload visual acceptance screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-acceptance-screenshots
+          path: visual-shots/*.png
           if-no-files-found: error
           retention-days: 14
 
