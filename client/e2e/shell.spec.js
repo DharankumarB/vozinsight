@@ -228,6 +228,48 @@ test.describe('mobile drawer', () => {
     expect(problems, `Browser problems:\n${problems.join('\n')}`).toEqual([]);
   });
 
+  test('shows full labels in the drawer even after the rail was collapsed on desktop', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+
+    /*
+      The collapse flag lives in localStorage, so a user who collapsed the rail on
+      a laptop and then opened the app on a phone arrives with `sidebar-collapsed`
+      already on the shell. Every rule that reshapes the 72px rail then applied to
+      a 248px drawer — and the visible symptom was the worst one: `.nav-label` is
+      clipped to a pixel in the rail, so the drawer opened with icons and no text
+      at all.
+    */
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await login(page);
+    await page.waitForSelector('.welcome-row', { timeout: 30_000 });
+    await page.locator('.sidebar-toggle').click();
+    await expect(page.locator('.app-shell')).toHaveClass(/sidebar-collapsed/);
+
+    // Now open the same session on a phone, with the flag still set.
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForTimeout(300);
+    await expect(page.locator('.app-shell')).toHaveClass(/sidebar-collapsed/);
+    await page.locator('.sidebar-toggle').click();
+    await expect(page.locator('.app-shell')).toHaveClass(/mobile-sidebar-open/);
+
+    // Every label is visible and readable, not clipped to a pixel.
+    for (const { label, href } of DESTINATIONS) {
+      const link = page.locator(`#app-navigation a[href="${href}"]`);
+      await expect(link, `${label} must be visible`).toBeVisible();
+      const labelBox = await link.locator('.nav-label').boundingBox();
+      expect(labelBox?.width ?? 0, `${label} label must not be clipped`).toBeGreaterThan(20);
+      expect(labelBox?.height ?? 0, `${label} label must not be clipped`).toBeGreaterThan(8);
+      await expect(link.locator('.nav-label')).toHaveText(label);
+    }
+
+    // And the drawer is the full-width column, not a 72px rail.
+    const sidebar = await page.locator('.sidebar').boundingBox();
+    expect(sidebar.width, 'the drawer must be the full column width').toBeGreaterThan(200);
+
+    expect(problems, `Browser problems:\n${problems.join('\n')}`).toEqual([]);
+  });
+
   test('reaches every destination and closes itself on selection', async ({ page }) => {
     const problems = [];
     observe(page, problems);

@@ -244,7 +244,17 @@ a { color: inherit; text-decoration: none; }
 }
 
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px; }
-.brand-logo { display: block; width: min(100%, 104px); max-width: 104px; height: auto; object-fit: contain; }
+/* The logo is sized by HEIGHT, never by width.
+
+   `width: min(100%, 104px); height: auto` made a 512x512 square render at
+   104x104 — 28% of a 375px-tall landscape viewport, and the reason the rail's
+   contents came to ~390px and clipped. Constrained by height with `width: auto`,
+   the replaced element's own intrinsic ratio does the arithmetic, so the aspect
+   ratio cannot drift no matter what the asset's dimensions are.
+
+   Scoped to `.sidebar` so the auth page and the About page keep their own
+   sizing, which they set explicitly. */
+.sidebar .brand-logo { display: block; width: auto; height: 48px; max-width: 100%; object-fit: contain; }
 .brand-mark {
   display: grid; width: 32px; height: 32px; place-items: center;
   border: 1px solid var(--accent-primary-border); border-radius: var(--radius-md);
@@ -332,7 +342,7 @@ a { color: inherit; text-decoration: none; }
 .sidebar-collapsed .sidebar { width: 72px; align-items: center; padding-left: 10px; padding-right: 10px; }
 .sidebar-collapsed .main-column { margin-left: 72px; }
 .sidebar-collapsed .brand { justify-content: center; padding: 0; }
-.sidebar-collapsed .brand-logo { width: 40px; }
+.sidebar-collapsed .brand-logo { height: 32px; }
 /* Collapsing the rail hides the text but must not remove it from the
    accessibility tree. `.nav-label` used to be in this `display: none` group, and
    `display: none` takes an element out of the accessible name computation — so a
@@ -364,6 +374,15 @@ a { color: inherit; text-decoration: none; }
   to { transform: translateX(-50%) scaleX(1); }
 }
 .sidebar-collapsed .nav-icon { flex: 0 0 18px; }
+/* The collapsed rail wraps each link in the Tooltip primitive so the label is
+   reachable by keyboard focus, not only by a pointer hover that a `title`
+   attribute cannot provide.
+
+   The wrapper is a grid item in a full-width column, so without this the 48px
+   link would sit at the left edge of a 228px box and the rail's centring would
+   break — which is the exact regression this override exists to prevent. */
+.sidebar-collapsed .tooltip-wrap { display: grid; place-items: center; }
+.sidebar-collapsed .tooltip-wrap .nav-link { width: 48px; }
 .sidebar-collapsed .company-lockup { display: grid; width: 48px; place-items: center; margin-left: 0; margin-right: 0; }
 .sidebar-mobile-backdrop { display: none; }
 
@@ -744,8 +763,39 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   .main-column, .sidebar-collapsed .main-column { margin-left:0; }
   .sidebar-collapsed .sidebar { width:248px; transform:translateX(-100%); }
   .mobile-sidebar-open.sidebar-collapsed .sidebar { transform:translateX(0); }
+  /* Undo the desktop rail inside the drawer.
+
+     The collapse flag is persisted in localStorage, so a user who collapsed the
+     rail on a laptop and then opened the app on a phone arrives with
+     `sidebar-collapsed` already on the shell. Every rule above that reshapes the
+     72px rail — centred items, 10px padding, a 32px logo, clipped nav labels,
+     48px links, the hidden lockup name, the bottom-anchored active bar — then
+     applies to a 248px drawer, which is not a rail and should look like one.
+
+     The width was already reset here; these are the rest. Without them the
+     drawer opens with no nav labels at all, because `.nav-label` is clipped to a
+     pixel. */
+  .sidebar-collapsed .sidebar { align-items: stretch; padding-left: 18px; padding-right: 18px; }
+  .sidebar-collapsed .brand { justify-content: flex-start; padding: 0; }
+  .sidebar-collapsed .brand-logo { height: 44px; }
+  .sidebar-collapsed .company-lockup-name { display: block; }
+  .sidebar-collapsed .nav-label {
+    position: static; width: auto; height: auto;
+    overflow: visible; clip-path: none; white-space: normal;
+  }
+  .sidebar-collapsed .nav-link { justify-content: flex-start; width: auto; padding: 0 12px; }
+  .sidebar-collapsed .nav-link.active::before {
+    left: -1px; top: 50%; bottom: auto;
+    width: 3px; height: 18px;
+    transform: translateY(-50%);
+    border-radius: 0 3px 3px 0;
+    animation-name: nav-indicator-in;
+  }
+  .sidebar-collapsed .tooltip-wrap { display: block; }
+  .sidebar-collapsed .tooltip-wrap .nav-link { width: auto; }
+  .sidebar-collapsed .company-lockup { display: flex; width: auto; place-items: unset; }
   .brand { padding: 0; }
-  .brand-logo { max-width: 80px; }
+  .sidebar .brand-logo { height: 44px; }
   .sidebar-bottom { display: grid; }
   /* The drawer is the mobile navigation menu, so every destination has to be
      reachable from it. This rule used to hide `.nav-link:not(.active)` and pin

@@ -73,3 +73,89 @@ describe('the collapsed sidebar keeps its navigation labels', () => {
     expect(blocks.some((b) => /width\s*:\s*72px/.test(b))).toBe(true);
   });
 });
+
+describe('the sidebar logo is sized by height, not width', () => {
+  /**
+   * The logo asset is a 512x512 square. `width: min(100%, 104px); height: auto`
+   * therefore rendered it at 104x104 — 28% of a 375px-tall landscape viewport,
+   * and the reason the rail's contents came to ~390px and clipped.
+   *
+   * Constrained by height with `width: auto`, the replaced element's own
+   * intrinsic ratio does the arithmetic, so the aspect ratio cannot drift
+   * whatever the asset's dimensions are. A fixed width plus `height: auto` only
+   * preserves the ratio by accident of the asset being square.
+   */
+  it('constrains height and lets width follow', () => {
+    const block = blocksFor('.sidebar .brand-logo').join('\n');
+    expect(block, 'the sidebar logo needs its own rule').not.toBe('');
+    expect(block).toMatch(/height\s*:\s*\d+px/);
+    expect(block).toMatch(/width\s*:\s*auto/);
+  });
+
+  it('does not pin a width, which would fight the intrinsic ratio', () => {
+    for (const block of blocksFor('.sidebar .brand-logo')) {
+      expect(block).not.toMatch(/(^|;)\s*width\s*:\s*\d+px/);
+    }
+  });
+
+  it('is smaller in the collapsed rail than in the expanded one', () => {
+    const heightOf = (selector) => {
+      const match = blocksFor(selector).join('\n').match(/height\s*:\s*(\d+)px/);
+      return match ? Number(match[1]) : null;
+    };
+    const expanded = heightOf('.sidebar .brand-logo');
+    const collapsed = heightOf('.sidebar-collapsed .brand-logo');
+    expect(expanded, 'the expanded logo must have a height').toBeGreaterThan(0);
+    expect(collapsed, 'the rail logo must have a height').toBeGreaterThan(0);
+    expect(collapsed, 'the rail logo must be smaller than the expanded one').toBeLessThan(expanded);
+  });
+
+  it('has its own size in the drawer, which is not the rail', () => {
+    // The drawer is a full-width column, so its logo is the expanded size and not
+    // the 32px rail size. Both rules exist; the point is that they differ.
+    const heights = ['.sidebar .brand-logo', '.sidebar-collapsed .brand-logo']
+      .map((selector) => blocksFor(selector).join('\n').match(/height\s*:\s*(\d+)px/)?.[1]);
+    expect(new Set(heights).size, 'the two logo sizes must not be identical').toBe(2);
+  });
+
+  it('sizes the drawer logo separately from the rail', () => {
+    // The mobile block used to set an unscoped `.brand-logo { max-width: 80px }`,
+    // which also reached the auth page. It is now scoped to the sidebar.
+    const unscoped = blocksFor('.brand-logo').filter((block) => /max-width\s*:\s*80px/.test(block));
+    expect(unscoped, 'the 80px mobile cap must not be unscoped').toHaveLength(0);
+  });
+});
+
+describe('the mobile drawer undoes the desktop rail', () => {
+  /**
+   * The collapse flag is persisted in localStorage. A user who collapsed the rail
+   * on a laptop and then opened the app on a phone arrives with
+   * `sidebar-collapsed` already on the shell, and every rule that reshapes the
+   * 72px rail then applies to a 248px drawer.
+   *
+   * The visible symptom is the worst one: `.nav-label` is clipped to a pixel, so
+   * the drawer opens with icons and no labels at all.
+   */
+  it('restores the clipped nav label inside the drawer', () => {
+    const blocks = blocksFor('.sidebar-collapsed .nav-label');
+    expect(blocks.length, 'the drawer needs its own rule for the nav label').toBeGreaterThan(1);
+    const drawer = blocks.find((block) => /position\s*:\s*static/.test(block));
+    expect(drawer, 'no rule restores the label inside the drawer').toBeTruthy();
+    expect(drawer).toMatch(/clip-path\s*:\s*none/);
+    expect(drawer).toMatch(/overflow\s*:\s*visible/);
+    expect(drawer).toMatch(/width\s*:\s*auto/);
+  });
+
+  it('restores the full-size nav links inside the drawer', () => {
+    const blocks = blocksFor('.sidebar-collapsed .nav-link');
+    const drawer = blocks.find((block) => /justify-content\s*:\s*flex-start/.test(block));
+    expect(drawer, 'no rule restores the link geometry inside the drawer').toBeTruthy();
+    expect(drawer).toMatch(/width\s*:\s*auto/);
+  });
+
+  it('keeps the 72px rail rule, so the drawer fix did not undo the collapse', () => {
+    const blocks = blocksFor('.sidebar-collapsed .sidebar');
+    expect(blocks.some((b) => /width\s*:\s*72px/.test(b))).toBe(true);
+    expect(blocks.some((b) => /width\s*:\s*248px/.test(b))).toBe(true);
+  });
+});
