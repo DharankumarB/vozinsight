@@ -1,10 +1,21 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import DashboardLayout from './DashboardLayout.jsx';
 import { AuthContext } from '../context/AuthContext.jsx';
 
 afterEach(cleanup);
+
+/*
+  The collapse flag is persisted, so a test that clicks "Collapse sidebar" leaves
+  the shell collapsed for every test after it. That is not a leak in the
+  component — it is the feature working — but it makes the assertions depend on
+  execution order, which is how a suite starts passing for the wrong reason.
+*/
+beforeEach(() => {
+  try { window.localStorage.removeItem('vozinsight.sidebarCollapsed'); }
+  catch { /* localStorage is unavailable in some jsdom configurations */ }
+});
 
 function renderLayout(initialPath = '/') {
   const logout = vi.fn().mockResolvedValue(undefined);
@@ -204,6 +215,46 @@ describe('DashboardLayout sidebar navigation', () => {
       expect(link.querySelector('.nav-label')).toBeTruthy();
     }
     expect(document.querySelector('.app-shell').className).toContain('sidebar-collapsed');
+  });
+
+  it('gives the collapsed rail a tooltip that opens on focus, not only on hover', () => {
+    // `title` was the only thing carrying the label in the 72px rail, and `title`
+    // never appears on a touch device and cannot be triggered by a keyboard. The
+    // Tooltip primitive opens on focus as well as hover and is wired with
+    // `aria-describedby`.
+    mockMatchMedia(false);
+    renderMobileLayout();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+
+    const link = screen.getByRole('link', { name: 'Overview' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.focus(link);
+    expect(screen.getByRole('tooltip').textContent).toBe('Overview');
+    fireEvent.blur(link);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('does not add a tooltip when the labels are already visible', () => {
+    // A tooltip on top of a visible label is noise, and it would put a focus
+    // handler on every link in the expanded rail for no reason.
+    mockMatchMedia(false);
+    renderMobileLayout();
+    fireEvent.focus(screen.getByRole('link', { name: 'Overview' }));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('does not add a tooltip in the mobile drawer, where the labels are visible', () => {
+    // The collapse flag is persisted from a desktop session, so `sidebarCollapsed`
+    // can be true on a phone — but the drawer is a full-width column with visible
+    // labels, not a rail.
+    mockMatchMedia(true);
+    window.localStorage.setItem('vozinsight.sidebarCollapsed', 'true');
+    renderMobileLayout();
+    window.localStorage.removeItem('vozinsight.sidebarCollapsed');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    fireEvent.focus(screen.getByRole('link', { name: 'Overview' }));
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
   it('persists the collapse choice, so a returning user does not re-collapse', () => {

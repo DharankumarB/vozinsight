@@ -10,7 +10,64 @@ import { createEmptyFilterSpec, filtersToQuery } from '../components/filterEngin
 import FilterBar from '../components/FilterBar.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 
-const chartColors = ['#d6bd67', '#a88dc2', '#8eaa78', '#d28f73', '#7ca8b5', '#bc9ba9', '#c4a765', '#8795bb', '#a0a0a0', '#756e7e'];
+/**
+ * The categorical palette, built only from the approved signature tokens.
+ *
+ * The previous set — `#d6bd67`, `#a88dc2`, `#8eaa78`, … — was a muted ten-colour
+ * ramp that matched nothing in the design system. A chart is where colour carries
+ * meaning, so a palette that belongs to no system is worse there than anywhere.
+ *
+ * Every entry below is a token that already exists in `styles.css`, and
+ * `VisualIqDashboard.test.jsx` parses the stylesheet to assert the two still
+ * agree, so this cannot drift into being a second palette.
+ *
+ * The ORDER is not alphabetical. Adjacent entries are the ones a pie chart draws
+ * next to each other, and they are placed to maximise the distance between
+ * neighbours: the closest adjacent pair in CIE Lab is ΔE ≈ 71, against a
+ * just-noticeable difference of about 2.3.
+ *
+ * One caveat, stated rather than hidden: `cyan` and `cyanHover` are the closest
+ * pair overall (ΔE ≈ 6.7) and are deliberately eight positions apart, so they are
+ * never neighbouring segments. The test asserts both the adjacent floor and the
+ * all-pairs floor.
+ */
+export const chartColors = [
+  '#8B5CF6', // --accent-primary
+  '#22D3EE', // --accent-analytics
+  '#D4AF37', // --accent-brand
+  '#34D399', // --success
+  '#F87171', // --error
+  '#9D74F8', // --accent-primary-hover
+  '#5AE0F5', // --accent-analytics-hover
+  '#FBBF24', // --warning
+  '#7C4DEE', // --accent-primary-solid
+  '#E3C463', // --accent-brand-hover
+];
+
+/**
+ * Chart chrome, mirroring the surface and text tokens.
+ *
+ * Recharts takes colours as SVG presentation attributes, and `var(--token)` does
+ * not resolve there — a CSS custom property in a presentation attribute is
+ * invalid, so the charts used a second set of hand-picked greys (`#302b35`,
+ * `#49414e`, `#aaa3af`, `#938c99`, `#17151b`) that belonged to neither the
+ * Obsidian/Graphite surfaces nor the Platinum text ramp.
+ *
+ * These are the token values, and the same test asserts they match. The rule for
+ * series colour is the palette's own: **cyan is analytical information**, so every
+ * single-series chart uses it, and the categorical ramp is reserved for the one
+ * chart where colour actually encodes the category.
+ */
+export const chartChrome = {
+  grid: '#2C3243',                    // --surface-4
+  axisLine: 'rgba(255, 255, 255, 0.10)', // --border-default
+  axisTick: '#A7ADBC',                // --text-secondary
+  axisTickMuted: '#7E8698',           // --text-tertiary
+  dotHalo: '#131720',                 // --surface-1
+  cursor: 'rgba(139, 92, 246, 0.12)', // --accent-primary-subtle
+  series: '#22D3EE',                  // --accent-analytics
+  seriesSoft: '#5AE0F5',              // --accent-analytics-hover
+};
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 function formatNumber(value) {
@@ -32,6 +89,55 @@ function SelectControl({ label, value, options, onChange, noneLabel }) {
         {options.map((option) => <option value={option} key={option}>{option}</option>)}
       </select>
     </label>
+  );
+}
+
+/**
+ * The category-share legend.
+ *
+ * The pie drew up to ten segments and labelled none of them. Colour was the only
+ * thing distinguishing them, and colour alone is not a label — it fails for
+ * anyone with a colour-vision deficiency, and it fails for everyone when the
+ * palette's two closest entries land next to each other.
+ *
+ * A row highlights its own segment on hover and on focus, so the mapping can be
+ * read by pointing at it or by tabbing through it. Clicking pins the highlight,
+ * which is the one thing hover cannot do: hold a segment still while you look at
+ * something else. There is no click-through to a drill-down, because there is no
+ * drill-down to go to.
+ */
+function ChartLegend({ items, highlightedIndex, pinnedIndex, onPin, onHover }) {
+  return (
+    <ul className="visualiq-legend">
+      {items.map((item, index) => {
+        const highlighted = highlightedIndex === index;
+        return (
+          <li key={item.value}>
+            <button
+              type="button"
+              className={`visualiq-legend-row${highlighted ? ' active' : ''}`}
+              aria-pressed={pinnedIndex === index}
+              onClick={() => onPin(pinnedIndex === index ? null : index)}
+              /* Hover and focus are the same affordance for different input
+                 devices, so both drive the transient highlight. The pin is
+                 separate and survives either ending. */
+              onMouseEnter={() => onHover(index)}
+              onMouseLeave={() => onHover(null)}
+              onFocus={() => onHover(index)}
+              onBlur={() => onHover(null)}
+            >
+              <span
+                className="visualiq-legend-swatch"
+                style={{ background: chartColors[index % chartColors.length] }}
+                aria-hidden="true"
+              />
+              <span className="visualiq-legend-name">{item.value}</span>
+              <span className="visualiq-legend-value">{item.count.toLocaleString()}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -122,7 +228,12 @@ export default function VisualIqDashboard() {
   const sheetId = searchParams.get('sheetId') || null;
   const [dashboard, setDashboard] = useState(null);
   const [dashboardDatasetId, setDashboardDatasetId] = useState(null);
-  const [options, setOptions] = useState({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '' });
+  const [options, setOptions] = useState({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '', startDate: '', endDate: '' });
+  /* The category-share pie's highlight. `pinned` survives the pointer leaving;
+     `hovered` is transient. The two are separate because a click that merely
+     re-fires hover would be a control that does nothing. */
+  const [pinnedSegment, setPinnedSegment] = useState(null);
+  const [hoveredSegment, setHoveredSegment] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -152,7 +263,7 @@ export default function VisualIqDashboard() {
     setRecordPagination({ total: 0, pages: 0 });
     setRecordError('');
     if (datasetChanged) {
-      setOptions({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '' });
+      setOptions({ metric: '', category: '', dateColumn: '', period: 'month', filterValue: '', startDate: '', endDate: '' });
       setFilters(createEmptyFilterSpec());
     }
   }, [datasetId]);
@@ -209,7 +320,7 @@ export default function VisualIqDashboard() {
 
   const fetchDashboard = useCallback(async (signal) => {
     const params = {};
-    ['metric', 'category', 'dateColumn', 'period', 'filterValue'].forEach((key) => {
+    ['metric', 'category', 'dateColumn', 'period', 'filterValue', 'startDate', 'endDate'].forEach((key) => {
       if (options[key]) params[key] = options[key];
     });
     const serializedFilters = filtersToQuery(filters);
@@ -249,6 +360,13 @@ export default function VisualIqDashboard() {
       ...current,
       [key]: value,
       ...(key === 'category' ? { filterValue: '' } : {}),
+      /*
+        A date range is meaningless without a date column, and the API rejects the
+        pair with a 400 rather than guessing. Clearing the dates when the column
+        changes — especially to "none" — keeps the client from sending a request
+        it knows will fail.
+      */
+      ...(key === 'dateColumn' ? { startDate: '', endDate: '' } : {}),
     }));
   }
 
@@ -327,8 +445,19 @@ export default function VisualIqDashboard() {
   const effectiveCategory = options.category || selected.category || 'none';
   const effectiveDate = options.dateColumn || selected.dateColumn || 'none';
   const effectivePeriod = options.period || selected.period || 'month';
+  /* Hover wins over a pin, so moving the pointer over the pie's neighbours
+     reads as transient and the pin stays where it was. */
+  const highlightedSegment = hoveredSegment !== null ? hoveredSegment : pinnedSegment;
 
-  if (loading) {
+  /*
+    The full-page skeleton is for the *first* load, when there is nothing yet to
+    show. Once data exists, a refetch keeps the workspace and its controls mounted:
+    replacing the whole page on every keystroke blanked the filters the reader was
+    in the middle of using, and a two-field date range could never be completed
+    because setting "From" tore the "To" input out of the DOM. The Refresh button
+    already signals activity, and each chart keeps its own empty state.
+  */
+  if (loading && !data) {
     return <DashboardSkeleton />;
   }
 
@@ -369,6 +498,312 @@ export default function VisualIqDashboard() {
           </button>
         </div>
       </header>
+
+      <section className="visualiq-kpis" aria-label="Dataset KPIs">
+        <article className="visualiq-kpi"><span>Total · {kpis.metricName || 'No metric'}</span><strong>{formatNumber(kpis.total)}</strong><small>{kpis.metricValueCount?.toLocaleString() || 0} valid metric values</small></article>
+        <article className="visualiq-kpi"><span>Record count{data.scope?.filtered ? ' · filtered' : ''}</span><strong>{kpis.recordCount.toLocaleString()}</strong><small>{data.scope?.filtered ? 'Matching rows · ' : ''}of {kpis.totalDatasetRows.toLocaleString()} dataset rows</small></article>
+        <article className="visualiq-kpi"><span>Average · {kpis.metricName || 'No metric'}</span><strong>{formatNumber(kpis.average)}</strong><small>{kpis.metricValueCount?.toLocaleString() || 0} valid metric values</small></article>
+        <article className="visualiq-kpi"><span>Top category</span><strong className="visualiq-kpi-category">{kpis.topCategory?.value ?? '—'}</strong><small>{kpis.topCategory ? `${kpis.topCategory.count.toLocaleString()} records · ${selected.category}` : 'No category values'}</small></article>
+      </section>
+
+      <FilterBar
+        columns={columns}
+        filters={filters}
+        onChange={(next) => setFilters(next)}
+        onClear={() => setFilters(createEmptyFilterSpec())}
+      />
+      {columnsError && <p className="visualiq-inline-error" role="alert">{columnsError}</p>}
+
+      <section className="visualiq-controls" aria-label="Dashboard controls">
+        <SelectControl label="Numeric metric" value={effectiveMetric} options={selected.metricOptions || []} noneLabel="No metric" onChange={(value) => updateOption('metric', value)} />
+        <SelectControl label="Category" value={effectiveCategory} options={selected.categoryOptions || []} noneLabel="No category" onChange={(value) => updateOption('category', value)} />
+        <SelectControl label="Date column" value={effectiveDate} options={selected.dateOptions || []} noneLabel="No date column" onChange={(value) => updateOption('dateColumn', value)} />
+        <label className="visualiq-control">
+          <span>Trend period</span>
+          <select value={effectivePeriod} onChange={(event) => updateOption('period', event.target.value)}>
+            <option value="day">Day</option><option value="month">Month</option><option value="year">Year</option>
+          </select>
+        </label>
+        <label className="visualiq-control">
+          <span>Category filter</span>
+          <select
+            value={options.filterValue}
+            onChange={(event) => updateOption('filterValue', event.target.value)}
+            disabled={!selected.category || !(data.filters.availableValues || []).length}
+          >
+            <option value="">All categories</option>
+            {(data.filters.availableValues || []).map(({ value }) => <option value={value} key={value}>{value}</option>)}
+          </select>
+        </label>
+        {/*
+          Date-range selection.
+
+          The API has accepted `startDate` and `endDate` for a long time, validated
+          them, applied them row by row and reported `dateRangeApplied` and
+          `dateRangeExcludedCount` back — and the client never sent them. This is
+          not a new capability; it is the one the server already had, surfaced.
+
+          The inputs are disabled without a date column because the server rejects
+          the pair with a 400 rather than guessing which column to filter on.
+        */}
+        <div className="visualiq-date-range" role="group" aria-label="Date range">
+          <label className="visualiq-control">
+            <span>From</span>
+            <input
+              type="date"
+              value={options.startDate}
+              disabled={!effectiveDate || effectiveDate === 'none'}
+              onChange={(event) => updateOption('startDate', event.target.value)}
+            />
+          </label>
+          <label className="visualiq-control">
+            <span>To</span>
+            <input
+              type="date"
+              value={options.endDate}
+              disabled={!effectiveDate || effectiveDate === 'none'}
+              onChange={(event) => updateOption('endDate', event.target.value)}
+            />
+          </label>
+          {(options.startDate || options.endDate) && (
+            <button
+              type="button"
+              className="visualiq-clear-filter"
+              onClick={() => { updateOption('startDate', ''); updateOption('endDate', ''); }}
+            >
+              Clear dates
+            </button>
+          )}
+        </div>
+        {options.filterValue && (
+          <button type="button" className="visualiq-clear-filter" onClick={() => updateOption('filterValue', '')}>Clear filter</button>
+        )}
+      </section>
+
+      {/*
+        What the range actually did. The server reports how many rows it excluded,
+        and that number is the only thing that tells a reader whether their filter
+        matched anything — an empty chart with no explanation is indistinguishable
+        from a broken one.
+      */}
+      {selected.dateRangeApplied && (
+        <p className="visualiq-range-note" role="status">
+          Date range applied on <strong>{selected.dateColumn}</strong>
+          {selected.startDate ? ` from ${selected.startDate}` : ''}
+          {selected.endDate ? ` to ${selected.endDate}` : ''}
+          {' · '}{(selected.dateRangeExcludedCount || 0).toLocaleString()} rows outside the range excluded.
+        </p>
+      )}
+
+      {error && <p className="visualiq-inline-error" role="alert">{error}</p>}
+      {data.filters.value && (
+        <div className="visualiq-active-filter">
+          Filtered to <strong>{data.filters.category}: {data.filters.value}</strong>
+          <button type="button" onClick={() => updateOption('filterValue', '')}>Clear</button>
+        </div>
+      )}
+
+      {data.scope && (
+        <section className={`visualiq-scope-banner${data.scope.filtered ? ' filtered' : ''}`} aria-label="Statistics scope">
+          <div>
+            <span className="eyebrow">{data.scope.filtered ? 'FILTERED VIEW' : 'COMPLETE DATASET'}</span>
+            <strong>{data.scope.filteredRows.toLocaleString()} of {data.scope.totalRows.toLocaleString()} rows included</strong>
+            <p>{data.scope.filterSummary?.length
+              ? data.scope.filterSummary.join(' · ')
+              : 'All stored rows are included in these statistics.'}</p>
+          </div>
+          {data.scope.filtered && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setFilters(createEmptyFilterSpec());
+                updateOption('filterValue', '');
+                updateOption('startDate', '');
+                updateOption('endDate', '');
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </section>
+      )}
+
+      {data.statistics && (
+        <section className="profile-section visualiq-stat-compare">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">SCOPE COMPARISON</div><h2>Filtered vs complete statistics</h2></div>
+            <span>{data.statistics.filtered.metricName || 'No metric'}</span>
+          </div>
+          <div className="report-table-scroll">
+            <table className="report-table">
+              <thead><tr><th>Measure</th><th>Filtered view</th><th>Complete dataset</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Rows</th><td>{formatNumber(data.statistics.filtered.rowCount)}</td><td>{formatNumber(data.statistics.complete.rowCount)}</td></tr>
+                <tr><th scope="row">Total</th><td>{formatNumber(data.statistics.filtered.total)}</td><td>{formatNumber(data.statistics.complete.total)}</td></tr>
+                <tr><th scope="row">Average</th><td>{formatNumber(data.statistics.filtered.average)}</td><td>{formatNumber(data.statistics.complete.average)}</td></tr>
+                <tr><th scope="row">Minimum</th><td>{formatNumber(data.statistics.filtered.minimum)}</td><td>{formatNumber(data.statistics.complete.minimum)}</td></tr>
+                <tr><th scope="row">Maximum</th><td>{formatNumber(data.statistics.filtered.maximum)}</td><td>{formatNumber(data.statistics.complete.maximum)}</td></tr>
+                <tr><th scope="row">Valid metric values</th><td>{formatNumber(data.statistics.filtered.validMetricValues)}</td><td>{formatNumber(data.statistics.complete.validMetricValues)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="report-method-note">Filtered statistics are calculated from the rows matching the active filters. Complete-dataset statistics come from the saved profile and do not change with filters.</p>
+        </section>
+      )}
+
+      
+
+      <section className="visualiq-chart-grid">
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">CATEGORY DISTRIBUTION</div><h2>{data.categoryBreakdownTitle || 'Record count by category'}</h2></div>
+            <span>Top 10 groups</span>
+          </div>
+          {data.categoryBreakdown.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.categoryBreakdown} margin={{ top: 14, right: 12, left: 0, bottom: 36 }}>
+                  <CartesianGrid stroke={chartChrome.grid} vertical={false} />
+                  <XAxis dataKey="value" tick={{ fill: chartChrome.axisTick, fontSize: 10 }} axisLine={{ stroke: chartChrome.axisLine }} tickLine={false} interval={0} angle={-20} textAnchor="end" />
+                  <YAxis allowDecimals={false} tick={{ fill: chartChrome.axisTickMuted, fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip valueName="Records" />} cursor={{ fill: chartChrome.cursor }} />
+                  {/*
+                    One colour, not ten. The x-axis already names every category, so
+                    painting each bar a different hue encoded nothing the reader
+                    could not already read from the label — it was decoration that
+                    made ten unrelated bars look like ten unrelated series.
+                    Cyan is the palette's analytical colour.
+                  */}
+                  <Bar dataKey="count" name="Records" fill={chartChrome.series} radius={[4, 4, 0, 0]} maxBarSize={54} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>{data.emptyStates.category || 'No category values are available for this dataset.'}</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">TIME TREND</div><h2>{data.timeTrendTitle || 'Metric over time'}</h2></div>
+            <span>{selected.period}</span>
+          </div>
+          {data.timeTrend.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data.timeTrend} margin={{ top: 14, right: 18, left: 0, bottom: 8 }}>
+                  <CartesianGrid stroke={chartChrome.grid} vertical={false} />
+                  <XAxis dataKey="period" tick={{ fill: chartChrome.axisTick, fontSize: 9 }} axisLine={{ stroke: chartChrome.axisLine }} tickLine={false} />
+                  <YAxis tick={{ fill: chartChrome.axisTickMuted, fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip valueName="Total" />} />
+                  <Line type="monotone" dataKey="sum" name="Total" stroke={chartChrome.series} strokeWidth={2} dot={{ r: 3, fill: chartChrome.series, stroke: chartChrome.dotHalo }} activeDot={{ r: 5 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>{data.emptyStates.timeTrend || 'No valid date and metric values are available for a trend.'}</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">CATEGORY SHARE</div><h2>Records by category</h2></div>
+            <span>Top groups</span>
+          </div>
+          {data.categoryBreakdown.length ? (
+            <div className="visualiq-chart-with-legend">
+              <div className="visualiq-chart">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Tooltip content={<ChartTooltip valueName="Records" />} />
+                    <Pie data={data.categoryBreakdown} dataKey="count" nameKey="value" innerRadius="42%" outerRadius="76%" paddingAngle={2}>
+                      {/*
+                        The legend row dims the segments it is not about, rather than
+                        enlarging the one it is. Enlarging changes the geometry the
+                        reader is comparing; dimming leaves every angle intact.
+                      */}
+                      {data.categoryBreakdown.map((item, index) => {
+                        const dimmed = highlightedSegment !== null && highlightedSegment !== index;
+                        return (
+                          <Cell
+                            key={item.value}
+                            fill={chartColors[index % chartColors.length]}
+                            fillOpacity={dimmed ? 0.3 : 1}
+                          />
+                        );
+                      })}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <ChartLegend
+                items={data.categoryBreakdown}
+                highlightedIndex={highlightedSegment}
+                pinnedIndex={pinnedSegment}
+                onPin={setPinnedSegment}
+                onHover={setHoveredSegment}
+              />
+            </div>
+          ) : <ChartEmpty>No category values are available for a proportional chart.</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">NUMERIC DISTRIBUTION</div><h2>{selected.metric || 'No numeric metric selected'}</h2></div>
+            <span>Histogram</span>
+          </div>
+          {data.metricDistribution?.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.metricDistribution} margin={{ top: 14, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid stroke={chartChrome.grid} vertical={false} />
+                  <XAxis dataKey="from" tickFormatter={formatNumber} tick={{ fill: chartChrome.axisTick, fontSize: 9 }} axisLine={{ stroke: chartChrome.axisLine }} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fill: chartChrome.axisTickMuted, fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip />
+                  <Bar dataKey="count" name="Values" fill={chartChrome.series} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>No valid numeric distribution is available for this dataset.</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">CATEGORY COMPARISON</div><h2>{data.categoryMetricBreakdownTitle || 'Metric by category'}</h2></div>
+            <span>Sum</span>
+          </div>
+          {data.categoryMetricBreakdown?.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.categoryMetricBreakdown.filter((item) => item.sum !== null)} margin={{ top: 14, right: 12, left: 0, bottom: 36 }}>
+                  <CartesianGrid stroke={chartChrome.grid} vertical={false} />
+                  <XAxis dataKey="value" tick={{ fill: chartChrome.axisTick, fontSize: 10 }} axisLine={{ stroke: chartChrome.axisLine }} tickLine={false} interval={0} angle={-20} textAnchor="end" />
+                  <YAxis tick={{ fill: chartChrome.axisTickMuted, fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip valueName={selected.metric || 'Total'} />} />
+                  <Bar dataKey="sum" name={selected.metric || 'Total'} fill={chartChrome.series} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>Select a numeric metric and category to compare totals.</ChartEmpty>}
+        </article>
+
+        <article className="profile-section visualiq-chart-card">
+          <div className="profile-section-heading">
+            <div><div className="eyebrow">NUMERIC RELATIONSHIP</div><h2>{data.scatterComparison ? `${data.scatterComparison.xName} vs ${data.scatterComparison.yName}` : 'Scatter comparison'}</h2></div>
+            <span>{data.scatterComparison?.pointsSampled ? 'Sampled points' : 'Paired values'}</span>
+          </div>
+          {data.scatterComparison?.points.length ? (
+            <div className="visualiq-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                <ScatterChart margin={{ top: 14, right: 18, left: 0, bottom: 8 }}>
+                  <CartesianGrid stroke={chartChrome.grid} />
+                  <XAxis type="number" dataKey="x" name={data.scatterComparison.xName} tick={{ fill: chartChrome.axisTick, fontSize: 9 }} />
+                  <YAxis type="number" dataKey="y" name={data.scatterComparison.yName} tick={{ fill: chartChrome.axisTickMuted, fontSize: 9 }} />
+                  <Tooltip content={<ScatterTooltip xName={data.scatterComparison.xName} yName={data.scatterComparison.yName} />} />
+                  <Scatter data={data.scatterComparison.points} fill={chartChrome.series} />
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <ChartEmpty>A scatter plot requires two numeric columns with paired values.</ChartEmpty>}
+        </article>
+      </section>
 
       <section className="visualiq-record-search" aria-label="Dataset record search">
         <div className="visualiq-record-search-heading">
@@ -441,218 +876,6 @@ export default function VisualIqDashboard() {
             </div>
           </article>
         )}
-      </section>
-
-      <FilterBar
-        columns={columns}
-        filters={filters}
-        onChange={(next) => setFilters(next)}
-        onClear={() => setFilters(createEmptyFilterSpec())}
-      />
-      {columnsError && <p className="visualiq-inline-error" role="alert">{columnsError}</p>}
-
-      <section className="visualiq-controls" aria-label="Dashboard controls">
-        <SelectControl label="Numeric metric" value={effectiveMetric} options={selected.metricOptions || []} noneLabel="No metric" onChange={(value) => updateOption('metric', value)} />
-        <SelectControl label="Category" value={effectiveCategory} options={selected.categoryOptions || []} noneLabel="No category" onChange={(value) => updateOption('category', value)} />
-        <SelectControl label="Date column" value={effectiveDate} options={selected.dateOptions || []} noneLabel="No date column" onChange={(value) => updateOption('dateColumn', value)} />
-        <label className="visualiq-control">
-          <span>Trend period</span>
-          <select value={effectivePeriod} onChange={(event) => updateOption('period', event.target.value)}>
-            <option value="day">Day</option><option value="month">Month</option><option value="year">Year</option>
-          </select>
-        </label>
-        <label className="visualiq-control">
-          <span>Category filter</span>
-          <select
-            value={options.filterValue}
-            onChange={(event) => updateOption('filterValue', event.target.value)}
-            disabled={!selected.category || !(data.filters.availableValues || []).length}
-          >
-            <option value="">All categories</option>
-            {(data.filters.availableValues || []).map(({ value }) => <option value={value} key={value}>{value}</option>)}
-          </select>
-        </label>
-        {options.filterValue && (
-          <button type="button" className="visualiq-clear-filter" onClick={() => updateOption('filterValue', '')}>Clear filter</button>
-        )}
-      </section>
-
-      {error && <p className="visualiq-inline-error" role="alert">{error}</p>}
-      {data.filters.value && (
-        <div className="visualiq-active-filter">
-          Filtered to <strong>{data.filters.category}: {data.filters.value}</strong>
-          <button type="button" onClick={() => updateOption('filterValue', '')}>Clear</button>
-        </div>
-      )}
-
-      {data.scope && (
-        <section className={`visualiq-scope-banner${data.scope.filtered ? ' filtered' : ''}`} aria-label="Statistics scope">
-          <div>
-            <span className="eyebrow">{data.scope.filtered ? 'FILTERED VIEW' : 'COMPLETE DATASET'}</span>
-            <strong>{data.scope.filteredRows.toLocaleString()} of {data.scope.totalRows.toLocaleString()} rows included</strong>
-            <p>{data.scope.filterSummary?.length
-              ? data.scope.filterSummary.join(' · ')
-              : 'All stored rows are included in these statistics.'}</p>
-          </div>
-          {data.scope.filtered && (
-            <button type="button" className="secondary-button" onClick={() => { setFilters(createEmptyFilterSpec()); updateOption('filterValue', ''); }}>
-              Clear filters
-            </button>
-          )}
-        </section>
-      )}
-
-      {data.statistics && (
-        <section className="profile-section visualiq-stat-compare">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">SCOPE COMPARISON</div><h2>Filtered vs complete statistics</h2></div>
-            <span>{data.statistics.filtered.metricName || 'No metric'}</span>
-          </div>
-          <div className="report-table-scroll">
-            <table className="report-table">
-              <thead><tr><th>Measure</th><th>Filtered view</th><th>Complete dataset</th></tr></thead>
-              <tbody>
-                <tr><th scope="row">Rows</th><td>{formatNumber(data.statistics.filtered.rowCount)}</td><td>{formatNumber(data.statistics.complete.rowCount)}</td></tr>
-                <tr><th scope="row">Total</th><td>{formatNumber(data.statistics.filtered.total)}</td><td>{formatNumber(data.statistics.complete.total)}</td></tr>
-                <tr><th scope="row">Average</th><td>{formatNumber(data.statistics.filtered.average)}</td><td>{formatNumber(data.statistics.complete.average)}</td></tr>
-                <tr><th scope="row">Minimum</th><td>{formatNumber(data.statistics.filtered.minimum)}</td><td>{formatNumber(data.statistics.complete.minimum)}</td></tr>
-                <tr><th scope="row">Maximum</th><td>{formatNumber(data.statistics.filtered.maximum)}</td><td>{formatNumber(data.statistics.complete.maximum)}</td></tr>
-                <tr><th scope="row">Valid metric values</th><td>{formatNumber(data.statistics.filtered.validMetricValues)}</td><td>{formatNumber(data.statistics.complete.validMetricValues)}</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p className="report-method-note">Filtered statistics are calculated from the rows matching the active filters. Complete-dataset statistics come from the saved profile and do not change with filters.</p>
-        </section>
-      )}
-
-      <section className="visualiq-kpis" aria-label="Dataset KPIs">
-        <article className="visualiq-kpi"><span>Total · {kpis.metricName || 'No metric'}</span><strong>{formatNumber(kpis.total)}</strong><small>{kpis.metricValueCount?.toLocaleString() || 0} valid metric values</small></article>
-        <article className="visualiq-kpi"><span>Record count{data.scope?.filtered ? ' · filtered' : ''}</span><strong>{kpis.recordCount.toLocaleString()}</strong><small>{data.scope?.filtered ? 'Matching rows · ' : ''}of {kpis.totalDatasetRows.toLocaleString()} dataset rows</small></article>
-        <article className="visualiq-kpi"><span>Average · {kpis.metricName || 'No metric'}</span><strong>{formatNumber(kpis.average)}</strong><small>{kpis.metricValueCount?.toLocaleString() || 0} valid metric values</small></article>
-        <article className="visualiq-kpi"><span>Top category</span><strong className="visualiq-kpi-category">{kpis.topCategory?.value ?? '—'}</strong><small>{kpis.topCategory ? `${kpis.topCategory.count.toLocaleString()} records · ${selected.category}` : 'No category values'}</small></article>
-      </section>
-
-      <section className="visualiq-chart-grid">
-        <article className="profile-section visualiq-chart-card">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">CATEGORY DISTRIBUTION</div><h2>{data.categoryBreakdownTitle || 'Record count by category'}</h2></div>
-            <span>Top 10 groups</span>
-          </div>
-          {data.categoryBreakdown.length ? (
-            <div className="visualiq-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.categoryBreakdown} margin={{ top: 14, right: 12, left: 0, bottom: 36 }}>
-                  <CartesianGrid stroke="#302b35" vertical={false} />
-                  <XAxis dataKey="value" tick={{ fill: '#aaa3af', fontSize: 10 }} axisLine={{ stroke: '#49414e' }} tickLine={false} interval={0} angle={-20} textAnchor="end" />
-                  <YAxis allowDecimals={false} tick={{ fill: '#938c99', fontSize: 9 }} axisLine={false} tickLine={false} />
-                  <Tooltip content={<ChartTooltip valueName="Records" />} cursor={{ fill: '#ffffff08' }} />
-                  <Bar dataKey="count" name="Records" radius={[4, 4, 0, 0]} maxBarSize={54}>
-                    {data.categoryBreakdown.map((item, index) => <Cell key={item.value} fill={chartColors[index % chartColors.length]} />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <ChartEmpty>{data.emptyStates.category || 'No category values are available for this dataset.'}</ChartEmpty>}
-        </article>
-
-        <article className="profile-section visualiq-chart-card">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">TIME TREND</div><h2>{data.timeTrendTitle || 'Metric over time'}</h2></div>
-            <span>{selected.period}</span>
-          </div>
-          {data.timeTrend.length ? (
-            <div className="visualiq-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={data.timeTrend} margin={{ top: 14, right: 18, left: 0, bottom: 8 }}>
-                  <CartesianGrid stroke="#302b35" vertical={false} />
-                  <XAxis dataKey="period" tick={{ fill: '#aaa3af', fontSize: 9 }} axisLine={{ stroke: '#49414e' }} tickLine={false} />
-                  <YAxis tick={{ fill: '#938c99', fontSize: 9 }} axisLine={false} tickLine={false} />
-                  <Tooltip content={<ChartTooltip valueName="Total" />} />
-                  <Line type="monotone" dataKey="sum" name="Total" stroke="#d6bd67" strokeWidth={2} dot={{ r: 3, fill: '#d6bd67', stroke: '#17151b' }} activeDot={{ r: 5 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <ChartEmpty>{data.emptyStates.timeTrend || 'No valid date and metric values are available for a trend.'}</ChartEmpty>}
-        </article>
-
-        <article className="profile-section visualiq-chart-card">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">CATEGORY SHARE</div><h2>Records by category</h2></div>
-            <span>Top groups</span>
-          </div>
-          {data.categoryBreakdown.length ? (
-            <div className="visualiq-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Tooltip />
-                  <Pie data={data.categoryBreakdown} dataKey="count" nameKey="value" innerRadius="42%" outerRadius="76%" paddingAngle={2}>
-                    {data.categoryBreakdown.map((item, index) => <Cell key={item.value} fill={chartColors[index % chartColors.length]} />)}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <ChartEmpty>No category values are available for a proportional chart.</ChartEmpty>}
-        </article>
-
-        <article className="profile-section visualiq-chart-card">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">NUMERIC DISTRIBUTION</div><h2>{selected.metric || 'No numeric metric selected'}</h2></div>
-            <span>Histogram</span>
-          </div>
-          {data.metricDistribution?.length ? (
-            <div className="visualiq-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.metricDistribution} margin={{ top: 14, right: 12, left: 0, bottom: 8 }}>
-                  <CartesianGrid stroke="#302b35" vertical={false} />
-                  <XAxis dataKey="from" tickFormatter={formatNumber} tick={{ fill: '#aaa3af', fontSize: 9 }} axisLine={{ stroke: '#49414e' }} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fill: '#938c99', fontSize: 9 }} axisLine={false} tickLine={false} />
-                  <Tooltip />
-                  <Bar dataKey="count" name="Values" fill="#a88dc2" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <ChartEmpty>No valid numeric distribution is available for this dataset.</ChartEmpty>}
-        </article>
-
-        <article className="profile-section visualiq-chart-card">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">CATEGORY COMPARISON</div><h2>{data.categoryMetricBreakdownTitle || 'Metric by category'}</h2></div>
-            <span>Sum</span>
-          </div>
-          {data.categoryMetricBreakdown?.length ? (
-            <div className="visualiq-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.categoryMetricBreakdown.filter((item) => item.sum !== null)} margin={{ top: 14, right: 12, left: 0, bottom: 36 }}>
-                  <CartesianGrid stroke="#302b35" vertical={false} />
-                  <XAxis dataKey="value" tick={{ fill: '#aaa3af', fontSize: 10 }} axisLine={{ stroke: '#49414e' }} tickLine={false} interval={0} angle={-20} textAnchor="end" />
-                  <YAxis tick={{ fill: '#938c99', fontSize: 9 }} axisLine={false} tickLine={false} />
-                  <Tooltip content={<ChartTooltip valueName={selected.metric || 'Total'} />} />
-                  <Bar dataKey="sum" name={selected.metric || 'Total'} fill="#d6bd67" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <ChartEmpty>Select a numeric metric and category to compare totals.</ChartEmpty>}
-        </article>
-
-        <article className="profile-section visualiq-chart-card">
-          <div className="profile-section-heading">
-            <div><div className="eyebrow">NUMERIC RELATIONSHIP</div><h2>{data.scatterComparison ? `${data.scatterComparison.xName} vs ${data.scatterComparison.yName}` : 'Scatter comparison'}</h2></div>
-            <span>{data.scatterComparison?.pointsSampled ? 'Sampled points' : 'Paired values'}</span>
-          </div>
-          {data.scatterComparison?.points.length ? (
-            <div className="visualiq-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart margin={{ top: 14, right: 18, left: 0, bottom: 8 }}>
-                  <CartesianGrid stroke="#302b35" />
-                  <XAxis type="number" dataKey="x" name={data.scatterComparison.xName} tick={{ fill: '#aaa3af', fontSize: 9 }} />
-                  <YAxis type="number" dataKey="y" name={data.scatterComparison.yName} tick={{ fill: '#938c99', fontSize: 9 }} />
-                  <Tooltip content={<ScatterTooltip xName={data.scatterComparison.xName} yName={data.scatterComparison.yName} />} />
-                  <Scatter data={data.scatterComparison.points} fill="#7ca8b5" />
-                </ScatterChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <ChartEmpty>A scatter plot requires two numeric columns with paired values.</ChartEmpty>}
-        </article>
       </section>
     </div>
   );

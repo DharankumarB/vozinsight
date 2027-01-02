@@ -1,8 +1,9 @@
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Info, LayoutDashboard, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { resolveApiAssetUrl } from '../services/api.js';
+import Tooltip from '../components/ui/Tooltip.jsx';
 
 /**
  * The workspace's top-level destinations.
@@ -89,6 +90,15 @@ export default function DashboardLayout() {
     typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches
   ));
   const section = sectionOf(location.pathname);
+  /**
+   * Whether the rail is currently showing icons only.
+   *
+   * The persisted collapse flag means "narrow rail" on a laptop and nothing at
+   * all on a phone, where the stylesheet resets the rail to a full-width drawer.
+   * Wrapping the links in a tooltip therefore has to follow the *rendered* state,
+   * not the flag, or a phone would get a tooltip on top of a visible label.
+   */
+  const railCollapsed = sidebarCollapsed && !isMobile;
   const profileMenuRef = useRef(null);
   const profileTriggerRef = useRef(null);
   const sidebarRef = useRef(null);
@@ -288,22 +298,43 @@ export default function DashboardLayout() {
           introduces a single item is decoration rather than structure.
         */}
         <nav className="sidebar-nav" id="app-navigation" aria-label="Main navigation">
-          {navigation.map(({ label, to, icon: Icon, end }) => (
-            <NavLink
-              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-              key={label}
-              to={to}
-              end={end}
-              /* Close the drawer on selection. The route-change effect covers
-                 navigation, but not re-selecting the page you are already on,
-                 which produces no route change and would leave the menu open. */
-              onClick={() => setMobileSidebarOpen(false)}
-              title={sidebarCollapsed ? label : undefined}
-            >
-              <Icon size={18} aria-hidden="true" className="nav-icon" />
-              <span className="nav-label">{label}</span>
-            </NavLink>
-          ))}
+          {navigation.map(({ label, to, icon: Icon, end }) => {
+            const link = (
+              <NavLink
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                to={to}
+                end={end}
+                /* Close the drawer on selection. The route-change effect covers
+                   navigation, but not re-selecting the page you are already on,
+                   which produces no route change and would leave the menu open. */
+                onClick={() => setMobileSidebarOpen(false)}
+                /* Kept as a touch fallback: the Tooltip below opens on hover and
+                   on focus, neither of which a tap reliably produces. */
+                title={railCollapsed ? label : undefined}
+              >
+                <Icon size={18} aria-hidden="true" className="nav-icon" />
+                <span className="nav-label">{label}</span>
+              </NavLink>
+            );
+            /*
+              In the collapsed rail the label is clipped to a pixel, so the
+              `title` attribute was the only thing carrying it — and `title` never
+              appears on a touch device and cannot be triggered by a keyboard at
+              all. The Tooltip primitive opens on hover *and* on focus and is
+              wired with `aria-describedby`, which is the same fix the truncated
+              dataset names already use.
+
+              It is only applied when the rail is actually narrow. On a phone the
+              label is visible, and a tooltip on top of a visible label is noise.
+            */
+            return railCollapsed ? (
+              <Tooltip key={label} label={label} placement="right">
+                {link}
+              </Tooltip>
+            ) : (
+              <Fragment key={label}>{link}</Fragment>
+            );
+          })}
         </nav>
 
         {/*
