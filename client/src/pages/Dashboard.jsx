@@ -1,22 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import DialogShell from '../components/spreadsheet/DialogShell.jsx';
-import Tooltip from '../components/ui/Tooltip.jsx';
 import { Skeleton } from '../components/ui/Feedback.jsx';
+import DatasetCard from '../components/DatasetCard.jsx';
+import { Upload } from 'lucide-react';
+import { useToast } from '../components/ui/Toast.jsx';
 import api from '../services/api.js';
-
-function formatDate(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? 'Date unavailable'
-    : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
 
 export default function Dashboard() {
   const location = useLocation();
   const navigate = useNavigate();
   const [apiStatus, setApiStatus] = useState('checking');
   const [datasets, setDatasets] = useState([]);
+  const toast = useToast();
   const [datasetLoading, setDatasetLoading] = useState(true);
   const [datasetError, setDatasetError] = useState('');
   const [datasetMessage, setDatasetMessage] = useState(null);
@@ -153,7 +149,15 @@ export default function Dashboard() {
       setDatasetToDelete(null);
       if (datasets.length === 1 && page > 1) setPage((current) => current - 1);
       else await loadDatasets();
-      setDatasetMessage({ type: 'success', text: `${dataset.name} was deleted.` });
+      /*
+        A deletion is confirmed with a toast rather than an inline message. The
+        row it belonged to is gone, so there is no control for the message to sit
+        beside — which is exactly the case a toast exists for. An upload, by
+        contrast, keeps its inline message: that one carries the row count,
+        column count and health score, and a toast would have to throw all three
+        away to stay short.
+      */
+      toast.success(`${dataset.name} was deleted.`);
     } catch (error) {
       setDatasetMessage({
         type: 'error',
@@ -170,15 +174,44 @@ export default function Dashboard() {
   return (
     <>
       {location.state?.notice && <p className="auth-notice" role="status">{location.state.notice}</p>}
+      {/*
+        The workspace header. `.welcome-row` is the class the E2E suite waits on
+        to decide the dashboard has rendered, so it stays on this element even
+        though the contents are restructured.
+
+        Uploading is the one action a new user must find immediately, and it used
+        to sit in the dataset panel's heading — below three KPI cards, at the
+        bottom of the first screen. It now leads the page.
+      */}
       <section className="welcome-row">
-        <div>
+        <div className="workspace-header-copy">
           <div className="eyebrow"><span className="eyebrow-line" /> YOUR DATA, IN FOCUS</div>
           <h1>Good to have you here.</h1>
           <p className="welcome-copy">A clearer view of your business starts with your data.</p>
         </div>
-        <div className={`api-status api-status-${apiStatus}`} role="status">
-          <span className="status-dot" />
-          {apiStatus === 'checking' ? 'Connecting to API' : apiStatus === 'online' ? 'API connected' : 'API unavailable'}
+        <div className="workspace-header-actions">
+          <div className={`api-status api-status-${apiStatus}`} role="status">
+            <span className="status-dot" />
+            {apiStatus === 'checking' ? 'Connecting to API' : apiStatus === 'online' ? 'API connected' : 'API unavailable'}
+          </div>
+          <input
+            ref={fileInput}
+            className="visually-hidden"
+            type="file"
+            accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            aria-label="Choose a CSV or Excel file"
+            onChange={handleUpload}
+            disabled={uploading}
+          />
+          <button
+            className="primary-button upload-button workspace-upload"
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={uploading}
+          >
+            <Upload size={15} aria-hidden="true" />
+            <span>{uploading ? 'Analyzing…' : 'Upload dataset'}</span>
+          </button>
         </div>
       </section>
 
@@ -217,23 +250,6 @@ export default function Dashboard() {
           </div>
           <div className="dataset-actions">
             <span className="dataset-count">{pagination.total} {pagination.total === 1 ? 'dataset' : 'datasets'}</span>
-            <input
-              ref={fileInput}
-              className="visually-hidden"
-              type="file"
-              accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              aria-label="Choose a CSV or Excel file"
-              onChange={handleUpload}
-              disabled={uploading}
-            />
-            <button
-              className="primary-button upload-button"
-              type="button"
-              onClick={() => fileInput.current?.click()}
-              disabled={uploading}
-            >
-              <span aria-hidden="true">＋</span> {uploading ? 'Analyzing…' : 'Upload CSV / Excel'}
-            </button>
           </div>
         </div>
           <div className="dataset-toolbar">
@@ -302,47 +318,18 @@ export default function Dashboard() {
               onClick={() => fileInput.current?.click()}
               disabled={uploading}
             >
-              <span aria-hidden="true">＋</span> {uploading ? 'Analyzing…' : search ? 'Upload CSV / Excel' : 'Choose a CSV or Excel file'}
+              <Upload size={15} aria-hidden="true" /> {uploading ? 'Analyzing…' : search ? 'Upload CSV / Excel' : 'Choose a CSV or Excel file'}
             </button>
           </div>
         ) : (
-          <div className="dataset-list">
+          <div className="dataset-grid">
             {datasets.map((dataset) => (
-              <article className="dataset-item" key={dataset.id}>
-                <div className="dataset-file-icon" aria-hidden="true">CSV</div>
-                {/*
-                  Both of these are truncated with `text-overflow: ellipsis`, so a
-                  long dataset name or upload filename was unreadable in full. The
-                  `block` variant keeps each element's own box, which is what
-                  `ellipsis` needs — an `inline-flex` wrapper would shrink-wrap the
-                  child and drop the truncation.
-                */}
-                <div className="dataset-item-info">
-                  <Tooltip label={dataset.name} block>
-                    <h3>{dataset.name}</h3>
-                  </Tooltip>
-                  <Tooltip label={dataset.originalFileName} block>
-                    <p>{dataset.originalFileName}</p>
-                  </Tooltip>
-                </div>
-                <div className="dataset-item-meta">
-                  <span>{dataset.rowCount.toLocaleString()} rows</span>
-                  <span>{dataset.columns.length} columns</span>
-                  <span>Health {Number.isFinite(dataset.healthScore) ? `${dataset.healthScore}/100` : 'Pending'}</span>
-                  <span>{formatDate(dataset.createdAt)}</span>
-                </div>
-                <span className="dataset-status">{dataset.status}</span>
-                <Link className="dataset-profile-link" to={`/datasets/${dataset.id}`}>View profile</Link>
-                <button
-                  className="dataset-delete"
-                  type="button"
-                  aria-label={`Delete ${dataset.name}`}
-                  onClick={() => setDatasetToDelete(dataset)}
-                  disabled={deletingId === dataset.id}
-                >
-                  {deletingId === dataset.id ? 'Deleting…' : 'Delete'}
-                </button>
-              </article>
+              <DatasetCard
+                key={dataset.id}
+                dataset={dataset}
+                onDelete={setDatasetToDelete}
+                deleting={deletingId === dataset.id}
+              />
             ))}
           </div>
         )}

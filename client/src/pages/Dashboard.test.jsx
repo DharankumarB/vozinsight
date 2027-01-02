@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../services/api.js';
 import Dashboard from './Dashboard.jsx';
+import { ToastProvider } from '../components/ui/Toast.jsx';
 
 vi.mock('../services/api.js', () => ({
   default: {
@@ -24,10 +25,22 @@ const dataset = {
   profiledAt: '2026-12-15T00:00:00.000Z',
 };
 
+/**
+ * The dashboard is rendered inside a `ToastProvider` because it calls
+ * `useToast()`.
+ *
+ * The hook throws outside a provider on purpose: a silent no-op fallback would
+ * mean a forgotten wrapper shows no feedback and raises no error, so neither the
+ * user nor the developer learns anything. The cost is that every test harness
+ * must supply the provider — which is the point. `main.jsx` mounts it above the
+ * router, so the real application always has one.
+ */
 function renderDashboard() {
   return render(
     <MemoryRouter>
-      <Dashboard />
+      <ToastProvider>
+        <Dashboard />
+      </ToastProvider>
     </MemoryRouter>,
   );
 }

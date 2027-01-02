@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { ToastProvider } from './components/ui/Toast.jsx';
 // Self-hosted Inter. Bundled from @fontsource-variable/inter rather than fetched
 // from a CDN at runtime, so the typeface is available offline, carries no
 // third-party request, and cannot be blocked by a network policy. `wght.css`
@@ -18,7 +19,14 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <App />
+        {/*
+          Outside the router and the auth provider so a toast survives a
+          navigation: an upload that finishes after the user has moved on still
+          reports itself.
+        */}
+        <ToastProvider>
+          <App />
+        </ToastProvider>
       </AuthProvider>
     </BrowserRouter>
   </React.StrictMode>,
