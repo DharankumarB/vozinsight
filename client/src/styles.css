@@ -1632,15 +1632,56 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 .missing-cell { color: var(--text-tertiary); }
 .preview-loading { display: grid; min-height: 150px; place-items: center; color: var(--text-tertiary); font-size: var(--type-caption); }
 .preview-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 15px; border-bottom: 1px solid var(--border-default); background: var(--surface-0); color: var(--error); font-size: var(--type-label); }
-.health-panel { display: grid; grid-template-columns: minmax(190px, .75fr) minmax(0, 1.6fr); gap: 24px; padding: 22px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: linear-gradient(115deg, var(--surface-2), var(--surface-1) 58%); }
-.health-score-block { display: flex; flex-direction: column; justify-content: center; padding: 4px 11px 4px 3px; border-right: 1px solid var(--border-subtle); }
-.health-score-block .eyebrow { font-size: var(--type-label); }
-.health-score-number { margin-top: 13px; color: var(--accent-brand); font-size: 51px; font-weight: 520; letter-spacing: -2px; line-height: 1; }
-.health-score-number span { margin-left: 5px; color: var(--text-tertiary); font-size: var(--type-body-sm); letter-spacing: 0; }
 .health-progress { height: 7px; overflow: hidden; margin-top: 16px; border-radius: 5px; background: var(--surface-3); }
 .health-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-brand), var(--accent-brand-hover)); }
-.health-score-block > p { margin: 8px 0 0; color: var(--text-tertiary); font-size: var(--type-label); }
-.health-breakdown-block h2, .profile-section-heading h2 { margin: 0; color: var(--text-primary); font-size: var(--type-body-sm); font-weight: 520; }
+.profile-section-heading h2 { margin: 0; color: var(--text-primary); font-size: var(--type-body-sm); font-weight: 520; }
+/* --------------------------------------------------------------------------
+   DataCore — the health hero
+   --------------------------------------------------------------------------
+   The score used to sit in a panel *below* the preview table, so the one number
+   the page exists to explain was three screens down. It leads now, at the size a
+   headline should be, with the penalty breakdown beside it.
+
+   The band colour follows the same three thresholds as the dataset card meter on
+   the dashboard (`>= 80` good, `>= 60` fair, else poor). Two different schemes
+   for the same number would be a defect, and the unit test pins the boundaries.
+   ------------------------------------------------------------------------ */
+.profile-hero {
+  display: grid;
+  grid-template-columns: minmax(200px, .7fr) minmax(0, 1.5fr);
+  gap: 26px;
+  padding: 24px 26px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(115deg, var(--surface-2), var(--surface-1) 58%);
+}
+.profile-hero-good { border-color: var(--success-border); }
+.profile-hero-fair { border-color: var(--warning-border); }
+.profile-hero-poor { border-color: var(--error-border); }
+.profile-hero-score { display: flex; flex-direction: column; justify-content: center; padding-right: 14px; border-right: 1px solid var(--border-subtle); }
+.profile-hero-score .eyebrow { font-size: var(--type-label); }
+.profile-hero-value { margin-top: 12px; color: var(--accent-brand); font-size: 54px; font-weight: 520; letter-spacing: -2px; line-height: 1; }
+.profile-hero-value span { margin-left: 5px; color: var(--text-tertiary); font-size: var(--type-body-sm); letter-spacing: 0; }
+.profile-hero-good .profile-hero-value { color: var(--success); }
+.profile-hero-fair .profile-hero-value { color: var(--warning); }
+.profile-hero-poor .profile-hero-value { color: var(--error); }
+/* The band is stated in words as well as colour, so the state survives greyscale
+   and colour-vision deficiency. */
+.profile-hero-band { align-self: flex-start; margin-top: 10px; padding: 3px 9px; border: 1px solid var(--border-default); border-radius: 999px; color: var(--text-secondary); font-size: var(--type-label); font-weight: 600; }
+.profile-hero-band-good { border-color: var(--success-border); background: var(--success-subtle); color: var(--success); }
+.profile-hero-band-fair { border-color: var(--warning-border); background: var(--warning-subtle); color: var(--warning); }
+.profile-hero-band-poor { border-color: var(--error-border); background: var(--error-subtle); color: var(--error); }
+.profile-hero-score > p { margin: 10px 0 0; color: var(--text-tertiary); font-size: var(--type-label); }
+.profile-hero-breakdown h2 { margin: 0; color: var(--text-primary); font-size: var(--type-body-sm); font-weight: 520; }
+/* The meter takes the band colour too, so the bar and the number agree. */
+.profile-hero-good .health-progress span { background: linear-gradient(90deg, var(--success), var(--success)); }
+.profile-hero-fair .health-progress span { background: linear-gradient(90deg, var(--warning), var(--warning)); }
+.profile-hero-poor .health-progress span { background: linear-gradient(90deg, var(--error), var(--error)); }
+
+/* How much of each penalty's allowance was used. */
+.score-breakdown-bar { grid-column: 1 / -1; display: block; height: 4px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.score-breakdown-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent-primary); }
+
 .formula-copy { margin: 9px 0 0; color: var(--text-secondary); font-size: var(--type-label); line-height: 1.65; }
 .score-breakdown { display: grid; gap: 7px; margin-top: 14px; }
 .score-breakdown-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; color: var(--text-primary); font-size: var(--type-label); }
@@ -1673,6 +1714,76 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 .profile-column-meta strong { margin-left: 4px; color: var(--text-primary); font-weight: 600; }
 .profile-stat-list { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--text-secondary); font-size: var(--font-size-table-cell); }
 .profile-stat-list strong { margin-left: 4px; color: var(--accent-analytics); font-weight: 600; }
+/* --------------------------------------------------------------------------
+   DataCore — completeness, numeric spread, categorical share
+   ------------------------------------------------------------------------ */
+.completeness-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; padding: 18px 19px 20px; }
+.completeness-block { min-width: 0; }
+.completeness-block h3 { margin: 0 0 12px; color: var(--text-primary); font-size: var(--type-label); font-weight: 650; letter-spacing: .4px; text-transform: uppercase; }
+.completeness-summary { display: flex; align-items: baseline; gap: 8px; margin-bottom: 14px; color: var(--text-secondary); font-size: var(--type-label); }
+.completeness-summary strong { color: var(--accent-analytics); font-size: var(--type-h2); font-weight: 560; letter-spacing: -.4px; line-height: 1; }
+.completeness-list { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.completeness-row { display: grid; grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 10px; font-size: var(--type-label); }
+.completeness-name { overflow: hidden; color: var(--text-primary); text-overflow: ellipsis; white-space: nowrap; }
+/* The bar is drawn against a 100% track, so its length is the missing
+   percentage itself rather than a share of the worst column. A bar that scaled
+   to the maximum would make a 2% gap look like a crisis. */
+.completeness-bar { display: block; height: 6px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.completeness-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent-analytics); }
+.completeness-value { display: grid; justify-items: end; gap: 1px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.completeness-value small { color: var(--text-tertiary); font-size: var(--type-micro); }
+.completeness-note, .duplicate-note { margin: 14px 0 0; color: var(--text-tertiary); font-size: var(--type-label); line-height: 1.55; }
+.completeness-clear { margin: 0; padding: 14px; border: 1px solid var(--success-border); border-radius: var(--radius-md); background: var(--success-subtle); color: var(--success); font-size: var(--type-label); }
+.duplicate-figure { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; color: var(--text-secondary); font-size: var(--type-label); }
+.duplicate-figure strong { color: var(--accent-analytics); font-size: var(--type-h2); font-weight: 560; letter-spacing: -.4px; line-height: 1; font-variant-numeric: tabular-nums; }
+.duplicate-track { height: 6px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.duplicate-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent-analytics); }
+
+/* A numeric column's spread: the range as a track, mean and median as markers. */
+.profile-stat-block { display: grid; gap: 9px; }
+.numeric-range { display: grid; gap: 4px; }
+.numeric-range-track { position: relative; height: 5px; border-radius: 999px; background: linear-gradient(90deg, var(--surface-3), var(--surface-4)); }
+.numeric-range-marker { position: absolute; top: 50%; width: 9px; height: 9px; border: 2px solid var(--surface-2); border-radius: 50%; transform: translate(-50%, -50%); }
+.numeric-range-mean { background: var(--accent-brand); }
+/* The median is the one that is not pulled by the tail, so it gets the analytical
+   colour and the mean gets gold — the two are distinguishable without reading. */
+.numeric-range-median { background: var(--accent-analytics); }
+.numeric-range-ends { display: flex; justify-content: space-between; color: var(--text-tertiary); font-size: var(--type-micro); font-variant-numeric: tabular-nums; }
+
+/* Categorical share: the count was already there; now the proportion is visible. */
+.category-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px auto; align-items: center; gap: 9px; }
+.category-name { overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.category-bar { display: block; height: 4px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.category-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent-analytics); }
+.category-row strong { color: var(--accent-analytics); font-weight: 550; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Column-profile finding controls. */
+.column-profile-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 14px 19px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-2); }
+.column-profile-search { display: flex; align-items: center; gap: 8px; color: var(--text-tertiary); }
+.column-profile-search label { font-size: var(--type-label); }
+.column-profile-search input { width: min(240px, 100%); height: 36px; padding: 0 11px; border: 1px solid var(--border-default); border-radius: 8px; outline: none; background: var(--surface-1); color: var(--text-primary); font-size: var(--type-label); }
+.column-profile-search input:focus { border-color: var(--accent-primary-border); box-shadow: 0 0 0 3px var(--focus-ring); }
+.column-profile-control { display: grid; gap: 4px; }
+.column-profile-control > span { color: var(--text-tertiary); font-size: var(--type-micro); font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
+.column-profile-control select { height: 36px; padding: 0 10px; border: 1px solid var(--border-default); border-radius: 8px; outline: none; background: var(--surface-1); color: var(--text-primary); font-size: var(--type-label); }
+.column-profile-control select:focus { border-color: var(--accent-primary-border); box-shadow: 0 0 0 3px var(--focus-ring); }
+.column-profile-empty { margin: 0; padding: 26px 19px; color: var(--text-tertiary); font-size: var(--type-caption); text-align: center; }
+
+/* DataCore loading skeleton — shaped like what replaces it. */
+.profile-skeleton-heading { display: grid; gap: 10px; }
+.profile-skeleton-heading span { width: min(38%, 260px); height: 14px; border-radius: 5px; background: var(--surface-2); }
+.profile-skeleton-heading i { width: min(55%, 380px); height: 30px; border-radius: 6px; background: var(--surface-2); }
+.profile-skeleton-heading b { width: min(70%, 520px); height: 13px; border-radius: 5px; background: var(--surface-2); }
+.profile-skeleton-hero { height: 168px; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-2); }
+.profile-skeleton-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 11px; }
+.profile-skeleton-grid span { height: 82px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-2); }
+.profile-skeleton-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
+.profile-skeleton-columns span { height: 190px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-2); }
+.profile-skeleton-heading span, .profile-skeleton-heading i, .profile-skeleton-heading b,
+.profile-skeleton-hero, .profile-skeleton-grid span, .profile-skeleton-columns span {
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
 .category-summary { color: var(--text-tertiary); font-size: var(--type-label); }
 .category-summary ol { display: grid; max-width: 380px; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
 .category-summary li { display: flex; justify-content: space-between; gap: 12px; color: var(--text-secondary); }
@@ -2016,7 +2127,9 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 }
 
 @media (max-width: 900px) {
-  .health-panel { grid-template-columns: minmax(160px, .7fr) minmax(0, 1.5fr); gap: 16px; padding: 17px; }
+  .profile-hero { grid-template-columns: minmax(160px, .7fr) minmax(0, 1.5fr); gap: 16px; padding: 17px; }
+  .profile-hero-value { font-size: 44px; letter-spacing: -1.4px; }
+  .completeness-grid { grid-template-columns: 1fr; gap: 18px; }
   .visualiq-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .visualiq-skeleton-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ask-exclusion-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2064,7 +2177,22 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   .stat-card-value { font-size: 20px; }
   .preview-table th, .preview-table td { padding: 8px 10px; }
   .preview-error { align-items: flex-start; flex-direction: column; }
-  .health-panel { grid-template-columns: 1fr; gap: 17px; padding: 16px; }
+  .profile-hero { grid-template-columns: 1fr; gap: 17px; padding: 16px; }
+  /* The score block's right-hand divider is the desktop two-column layout's
+     separator; stacked, it would be a stray vertical line. */
+  .profile-hero-score { padding-right: 0; padding-bottom: 15px; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .profile-hero-value { font-size: 42px; }
+  /* The completeness row is name | bar | value. On a 320px phone the name gets
+     the smallest share and truncates, because a truncated column name is still
+     identifiable while a squeezed bar is not readable at all. */
+  .completeness-row { grid-template-columns: minmax(56px, 1fr) minmax(0, 1.6fr) auto; gap: 8px; }
+  .category-row { grid-template-columns: minmax(0, 1fr) 48px auto; }
+  .column-profile-controls { padding: 12px 14px; }
+  .column-profile-search { flex: 1 1 100%; }
+  .column-profile-search input { width: 100%; }
+  .column-profile-control { flex: 1 1 120px; }
+  .column-profile-control select { width: 100%; }
+  .profile-skeleton-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-score-block { padding: 2px 0 15px; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   .health-score-number { font-size: 44px; }
   .profile-section-heading { padding: 14px; }
