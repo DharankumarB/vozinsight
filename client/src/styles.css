@@ -1635,11 +1635,18 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 .filter-bar-header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .filter-bar-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--surface-1); color: var(--text-primary); font-size: var(--type-label); font-weight: 650; cursor: pointer; }
 .filter-bar-toggle:hover { border-color: var(--accent-analytics-border); }
-.filter-bar-toggle .filter-count { display: inline-grid; min-width: 18px; height: 18px; place-items: center; border-radius: 9px; background: var(--surface-4); color: var(--text-inverse); font-size: var(--type-micro-sm); }
+/* `--text-inverse` is obsidian, for text on a LIGHT fill. On `--surface-4` it
+   measured 1.54:1 — the active filter count was effectively invisible. White on
+   the solid violet is 5.06:1, and it ties the badge to the signature accent. */
+.filter-bar-toggle .filter-count { display: inline-grid; min-width: 18px; height: 18px; place-items: center; border-radius: 9px; background: var(--accent-primary-solid); color: #fff; font-size: var(--type-micro-sm); }
 .filter-bar-logic { display: inline-flex; overflow: hidden; border: 1px solid var(--border-default); border-radius: 7px; }
 .filter-bar-logic button { padding: 7px 10px; border: 0; background: var(--surface-1); color: var(--text-secondary); font-size: var(--type-micro); cursor: pointer; }
 .filter-bar-logic button + button { border-left: 1px solid var(--border-default); }
-.filter-bar-logic button.active { background: var(--surface-4); color: var(--text-inverse); font-weight: 700; }
+/* Same defect: obsidian on graphite was 1.54:1, so the selected "Match all" /
+   "Match any" segment was barely legible. Platinum on graphite is 11.71:1.
+   Violet was rejected here — `--accent-primary-hover` on `--surface-4` is only
+   3.82:1, which fails for an 11px label. */
+.filter-bar-logic button.active { background: var(--surface-4); color: var(--text-primary); font-weight: 700; }
 .filter-bar-clear { margin-left: auto; padding: 7px 10px; border: 1px solid var(--border-default); border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: var(--type-label); cursor: pointer; }
 .filter-bar-clear:hover:not(:disabled) { border-color: var(--accent-brand-border); color: var(--accent-brand); }
 .filter-bar-clear:disabled { opacity: .5; cursor: not-allowed; }
@@ -1777,11 +1784,32 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   .export-menu-panel { right: auto; left: 0; }
 }
 @media (max-width: 640px) {
+  /* ------------------------------------------------------------------------
+     The reported mobile defect: an excessively tall filter section.
+
+     `.preview-toolbar .filter-bar` is `flex: 1 1 420px`. That is correct while
+     the toolbar lays out in a ROW, where `flex-basis` is a width. But this
+     media query switches the toolbar to `flex-direction: column`, and in a
+     column container the main axis is VERTICAL — so the same declaration stops
+     being a width and becomes a 420px HEIGHT.
+
+     The bar was therefore forced to at least 420px tall while its content is
+     about 60px, and because `.filter-bar` is a grid, its rows stretched to fill
+     the surplus: empty space above and below the controls, with the records
+     pushed far below the fold. It only appeared at <=640px, which is why it
+     looked device-specific rather than universal.
+
+     The fix removes the basis in the column layout so the bar is sized by its
+     content. No new fixed height is introduced — that would only move the
+     problem. `align-items: stretch` restores the full width that
+     `flex-start` was providing on the cross axis in the row layout.
+     ------------------------------------------------------------------------ */
+  .preview-toolbar { flex-direction: column; align-items: stretch; }
+  .preview-toolbar .filter-bar { flex: 0 0 auto; }
   .filter-bar { padding: 12px 14px; }
   .filter-condition select:first-of-type { min-width: 120px; }
   .filter-value-pair { flex-direction: column; }
   .filter-value-input { min-width: 0; width: 100%; }
-  .preview-toolbar { flex-direction: column; }
   .preview-toolbar-actions { padding: 0 14px 12px; }
   .export-menu-panel { position: fixed; top: auto; right: 12px; bottom: 12px; left: 12px; width: auto; max-height: 80vh; overflow: auto; }
   .export-menu-formats { grid-template-columns: 1fr; }

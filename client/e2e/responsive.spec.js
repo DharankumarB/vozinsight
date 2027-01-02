@@ -428,6 +428,132 @@ test('a confirm dialog keeps its actions reachable on a short viewport', async (
 });
 
 /**
+ * The Dataset Preview filter bar must be sized by its content.
+ *
+ * The reported defect: on a phone the filter section was hundreds of pixels
+ * tall with large empty space above and below the controls, pushing the records
+ * far below the fold.
+ *
+ * Root cause, for the record: `.preview-toolbar .filter-bar` is
+ * `flex: 1 1 420px`. That is a WIDTH while the toolbar lays out in a row. The
+ * `max-width: 640px` media query switches the toolbar to
+ * `flex-direction: column`, and in a column container the main axis is vertical
+ * — so the same declaration silently became a 420px HEIGHT. `.filter-bar` is a
+ * grid, so its rows stretched to fill the surplus.
+ *
+ * The assertion here is deliberately not "the bar is shorter than N pixels". A
+ * cap would pass for the wrong reason and would have to be re-tuned every time
+ * the controls change. Instead it measures the bar against the content it
+ * actually contains: padding, plus each visible child, plus the row gaps. A
+ * content-driven box matches that sum; a stretched one exceeds it. That is the
+ * property that broke, so it is the property under test.
+ */
+const FILTER_BAR_WIDTHS = [
+  { name: 'mobile-320x568', width: 320, height: 568 },
+  { name: 'mobile-360x800', width: 360, height: 800 },
+  { name: 'mobile-375x667', width: 375, height: 667 },
+  { name: 'mobile-390x844', width: 390, height: 844 },
+  { name: 'mobile-412x915', width: 412, height: 915 },
+  { name: 'mobile-414x896', width: 414, height: 896 },
+  { name: 'mobile-430x932', width: 430, height: 932 },
+  // Landscape and a short viewport: the cases where a stretched bar costs the
+  // most, because there is the least vertical room to waste.
+  { name: 'mobile-landscape-844x390', width: 844, height: 390 },
+  { name: 'short-360x480', width: 360, height: 480 },
+];
+
+test('the dataset preview filter bar is sized by its content on every mobile width', async ({ page }) => {
+  test.setTimeout(300_000);
+  const problems = [];
+  observe(page, problems);
+  await login(page);
+
+  const failures = [];
+  for (const viewport of FILTER_BAR_WIDTHS) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto(`/datasets/${fixture.datasetId}`);
+    await page.waitForSelector('.filter-bar', { timeout: 45_000 });
+
+    const measured = await page.evaluate(() => {
+      const bar = document.querySelector('.filter-bar');
+      if (!bar) return null;
+      const style = getComputedStyle(bar);
+      const padTop = parseFloat(style.paddingTop) || 0;
+      const padBottom = parseFloat(style.paddingBottom) || 0;
+      const rowGap = parseFloat(style.rowGap) || 0;
+
+      const children = [...bar.children].filter((el) => {
+        const s = getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden';
+      });
+      const contentHeight = padTop + padBottom
+        + children.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0)
+        + rowGap * Math.max(0, children.length - 1);
+
+      const box = bar.getBoundingClientRect();
+
+      // Every control the user named must be inside the bar's own box. A bar
+      // that grew around its controls rather than because of them would still
+      // contain them, so this is a check on clipping, not on height.
+      const controls = [...bar.querySelectorAll('button, input, select')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        })
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 28),
+            inside: r.top >= box.top - 1 && r.bottom <= box.bottom + 1,
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          };
+        });
+
+      return {
+        barHeight: box.height,
+        contentHeight,
+        childCount: children.length,
+        controls,
+        // Where the records actually start, relative to the viewport: the
+        // symptom the user described was records pushed below the fold.
+        tableTop: (document.querySelector('.preview-table-scroll')
+          || document.querySelector('.preview-table'))?.getBoundingClientRect().top ?? null,
+      };
+    });
+
+    if (!measured) {
+      failures.push(`${viewport.name}: no .filter-bar on the dataset preview page`);
+      continue;
+    }
+
+    // 1px tolerance for sub-pixel rounding between getBoundingClientRect and the
+    // computed box.
+    if (measured.barHeight > measured.contentHeight + 1) {
+      failures.push(`${viewport.name}: filter bar is ${measured.barHeight.toFixed(0)}px tall but its `
+        + `content is only ${measured.contentHeight.toFixed(0)}px — `
+        + `${(measured.barHeight - measured.contentHeight).toFixed(0)}px of stretched blank space`);
+    }
+
+    const clipped = measured.controls.filter((c) => !c.inside);
+    if (clipped.length) {
+      failures.push(`${viewport.name}: filter controls outside the bar — `
+        + clipped.map((c) => c.label).join(', '));
+    }
+
+    // Touch targets: 24x24 minimum (WCAG 2.5.8) for the controls in this bar.
+    const small = measured.controls.filter((c) => c.height < 24 || c.width < 24);
+    if (small.length) {
+      failures.push(`${viewport.name}: undersized filter controls — `
+        + small.map((c) => `${c.label} ${c.width}x${c.height}`).join(', '));
+    }
+  }
+
+  if (problems.length) failures.push(...problems);
+  expect(failures, failures.join('\n')).toEqual([]);
+});
+
+/**
  * Dialog focus management, in a real browser.
  *
  * The audit found that no dialog in the app trapped Tab or restored focus on
