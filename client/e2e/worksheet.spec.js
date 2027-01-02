@@ -23,12 +23,13 @@ const SHOT_DIR = process.env.RIBBON_SHOT_DIR || path.join(process.cwd(), 'test-r
 
 async function openWorksheet(page) {
   await page.goto('/');
-  // The dashboard renders each dataset as a card; the card's only link is
-  // "View profile", and the dataset name is a heading inside the card.
-  const card = page.locator('.dataset-item').filter({ hasText: 'E2E Policies' });
+  // The dashboard renders each dataset as a card. The dataset name is the
+  // card's primary link and points at the profile page; the four module links
+  // are the explicit shortcuts.
+  const card = page.locator('.dataset-card').filter({ hasText: 'E2E Policies' });
   await card.waitFor({ timeout: 30_000 });
   await expect(card.getByRole('heading', { name: 'E2E Policies' })).toBeVisible();
-  const profileHref = await card.getByRole('link', { name: 'View profile' }).getAttribute('href');
+  const profileHref = await card.getByRole('link', { name: 'E2E Policies', exact: true }).getAttribute('href');
   const datasetId = String(profileHref || '').split('/').filter(Boolean).pop();
   expect(datasetId, 'the dataset card must link to its profile').toBeTruthy();
   // The profile page only exposes the VozGrid link once the dataset has been

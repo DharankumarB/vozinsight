@@ -114,9 +114,24 @@ describe('DatasetCard', () => {
       ['VozGrid', '/datasets/dataset-1/spreadsheet'],
     ];
     for (const [label, href] of expected) {
-      const link = screen.getByRole('link', { name: label });
+      // Named "<module> — <dataset>", so the query is unambiguous even though
+      // the dataset name is itself the DataCore link.
+      const link = screen.getByRole('link', { name: `${label} — Quarterly report` });
       expect(link.getAttribute('href')).toBe(href);
     }
+  });
+
+  it('makes the dataset name the DataCore link, and keeps it distinguishable', () => {
+    // A card title being its primary destination is the card convention. But
+    // that makes two links point at /datasets/:id, so their names must differ:
+    // a screen reader user navigating by link would otherwise meet "DataCore"
+    // twice with no way to tell them apart.
+    const { container } = renderCard();
+    const nameLink = container.querySelector('.dataset-card-name-link');
+    expect(nameLink.getAttribute('href')).toBe('/datasets/dataset-1');
+    expect(nameLink.textContent).toBe('Quarterly report');
+    expect(screen.getByRole('link', { name: 'Quarterly report' })).toBe(nameLink);
+    expect(screen.getByRole('link', { name: 'DataCore — Quarterly report' })).not.toBe(nameLink);
   });
 
   it('names the module navigation after the dataset it opens', () => {

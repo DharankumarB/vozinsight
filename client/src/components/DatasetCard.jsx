@@ -43,9 +43,9 @@ export function fileTypeOf(dataset) {
  *
  * Every entry points at a route that already exists and already works — these
  * are not new capabilities, they are the ones the product has, surfaced where a
- * user is deciding what to do next. Before this, a dataset row offered only
- * "View profile" and "Delete", so three of the four modules were reachable only
- * by going into DataCore first and finding the link there.
+ * user is deciding what to do next. Before this, a dataset row offered only its
+ * name and "Delete", so three of the four modules were reachable only by going
+ * into DataCore first and finding the link there.
  */
 const MODULES = [
   { key: 'datacore', label: 'DataCore', Icon: Database, suffix: '' },
@@ -84,11 +84,24 @@ export default function DatasetCard({ dataset, onDelete, deleting = false }) {
       <header className="dataset-card-head">
         <span className="dataset-card-type" aria-hidden="true">{fileType}</span>
         <div className="dataset-card-title">
+          {/*
+            The dataset name is the DataCore link. A card's title being its
+            primary destination is the convention every card UI follows, and it
+            means the largest thing on the card is also the most useful thing to
+            click. The four module links below are the explicit shortcuts.
+
+            Its accessible name is the dataset name itself, which is
+            unambiguous; the four module links below carry the module name.
+          */}
           <Tooltip label={dataset.name} block>
-            <h3 id={`dataset-${dataset.id}-name`}>{dataset.name}</h3>
+            <h3 id={`dataset-${dataset.id}-name`}>
+              <Link to={`/datasets/${dataset.id}`} className="dataset-card-name-link">
+                {dataset.name}
+              </Link>
+            </h3>
           </Tooltip>
           <Tooltip label={dataset.originalFileName} block>
-            <p>{dataset.originalFileName}</p>
+            <p className="dataset-card-file">{dataset.originalFileName}</p>
           </Tooltip>
         </div>
         <span className={`dataset-status dataset-status-${dataset.status}`}>
@@ -134,7 +147,12 @@ export default function DatasetCard({ dataset, onDelete, deleting = false }) {
       <footer className="dataset-card-foot">
         <nav className="dataset-card-modules" aria-label={`Open ${dataset.name} in`}>
           {MODULES.map(({ key, label, Icon, suffix }) => (
-            <Link key={key} className="dataset-card-module" to={`/datasets/${dataset.id}${suffix}`}>
+            <Link
+              key={key}
+              className="dataset-card-module"
+              to={`/datasets/${dataset.id}${suffix}`}
+              aria-label={`${label} — ${dataset.name}`}
+            >
               <Icon size={14} aria-hidden="true" />
               <span>{label}</span>
             </Link>

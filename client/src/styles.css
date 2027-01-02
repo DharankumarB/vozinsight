@@ -1299,6 +1299,12 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   letter-spacing: .04em;
 }
 .dataset-card-title { display: grid; min-width: 0; gap: 2px; }
+/* The name is the DataCore link: it must read as a heading, not as a link. */
+.dataset-card-name-link {
+  color: inherit;
+  text-decoration: none;
+}
+.dataset-card-name-link:hover { color: var(--accent-primary); }
 .dataset-card-title h3 {
   overflow: hidden;
   margin: 0;
@@ -1533,7 +1539,6 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   .dataset-search { width: 100%; }
   .dataset-sort { justify-content: space-between; }
     .dataset-status { grid-column: 3; grid-row: 1; justify-self: end; }
-  .dataset-profile-link { grid-column: 2; grid-row: 3; justify-self: start; }
   .dataset-delete { grid-column: 3; grid-row: 3; }
   .dataset-pagination, .preview-pagination { align-items: flex-start; flex-direction: column; padding: 11px 14px; }
   .dataset-pagination > div, .preview-pagination > div { width: 100%; justify-content: space-between; }
