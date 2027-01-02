@@ -93,8 +93,10 @@ test('calculation evidence is collapsed by default and expands to the audit trai
   await page.getByRole('button', { name: 'Ask question' }).click();
   await page.waitForSelector('.ask-answer-copy p', { timeout: 30_000 });
 
-  // Collapsed: the evidence toggle reports aria-expanded=false and the audit is absent.
-  const toggle = page.getByRole('button', { name: 'How it was calculated' });
+  // Locate by class, not by name: the toggle's label changes between "How it was
+  // calculated" and "Hide calculation", so a name-based locator cannot follow it
+  // across the click.
+  const toggle = page.locator('.ask-evidence-toggle');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.ask-calculation')).toHaveCount(0);
 
@@ -121,7 +123,10 @@ test('the answer can be copied to the clipboard', async ({ page, context }) => {
 
 test('an unsupported question shows an error, and a valid question recovers', async ({ page }) => {
   await openAsk(page);
-  await page.getByLabel('Your question').fill('Show me everything');
+  // A phrase the matcher genuinely cannot classify, so the engine returns its
+  // supported-grammar guidance. ("Show me everything" would be read as a record
+  // search and answered, not rejected.)
+  await page.getByLabel('Your question').fill('tell me a joke');
   await page.getByRole('button', { name: 'Ask question' }).click();
 
   await expect(page.getByRole('alert')).toBeVisible({ timeout: 30_000 });

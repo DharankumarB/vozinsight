@@ -295,9 +295,13 @@ export default function AskDataset() {
   function handleComposerKeyDown(event) {
     // Enter sends, Shift+Enter makes a newline — the convention every chat
     // composer sets, and the reason a multi-line box does not trap the keyboard.
+    //
+    // The question is read from the textarea's own value, not from state: a
+    // programmatic fill and an immediate keypress can otherwise race the
+    // controlled-input re-render and submit the previous text.
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      submitQuestion();
+      submitQuestion(event.target.value);
     }
   }
 
