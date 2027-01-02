@@ -155,8 +155,8 @@ test('body and label text clear WCAG AA against the surface behind them', async 
     const samples = [
       ['h1', 'the page heading'],
       ['.metric-label', 'a KPI label'],
-      ['.dataset-item-info h3', 'a dataset name'],
-      ['.dataset-item-info p', 'dataset metadata'],
+      ['.dataset-card h3', 'a dataset name'],
+      ['.dataset-card-facts dd', 'dataset metadata'],
     ];
 
     return samples.map(([selector]) => {

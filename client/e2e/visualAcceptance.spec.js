@@ -238,7 +238,7 @@ test('every page renders without overflow, clipped controls or invisible borders
         };
 
         const contrastChecks = [];
-        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-item-info p', '.ask-answer-copy p', '.stat-card-value']) {
+        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-card-facts dd', '.ask-answer-copy p', '.stat-card-value']) {
           const el = document.querySelector(sel);
           if (!el || !el.textContent?.trim()) continue;
           const style = getComputedStyle(el);
@@ -302,7 +302,7 @@ test('every page renders without overflow, clipped controls or invisible borders
          *   aims at.
          * - Inline text links are exempt under WCAG 2.5.8's "inline" exception:
          *   their height is the line box of surrounding text, not a control
-         *   surface. `a.back-link` and `a.dataset-profile-link` are prose links.
+         *   surface. `a.back-link` is a prose link; the dataset cards carry no underlined link.
          * - On the spreadsheet page the *sidebar* is also present. Capping its
          *   height would be capping navigation that is identical on every other
          *   page, so the density check is scoped to ribbon and grid chrome.

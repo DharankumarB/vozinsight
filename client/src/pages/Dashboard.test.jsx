@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../services/api.js';
 import Dashboard from './Dashboard.jsx';
+import { ToastProvider } from '../components/ui/Toast.jsx';
 
 vi.mock('../services/api.js', () => ({
   default: {
@@ -24,10 +25,22 @@ const dataset = {
   profiledAt: '2026-12-15T00:00:00.000Z',
 };
 
+/**
+ * The dashboard is rendered inside a `ToastProvider` because it calls
+ * `useToast()`.
+ *
+ * The hook throws outside a provider on purpose: a silent no-op fallback would
+ * mean a forgotten wrapper shows no feedback and raises no error, so neither the
+ * user nor the developer learns anything. The cost is that every test harness
+ * must supply the provider — which is the point. `main.jsx` mounts it above the
+ * router, so the real application always has one.
+ */
 function renderDashboard() {
   return render(
     <MemoryRouter>
-      <Dashboard />
+      <ToastProvider>
+        <Dashboard />
+      </ToastProvider>
     </MemoryRouter>,
   );
 }
@@ -123,11 +136,17 @@ describe('Dashboard dataset explorer', () => {
       The submit handler reads the selection from its render closure, so clicking
       before React has re-rendered uploads the previous worksheet. Assert the
       select has actually taken the new value first; without this the test races
-      the state update and passes or fails depending on flush timing. It did fail
-      in CI once, on a commit where the same test passed locally and in a second
-      CI run — the signature of a race rather than a defect.
+      the state update and passes or fails depending on flush timing. It has failed
+      in CI twice now, on commits where the same test passed locally and in a
+      second CI run — the signature of a race rather than a defect.
+
+      The timeout is 5s rather than `waitFor`'s 1s default. The assertion is
+      unchanged; only its patience is. On a loaded runner the whole 37-file suite
+      shares one event loop, and a flush that takes 40ms locally can take longer
+      under contention. A guard that gives up before the thing it guards can
+      happen is not a guard.
     */
-    await waitFor(() => expect(sheetSelect.value).toBe('Transactions'));
+    await waitFor(() => expect(sheetSelect.value).toBe('Transactions'), { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'Analyze worksheet' }));
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
