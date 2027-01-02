@@ -194,7 +194,11 @@ test('every page renders without overflow, clipped controls or invisible borders
         await page.goto(route.path);
       await waitForReady(page, route);
 
-      const measured = await page.evaluate((routeName) => {
+      // Everything the browser needs must be passed in as an argument. A
+      // `page.evaluate` callback is serialised and run in the page, so it cannot
+      // close over Node-side values — referencing `route` inside it throws
+      // `ReferenceError: route is not defined` at runtime, in CI, not here.
+      const measured = await page.evaluate(({ routeName, requiredContrast }) => {
         const root = document.documentElement;
         const limit = root.clientWidth;
 
@@ -365,10 +369,10 @@ test('every page renders without overflow, clipped controls or invisible borders
           contrastChecks,
           smallTargets,
           ribbonShare,
-          missingContrast: (route.requiredContrast || [])
+          missingContrast: (requiredContrast || [])
             .filter((sel) => !contrastChecks.some((c) => c.selector === sel)),
         };
-      }, route.name);
+      }, { routeName: route.name, requiredContrast: route.requiredContrast || [] });
 
       const label = `${viewport.name} ${route.name}`;
 
