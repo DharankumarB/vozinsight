@@ -372,7 +372,7 @@ jobs:
       # + realApi 2 + alignmentMerge 2 + designSystem 3 + visualAcceptance 2 = 66.
       # Update this line whenever a spec is added or removed; the guard below
       # fails the job on any drift.
-      EXPECTED_E2E_TESTS: '68'
+      EXPECTED_E2E_TESTS: '77'
     steps:
       - uses: actions/checkout@v4
 

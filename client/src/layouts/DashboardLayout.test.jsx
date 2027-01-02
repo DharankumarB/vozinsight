@@ -13,6 +13,8 @@ function renderLayout(initialPath = '/') {
       <MemoryRouter initialEntries={[initialPath]}>
         <Routes><Route element={<DashboardLayout />}>
           <Route path="/" element={<h1>Overview</h1>} />
+          <Route path="/profile" element={<h1>Your profile</h1>} />
+          <Route path="/profile/edit" element={<h1>Edit profile</h1>} />
           <Route path="/about" element={<h1>About page</h1>} />
         </Route></Routes>
       </MemoryRouter>
@@ -22,9 +24,45 @@ function renderLayout(initialPath = '/') {
 }
 
 describe('DashboardLayout profile menu', () => {
-  it('labels the About route in the workspace breadcrumb', () => {
+  it('names the section the route belongs to, not the page heading', () => {
+    // The old breadcrumb computed 'Overview' for every path except /about, so
+    // /profile and /profile/edit both announced "Overview". A section name has
+    // to be right for every route, and it must not restate the <h1> below it.
+    //
+    // Scoped to the topbar's own element: the sidebar also has an "Overview" nav
+    // item, so a page-wide text query cannot tell the two apart.
+    renderLayout('/profile');
+    expect(document.querySelector('.topbar-context').textContent).toBe('Account');
+    cleanup();
+
     renderLayout('/about');
-    expect(screen.getByText('About VOZINSIGHT')).toBeTruthy();
+    expect(document.querySelector('.topbar-context').textContent).toBe('Company');
+    // The old breadcrumb's wording is gone, and with it the claim that /profile
+    // was the overview.
+    expect(screen.queryByText('About VOZINSIGHT')).toBeNull();
+  });
+
+  it('marks the active destination, and keeps the parent active on a child route', () => {
+    renderLayout('/');
+    expect(screen.getByRole('link', { name: 'Overview' }).className).toContain('active');
+    // `/` must not stay active on every other route — that is the bug a
+    // `to="/"` NavLink without `end` produces.
+    expect(screen.getByRole('link', { name: 'About' }).className).not.toContain('active');
+    cleanup();
+
+    // `/profile/edit` is an action within Profile, so Profile is the active
+    // destination and the route still has somewhere to be.
+    renderLayout('/profile/edit');
+    expect(screen.getByRole('link', { name: 'Profile' }).className).toContain('active');
+    expect(screen.getByRole('link', { name: 'Overview' }).className).not.toContain('active');
+  });
+
+  it('never claims a connection state it does not measure', () => {
+    // A green dot next to "Local environment" reads as live status. Nothing in
+    // the application measured it, so it was a hardcoded claim wearing the
+    // costume of a measurement.
+    renderLayout();
+    expect(screen.queryByText(/Local environment/i)).toBeNull();
   });
 
   it('opens by click, exposes profile actions, and returns focus after Escape', () => {
@@ -54,6 +92,18 @@ describe('DashboardLayout profile menu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open profile menu for Riley Chen' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Sign Out' }));
     expect(logout).toHaveBeenCalledOnce();
+  });
+
+  it('keeps About out of the account menu, where it is now navigation', () => {
+    // About is product information, not account management. It moved to the
+    // sidebar, and leaving it in both places would announce the same destination
+    // twice in two menus.
+    renderLayout();
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile menu for Riley Chen' }));
+    expect(screen.queryByRole('menuitem', { name: /About/ })).toBeNull();
+    // ...and it is still reachable, from the navigation.
+    expect(screen.getByRole('navigation', { name: 'Main navigation' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'About' }).getAttribute('href')).toBe('/about');
   });
 });
 
@@ -88,6 +138,8 @@ function renderMobileLayout() {
       <MemoryRouter initialEntries={['/']}>
         <Routes><Route element={<DashboardLayout />}>
           <Route path="/" element={<h1>Overview</h1>} />
+          <Route path="/profile" element={<h1>Your profile</h1>} />
+          <Route path="/profile/edit" element={<h1>Edit profile</h1>} />
           <Route path="/about" element={<h1>About page</h1>} />
         </Route></Routes>
       </MemoryRouter>
@@ -95,6 +147,74 @@ function renderMobileLayout() {
   );
   return { logout };
 }
+
+/**
+ * The sidebar's navigation.
+ *
+ * The rail used to hold a single destination, so the only way to reach Profile
+ * or About was the account dropdown. These assertions pin the destinations, the
+ * icons, and the collapsed rail's accessible name — the three things a restyle
+ * of the shell is most likely to drop.
+ */
+describe('DashboardLayout sidebar navigation', () => {
+  afterEach(cleanup);
+
+  it('lists every workspace destination, each with a real destination', () => {
+    mockMatchMedia(false);
+    renderMobileLayout();
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    const expected = [
+      ['Overview', '/'],
+      ['Profile', '/profile'],
+      ['About', '/about'],
+    ];
+    for (const [label, href] of expected) {
+      const link = nav.querySelector(`a[href="${href}"]`);
+      expect(link, `${label} must be in the navigation`).toBeTruthy();
+      expect(link.textContent).toContain(label);
+    }
+  });
+
+  it('gives every nav item an accessible name from its label, not its icon', () => {
+    // The icon is `aria-hidden`, so the clipped `.nav-label` is what a screen
+    // reader reads. If the label were ever hidden with `display: none` the item
+    // would be left with an icon and no name at all.
+    mockMatchMedia(false);
+    renderMobileLayout();
+    for (const label of ['Overview', 'Profile', 'About']) {
+      const link = screen.getByRole('link', { name: label });
+      const icon = link.querySelector('svg');
+      expect(icon, `${label} must carry an icon`).toBeTruthy();
+      expect(icon.getAttribute('aria-hidden')).toBe('true');
+      expect(link.querySelector('.nav-label')).toBeTruthy();
+    }
+  });
+
+  it('keeps the accessible name and the tooltip when the rail is collapsed', () => {
+    // Collapsing hides the label visually. It must not remove it from the
+    // accessible name computation, and the `title` is what gives a pointer user
+    // the same information in the 72px rail.
+    mockMatchMedia(false);
+    renderMobileLayout();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+
+    for (const label of ['Overview', 'Profile', 'About']) {
+      const link = screen.getByRole('link', { name: label });
+      expect(link.getAttribute('title')).toBe(label);
+      expect(link.querySelector('.nav-label')).toBeTruthy();
+    }
+    expect(document.querySelector('.app-shell').className).toContain('sidebar-collapsed');
+  });
+
+  it('persists the collapse choice, so a returning user does not re-collapse', () => {
+    mockMatchMedia(false);
+    window.localStorage.removeItem('vozinsight.sidebarCollapsed');
+    renderMobileLayout();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(window.localStorage.getItem('vozinsight.sidebarCollapsed')).toBe('true');
+    window.localStorage.removeItem('vozinsight.sidebarCollapsed');
+  });
+});
 
 describe('DashboardLayout mobile drawer', () => {
   afterEach(() => {
@@ -153,5 +273,89 @@ describe('DashboardLayout mobile drawer', () => {
     renderMobileLayout();
     const toggle = screen.getByRole('button', { name: 'Collapse sidebar' });
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('moves focus into the drawer when it opens', () => {
+    // Without this the first Tab after opening goes to the topbar button that
+    // opened it, and a keyboard user tabs through the whole page behind the
+    // scrim before reaching the menu they just opened.
+    mockMatchMedia(true);
+    renderMobileLayout();
+    const toggle = screen.getByRole('button', { name: 'Open navigation menu' });
+    toggle.focus();
+
+    fireEvent.click(toggle);
+
+    const aside = document.querySelector('.sidebar');
+    expect(aside.contains(document.activeElement), 'focus must land inside the drawer').toBe(true);
+    expect(document.activeElement).toBe(aside.querySelector('a[href]'));
+  });
+
+  it('traps Tab inside the drawer, in both directions', () => {
+    mockMatchMedia(true);
+    renderMobileLayout();
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    const aside = document.querySelector('.sidebar');
+    const focusable = [...aside.querySelectorAll('a[href]')];
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    // Tab from the last control wraps to the first rather than escaping onto the
+    // page behind the scrim.
+    last.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
+
+    // Shift+Tab from the first wraps to the last.
+    first.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('returns focus to the toggle when the drawer closes', () => {
+    mockMatchMedia(true);
+    renderMobileLayout();
+    const toggle = screen.getByRole('button', { name: 'Open navigation menu' });
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(document.querySelector('.sidebar').contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(screen.queryByRole('button', { name: 'Close sidebar' })).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('returns focus to the toggle when a navigation closes the drawer', () => {
+    // Closing on navigation is not the same as closing by hand: the link the
+    // user activated has just been translated off-screen, so leaving focus on it
+    // would strand a keyboard user on an element they cannot see.
+    mockMatchMedia(true);
+    renderMobileLayout();
+    const toggle = screen.getByRole('button', { name: 'Open navigation menu' });
+    toggle.focus();
+    fireEvent.click(toggle);
+
+    fireEvent.click(screen.getByRole('link', { name: 'About VozLook Studios' }));
+
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('takes the closed drawer out of the tab order on a phone', () => {
+    // A drawer that is translated off-screen but still focusable lets a keyboard
+    // user tab into navigation they cannot see.
+    mockMatchMedia(true);
+    renderMobileLayout();
+    const aside = document.querySelector('.sidebar');
+    expect(aside.hasAttribute('inert')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    expect(aside.hasAttribute('inert')).toBe(false);
+  });
+
+  it('leaves the desktop sidebar in the tab order, because it is always visible', () => {
+    mockMatchMedia(false);
+    renderMobileLayout();
+    expect(document.querySelector('.sidebar').hasAttribute('inert')).toBe(false);
   });
 });
