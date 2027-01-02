@@ -198,6 +198,11 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   await expect(counter).toHaveText(`${AVERAGE_Q.length}/300`);
   await textarea.press('Enter');
 
+  // Prove the interception actually engaged. If the route never matched the ask
+  // URL, the first request would not be held and this test would silently observe
+  // the race it exists to prevent — so fail loudly here instead.
+  expect(askCount).toBeGreaterThanOrEqual(1);
+
   // The newer (average) answer is what the reader sees.
   await expect(page.locator('.ask-answer-copy p').first()).toContainText('average', { timeout: 30_000 });
 
