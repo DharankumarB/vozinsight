@@ -168,19 +168,29 @@ test('record results render in a table that scrolls inside itself, never the pag
 test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   // Hold the first /ask request at the browser so the second genuinely resolves
   // first — the only way to reproduce an out-of-order response deterministically.
+  // A RegExp on the path, not a glob: the request URL carries an origin and an
+  // /api prefix, and a `**/datasets/*/ask` glob silently failed to match it,
+  // which let the first request through and made the test observe the race it
+  // was meant to prevent.
   let askCount = 0;
-  await page.route('**/datasets/*/ask', async (route) => {
+  await page.route(/\/datasets\/[^/]+\/ask$/, async (route) => {
     askCount += 1;
-    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue();
   });
 
   await openAsk(page);
   const textarea = page.getByLabel('Your question');
+  // The character counter is rendered from React state, so waiting for it proves
+  // the controlled input has committed the typed text. Without this the second
+  // submit can read a reverted value and re-ask the first question.
+  const counter = page.locator('#ask-character-count');
   await textarea.fill(TOTAL_Q);
+  await expect(counter).toHaveText(`${TOTAL_Q.length}/300`);
   await textarea.press('Enter');
   // The second question supersedes the first before it has answered.
   await textarea.fill(AVERAGE_Q);
+  await expect(counter).toHaveText(`${AVERAGE_Q.length}/300`);
   await textarea.press('Enter');
 
   // The newer (average) answer is what the reader sees.
@@ -188,7 +198,7 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
 
   // Once the delayed first response finally lands, it must be discarded: the
   // thread keeps the average answer and never shows the stale total.
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(3500);
   const answers = await page.locator('.ask-answer-copy p').allInnerTexts();
   expect(answers.some((text) => text.includes('total')), 'a stale total must not appear').toBe(false);
   expect(answers[answers.length - 1]).toContain('average');
