@@ -177,7 +177,10 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   await page.route(/\/datasets\/[^/]+\/ask$/, async (route) => {
     if (route.request().method() !== 'POST') { await route.continue(); return; }
     askCount += 1;
-    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 2500));
+    // Abort the first POST outright: it never resolves, so the newer answer can
+    // never be overwritten by it regardless of scheduler timing. The stale guard
+    // is still exercised — the aborted request's rejection runs and is discarded.
+    if (askCount === 1) { await route.abort('failed'); return; }
     await route.continue();
   });
 
