@@ -171,7 +171,7 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   let askCount = 0;
   await page.route('**/datasets/*/ask', async (route) => {
     askCount += 1;
-    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 2000));
     await route.continue();
   });
 
@@ -188,7 +188,7 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
 
   // Once the delayed first response finally lands, it must be discarded: the
   // thread keeps the average answer and never shows the stale total.
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(3000);
   const answers = await page.locator('.ask-answer-copy p').allInnerTexts();
   expect(answers.some((text) => text.includes('total')), 'a stale total must not appear').toBe(false);
   expect(answers[answers.length - 1]).toContain('average');

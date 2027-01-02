@@ -199,6 +199,10 @@ export default function AskDataset() {
   // newer answer — the failure mode when two requests are in flight at once.
   const requestSeq = useRef(0);
   const threadRef = useRef(null);
+  // The composer reads the textarea's live value at submit time rather than the
+  // `question` state: a programmatic fill and an immediate keypress can race the
+  // controlled-input re-render and otherwise submit the previous text.
+  const textareaRef = useRef(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -289,16 +293,12 @@ export default function AskDataset() {
 
   function handleAsk(event) {
     event.preventDefault();
-    submitQuestion();
+    submitQuestion(textareaRef.current?.value);
   }
 
   function handleComposerKeyDown(event) {
     // Enter sends, Shift+Enter makes a newline — the convention every chat
     // composer sets, and the reason a multi-line box does not trap the keyboard.
-    //
-    // The question is read from the textarea's own value, not from state: a
-    // programmatic fill and an immediate keypress can otherwise race the
-    // controlled-input re-render and submit the previous text.
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       submitQuestion(event.target.value);
@@ -447,6 +447,7 @@ export default function AskDataset() {
           <label className="ask-question-label" htmlFor="insight-question">Your question</label>
           <textarea
             id="insight-question"
+            ref={textareaRef}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={handleComposerKeyDown}
