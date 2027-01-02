@@ -2340,8 +2340,12 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
      phone leaves the chart about 130px wide, which is not a chart. */
   .visualiq-chart-with-legend { grid-template-columns: 1fr; align-items: stretch; gap: 6px; }
   .visualiq-legend { grid-auto-flow: row; max-height: none; }
-  .visualiq-date-range { flex: 1 1 100%; min-width: 0; max-width: 100%; }
-  .visualiq-date-range .visualiq-control { flex: 1 1 120px; min-width: 0; max-width: 100%; }
+  .visualiq-date-range { flex: 1 1 100%; min-width: 0; max-width: 100%; flex-direction: column; }
+  /* Stack the two date pickers on a phone. A native `input[type=date]` carries a
+     browser intrinsic minimum width (about 180px in Chromium), so two of them
+     side by side plus the gap exceed a 390px viewport and pushed the whole page
+     sideways. One per row keeps each picker full width and the page contained. */
+  .visualiq-date-range .visualiq-control { flex: 1 1 100%; min-width: 0; max-width: 100%; }
   .visualiq-date-range .visualiq-control input { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
   /* The scope-comparison table carries a 520px floor so its three measure
      columns stay readable on a laptop. On a phone that floor is wider than the
@@ -2509,6 +2513,16 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 .visualiq-scope-banner p { margin: 3px 0 0; color: var(--text-tertiary); font-size: var(--type-micro); line-height: 1.5; }
 .visualiq-stat-compare .report-table { min-width: 520px; }
 .visualiq-stat-compare .report-table th, .visualiq-stat-compare .report-table td { padding: 8px 10px; }
+/* On phones the 520px floor is wider than the viewport, and because the scroll
+   wrapper is a flex/grid item with the default min-width:auto, the table pushed
+   the whole page sideways instead of scrolling inside `.report-table-scroll`.
+   This override must come AFTER the floor rule above to win the cascade, and it
+   lets the wrapper be the scrollport — the table scrolls inside itself, never
+   the page. */
+@media (max-width: 640px) {
+  .visualiq-stat-compare .report-table { min-width: 0; }
+  .visualiq-stat-compare .report-table-scroll { min-width: 0; max-width: 100%; }
+}
 .report-scope-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface-2); }
 .report-scope-banner strong { color: var(--accent-analytics); font-size: var(--type-label); }
 .report-scope-banner span { color: var(--text-secondary); font-size: var(--type-micro); }
