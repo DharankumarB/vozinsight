@@ -2333,8 +2333,13 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   .visualiq-heading { align-items: flex-start; }
   .visualiq-heading h1 { overflow-wrap: anywhere; font-size: 23px; }
   .visualiq-heading p { max-width: 230px; line-height: 1.5; }
-  .visualiq-controls { align-items: stretch; flex-direction: column; min-width: 0; }
-  .visualiq-control { flex-basis: auto; min-width: 0; }
+  .visualiq-controls { align-items: stretch; flex-direction: column; min-width: 0; max-width: 100%; }
+  .visualiq-control { flex-basis: auto; min-width: 0; max-width: 100%; }
+  /* A <select> carries an intrinsic minimum width from its longest option, so
+     even with min-width:0 the control could refuse to shrink and push the page
+     sideways. width:100% + max-width:100% + box-sizing keeps it inside the
+     column on a phone. */
+  .visualiq-control select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
   .visualiq-chart-grid { grid-template-columns: 1fr; }
   /* Stacked, not side by side: a 150px legend column beside a chart on a 320px
      phone leaves the chart about 130px wide, which is not a chart. */
