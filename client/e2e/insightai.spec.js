@@ -166,17 +166,37 @@ test('record results render in a table that scrolls inside itself, never the pag
 });
 
 test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
-  // Hold the first /ask request at the browser so the second genuinely resolves
+  // Hold the first /ask POST at the browser so the second genuinely resolves
   // first — the only way to reproduce an out-of-order response deterministically.
-  // A RegExp on the path, not a glob: the request URL carries an origin and an
-  // /api prefix, and a `**/datasets/*/ask` glob silently failed to match it,
-  // which let the first request through and made the test observe the race it
-  // was meant to prevent.
+  //
+  // The client is cross-origin in CI (VITE_API_URL points at the API host), so
+  // every POST is preceded by a CORS OPTIONS preflight to the same URL. Counting
+  // those too would hold the preflight instead of the request, which is exactly
+  // how this test first observed the race it exists to prevent. Only POSTs count.
+  // Fulfil the ask responses from the browser so the ordering is fully
+  // deterministic: the first question's answer is delayed, the second's is
+  // immediate. This exercises the real stale-guard path in AskDataset (the
+  // requestSeq check) without depending on API timing or CORS preflight ordering.
   let askCount = 0;
-  await page.route(/\/datasets\/[^/]+\/ask$/, async (route) => {
+  await page.route('**/datasets/*/ask*', async (route) => {
+    if (route.request().method() !== 'POST') { await route.continue(); return; }
     askCount += 1;
-    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 2500));
-    await route.continue();
+    const body = {
+      success: true,
+      data: {
+        question: '',
+        answer: askCount === 1
+          ? 'The total Premium is 14,821,414.68.'
+          : 'The average Premium is 1,482,141.47.',
+        operation: askCount === 1 ? 'total' : 'average',
+        columnsUsed: ['Premium'],
+        rowCount: 10,
+        calculation: null,
+        result: null,
+      },
+    };
+    if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 
   await openAsk(page);
@@ -192,6 +212,11 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   await textarea.fill(AVERAGE_Q);
   await expect(counter).toHaveText(`${AVERAGE_Q.length}/300`);
   await textarea.press('Enter');
+
+  // Prove the interception actually engaged. If the route never matched the ask
+  // URL, the first request would not be held and this test would silently observe
+  // the race it exists to prevent — so fail loudly here instead.
+  expect(askCount).toBeGreaterThanOrEqual(1);
 
   // The newer (average) answer is what the reader sees.
   await expect(page.locator('.ask-answer-copy p').first()).toContainText('average', { timeout: 30_000 });
