@@ -2333,7 +2333,7 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
   .visualiq-heading { align-items: flex-start; }
   .visualiq-heading h1 { overflow-wrap: anywhere; font-size: 23px; }
   .visualiq-heading p { max-width: 230px; line-height: 1.5; }
-  .visualiq-controls { align-items: stretch; flex-direction: column; min-width: 0; max-width: 100%; }
+  .visualiq-controls { align-items: stretch; flex-direction: column; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
   .visualiq-control { flex-basis: auto; min-width: 0; max-width: 100%; grid-template-columns: minmax(0, 1fr); }
   /* A <select> carries an intrinsic minimum width from its longest option, so
      even with min-width:0 the control could refuse to shrink and push the page
@@ -2345,7 +2345,7 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
      phone leaves the chart about 130px wide, which is not a chart. */
   .visualiq-chart-with-legend { grid-template-columns: 1fr; align-items: stretch; gap: 6px; }
   .visualiq-legend { grid-auto-flow: row; max-height: none; }
-  .visualiq-date-range { flex: 1 1 100%; min-width: 0; max-width: 100%; flex-direction: column; }
+  .visualiq-date-range { flex: 1 1 100%; min-width: 0; max-width: 100%; flex-direction: column; align-items: stretch; }
   /* Stack the two date pickers on a phone. A native `input[type=date]` carries a
      browser intrinsic minimum width (about 180px in Chromium), so two of them
      side by side plus the gap exceed a 390px viewport and pushed the whole page
