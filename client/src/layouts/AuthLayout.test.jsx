@@ -77,3 +77,55 @@ describe('AuthLayout', () => {
     expect(document.querySelector('.auth-panel')).toBeTruthy();
   });
 });
+
+describe('the product capability panel', () => {
+  const EXPECTED = ['DataCore', 'VisualIQ', 'InsightAI', 'VozGrid'];
+
+  it('names the four real product modules', () => {
+    const { container } = renderLayout();
+    const names = [...container.querySelectorAll('.auth-capability-text strong')]
+      .map((el) => el.textContent);
+    expect(names).toEqual(EXPECTED);
+  });
+
+  it('gives every module a one-line explanation', () => {
+    const { container } = renderLayout();
+    const details = [...container.querySelectorAll('.auth-capability-text small')]
+      .map((el) => el.textContent.trim());
+    expect(details).toHaveLength(4);
+    expect(details.every((text) => text.length > 10)).toBe(true);
+  });
+
+  it('is a real list, so a screen reader announces how many there are', () => {
+    const { container } = renderLayout();
+    const list = container.querySelector('.auth-capabilities');
+    expect(list.tagName).toBe('UL');
+    expect(list.querySelectorAll(':scope > li')).toHaveLength(4);
+  });
+
+  it('hides the decorative marks from assistive technology', () => {
+    // The name beside each mark already says what it is; an unlabelled graphic
+    // would be announced as "graphic" four times for no benefit.
+    const { container } = renderLayout();
+    const marks = [...container.querySelectorAll('.auth-capability-mark svg')];
+    expect(marks).toHaveLength(4);
+    expect(marks.every((svg) => svg.getAttribute('aria-hidden') === 'true')).toBe(true);
+  });
+
+  it('contains no figures, percentages or invented metrics', () => {
+    // The panel's honesty depends on this. A first impression built on numbers
+    // the product did not produce is a liability, not a selling point.
+    const { container } = renderLayout();
+    const text = container.querySelector('.auth-visual').textContent;
+    expect(text).not.toMatch(/\d+%/);
+    expect(text).not.toMatch(/\b\d{1,3}(,\d{3})+\b/);
+    expect(text.toLowerCase()).not.toMatch(/trusted by|customers|users|uptime/);
+  });
+
+  it('keeps the tagline and the parent-company attribution', () => {
+    const { container } = renderLayout();
+    const text = container.querySelector('.auth-visual').textContent;
+    expect(text).toContain('Turn Data Into Decisions.');
+    expect(text).toContain('VozLook Studios');
+  });
+});

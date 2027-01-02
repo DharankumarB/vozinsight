@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import DialogShell from '../components/spreadsheet/DialogShell.jsx';
 import Tooltip from '../components/ui/Tooltip.jsx';
+import { Skeleton } from '../components/ui/Feedback.jsx';
 import api from '../services/api.js';
 
 function formatDate(value) {
@@ -184,19 +185,25 @@ export default function Dashboard() {
       <section className="metrics-grid" aria-label="Workspace summary">
         <article className="metric-card">
           <div className="metric-label">DATASETS</div>
-          <div className="metric-value">{datasetLoading ? '…' : pagination.total.toLocaleString()}</div>
+          <div className="metric-value">{datasetLoading
+            ? <Skeleton width={62} height={30} radius={7} />
+            : pagination.total.toLocaleString()}</div>
           <div className="metric-note">In your workspace</div>
           <span className="metric-decoration decoration-violet" aria-hidden="true" />
         </article>
         <article className="metric-card">
           <div className="metric-label">ROWS ON THIS PAGE</div>
-          <div className="metric-value">{datasetLoading ? '…' : pageRows.toLocaleString()}</div>
+          <div className="metric-value">{datasetLoading
+            ? <Skeleton width={78} height={30} radius={7} />
+            : pageRows.toLocaleString()}</div>
           <div className="metric-note">Across the current dataset page</div>
           <span className="metric-decoration decoration-gold" aria-hidden="true" />
         </article>
         <article className="metric-card">
           <div className="metric-label">PROFILES READY</div>
-          <div className="metric-value">{datasetLoading ? '…' : profiledDatasets.toLocaleString()}</div>
+          <div className="metric-value">{datasetLoading
+            ? <Skeleton width={48} height={30} radius={7} />
+            : profiledDatasets.toLocaleString()}</div>
           <div className="metric-note">Backend-generated dataset profiles</div>
           <span className="metric-decoration decoration-soft" aria-hidden="true" />
         </article>
