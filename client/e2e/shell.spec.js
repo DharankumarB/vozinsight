@@ -260,15 +260,18 @@ test.describe('mobile drawer', () => {
     expect(problems, `Browser problems:\n${problems.join('\n')}`).toEqual([]);
   });
 
-  test('stays usable on a short landscape viewport', async ({ page }) => {
+  test('works when the phone is narrow and short', async ({ page }) => {
     const problems = [];
     observe(page, problems);
-    // 375px tall is the shortest viewport the product will ever see.
-    await page.setViewportSize({ width: 812, height: 375 });
+    // 640px is the drawer breakpoint, so this is the shortest viewport in which
+    // the drawer actually exists — a phone in split-screen, or a small handset.
+    await page.setViewportSize({ width: 640, height: 375 });
     await login(page);
     await page.waitForSelector('.welcome-row', { timeout: 30_000 });
 
-    await page.locator('.sidebar-toggle').click();
+    const toggle = page.locator('.sidebar-toggle');
+    await expect(toggle).toHaveAttribute('aria-label', 'Open navigation menu');
+    await toggle.click();
     const sidebar = page.locator('.sidebar');
     await expect(page.locator('.app-shell')).toHaveClass(/mobile-sidebar-open/);
 
@@ -276,7 +279,9 @@ test.describe('mobile drawer', () => {
     // contents stay reachable rather than being clipped.
     const box = await sidebar.boundingBox();
     expect(box.height, 'the drawer must fit the viewport').toBeLessThanOrEqual(375);
-    const scrollable = await sidebar.evaluate((el) => el.scrollHeight > el.clientHeight || getComputedStyle(el).overflowY === 'auto');
+    const scrollable = await sidebar.evaluate(
+      (el) => el.scrollHeight > el.clientHeight || getComputedStyle(el).overflowY === 'auto',
+    );
     expect(scrollable, 'the drawer must be able to scroll').toBe(true);
 
     // Every destination is still reachable by scrolling to it.
@@ -286,8 +291,52 @@ test.describe('mobile drawer', () => {
       await expect(link).toBeVisible();
     }
 
-    // The account dropdown must also fit, with "Sign Out" inside the viewport.
-    await page.keyboard.press('Escape');
+    expect(problems, `Browser problems:\n${problems.join('\n')}`).toEqual([]);
+  });
+});
+
+test.describe('short viewports', () => {
+  /**
+   * A landscape phone is 812px wide, which is above the 640px drawer breakpoint —
+   * so it gets the desktop shell, not the drawer. That makes the desktop rail the
+   * thing that has to survive a 375px-tall viewport, and it did not: the brand
+   * mark is 104px tall, and with three nav rows and the company lockup the rail's
+   * contents come to about 390px. A fixed element with no `overflow-y` clips
+   * silently, so the lockup at the foot was simply unreachable.
+   */
+  test('does not clip the desktop rail on a landscape phone', async ({ page }) => {
+    const problems = [];
+    observe(page, problems);
+    await page.setViewportSize({ width: 812, height: 375 });
+    await login(page);
+    await page.waitForSelector('.welcome-row', { timeout: 30_000 });
+
+    // This is desktop mode: the toggle collapses, it does not open a drawer.
+    await expect(page.locator('.sidebar-toggle')).toHaveAttribute('aria-label', 'Collapse sidebar');
+
+    const sidebar = page.locator('.sidebar');
+    const state = await sidebar.evaluate((el) => ({
+      overflowY: getComputedStyle(el).overflowY,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(state.overflowY, 'the rail must be able to scroll').toBe('auto');
+    if (state.scrollHeight > state.clientHeight) {
+      expect(state.overflowY, 'a rail taller than the viewport must scroll, not clip').toBe('auto');
+    }
+
+    // The lockup at the foot of the rail is reachable rather than cut off.
+    const lockup = page.locator('.company-lockup');
+    await lockup.scrollIntoViewIfNeeded();
+    await expect(lockup).toBeVisible();
+
+    // The topbar stays compact and the page does not scroll sideways.
+    const topbar = await page.locator('.topbar').boundingBox();
+    expect(topbar.height, 'the topbar must stay compact').toBeLessThanOrEqual(64);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, 'the shell must not widen the document').toBeLessThanOrEqual(1);
+
+    // And the account dropdown still fits, with Sign Out inside the viewport.
     await page.locator('.profile-trigger').click();
     const menu = page.getByRole('menu', { name: 'Profile menu' });
     await expect(menu).toBeVisible();
