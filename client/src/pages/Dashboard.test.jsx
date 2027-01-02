@@ -117,7 +117,17 @@ describe('Dashboard dataset explorer', () => {
     });
 
     expect(await screen.findByRole('dialog', { name: 'Choose a worksheet' })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Worksheet'), { target: { value: 'Transactions' } });
+    const sheetSelect = screen.getByLabelText('Worksheet');
+    fireEvent.change(sheetSelect, { target: { value: 'Transactions' } });
+    /*
+      The submit handler reads the selection from its render closure, so clicking
+      before React has re-rendered uploads the previous worksheet. Assert the
+      select has actually taken the new value first; without this the test races
+      the state update and passes or fails depending on flush timing. It did fail
+      in CI once, on a commit where the same test passed locally and in a second
+      CI run — the signature of a race rather than a defect.
+    */
+    await waitFor(() => expect(sheetSelect.value).toBe('Transactions'));
     fireEvent.click(screen.getByRole('button', { name: 'Analyze worksheet' }));
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));

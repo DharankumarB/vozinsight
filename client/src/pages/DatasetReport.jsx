@@ -5,6 +5,7 @@ import { downloadAnalysisCsv, downloadAnalysisWorkbook, downloadDatasetCsv } fro
 import { fetchDatasetColumns } from '../services/filterApi.js';
 import { createEmptyFilterSpec, filtersToQuery, isFilterSpecActive } from '../components/filterEngine.js';
 import FilterBar from '../components/FilterBar.jsx';
+import StatCard from '../components/ui/StatCard.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 
 const TREND_PREVIEW_LIMIT = 20;
@@ -368,10 +369,10 @@ export default function DatasetReport() {
       <section className="report-section">
         <div className="report-section-title"><div className="eyebrow">01 · DATASET OVERVIEW</div><h2>At a glance</h2></div>
         <div className="report-overview-grid">
-          <article className="report-stat"><span>Total records</span><strong>{summary.totalRows.toLocaleString()}</strong></article>
-          <article className="report-stat"><span>Total columns</span><strong>{summary.totalColumns.toLocaleString()}</strong></article>
-          <article className="report-stat"><span>Data Health Score</span><strong>{formatNumber(score)}<small> / 100</small></strong></article>
-          <article className="report-stat"><span>Created</span><strong className="report-stat-date">{new Date(dataset.createdAt).toLocaleDateString()}</strong></article>
+          <StatCard label="Total records" value={summary.totalRows.toLocaleString()} tone="accent" />
+          <StatCard label="Total columns" value={summary.totalColumns.toLocaleString()} tone="accent" />
+          <StatCard label="Data Health Score" value={formatNumber(score)} suffix=" / 100" tone="accent" />
+          <StatCard label="Created" value={new Date(dataset.createdAt).toLocaleDateString()} variant="date" tone="accent" />
         </div>
       </section>
 
@@ -410,10 +411,10 @@ export default function DatasetReport() {
         )}
         {dashboard.selectedColumns.startDate || dashboard.selectedColumns.endDate ? <p className="report-method-note">Period: {dashboard.selectedColumns.startDate || 'Earliest available'} to {dashboard.selectedColumns.endDate || 'Latest available'} using {dashboard.selectedColumns.dateColumn}. Excluded {dashboard.selectedColumns.dateRangeExcludedCount.toLocaleString()} rows with missing or out-of-range dates.</p> : null}
         <div className="report-overview-grid report-analytics-grid">
-          <article className="report-stat"><span>Total {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.total)}</strong></article>
-          <article className="report-stat"><span>Average {dashboard.kpis.metricName || 'metric'}</span><strong>{formatNumber(dashboard.kpis.average)}</strong></article>
-          <article className="report-stat"><span>Records included</span><strong>{dashboard.kpis.recordCount.toLocaleString()}<small> / {dashboard.kpis.totalDatasetRows.toLocaleString()}</small></strong></article>
-          <article className="report-stat"><span>Top category · {dashboard.selectedColumns.category || 'Unavailable'}</span><strong className="report-stat-category">{dashboard.kpis.topCategory?.value ?? 'Unavailable'}</strong></article>
+          <StatCard label={`Total ${dashboard.kpis.metricName || 'metric'}`} value={formatNumber(dashboard.kpis.total)} tone="accent" />
+          <StatCard label={`Average ${dashboard.kpis.metricName || 'metric'}`} value={formatNumber(dashboard.kpis.average)} tone="accent" />
+          <StatCard label="Records included" value={dashboard.kpis.recordCount.toLocaleString()} suffix={` / ${dashboard.kpis.totalDatasetRows.toLocaleString()}`} tone="accent" />
+          <StatCard label={`Top category · ${dashboard.selectedColumns.category || 'Unavailable'}`} value={dashboard.kpis.topCategory?.value ?? 'Unavailable'} variant="category" tone="accent" />
         </div>
 
         <div className="report-analytics-grid-panels">

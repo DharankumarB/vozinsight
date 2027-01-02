@@ -390,6 +390,12 @@ test('the mobile drawer lists every destination, locks the page behind it, and c
  * short viewport the centred dialog was clipped at both ends and its own action
  * buttons sat outside the visible area with no way to scroll to them. A dialog
  * whose "Delete dataset" button cannot be reached is worse than no dialog.
+ *
+ * The delete confirmation now renders through the shared `DialogShell`, so it is
+ * `.sheet-dialog` rather than `.confirm-modal`. The property under test is
+ * unchanged and still asserted against the real element: the shell's backdrop
+ * scrolls and the dialog is capped at 88vh, so both actions stay reachable on a
+ * 320x568 viewport.
  */
 test('a confirm dialog keeps its actions reachable on a short viewport', async ({ page }) => {
   // The shortest viewport the product claims to support.
@@ -399,7 +405,7 @@ test('a confirm dialog keeps its actions reachable on a short viewport', async (
   await page.waitForSelector('.welcome-row', { timeout: 30_000 });
 
   await page.getByRole('button', { name: /^Delete / }).first().click();
-  const dialog = page.locator('.confirm-modal');
+  const dialog = page.locator('.sheet-dialog');
   await expect(dialog).toBeVisible();
 
   const viewport = page.viewportSize();
@@ -419,6 +425,199 @@ test('a confirm dialog keeps its actions reachable on a short viewport', async (
     expect((buttonBox?.y ?? 0) + (buttonBox?.height ?? 0), `${name} must end inside the viewport`)
       .toBeLessThanOrEqual(viewport.height);
   }
+});
+
+/**
+ * The Dataset Preview filter bar must be sized by its content.
+ *
+ * The reported defect: on a phone the filter section was hundreds of pixels
+ * tall with large empty space above and below the controls, pushing the records
+ * far below the fold.
+ *
+ * Root cause, for the record: `.preview-toolbar .filter-bar` is
+ * `flex: 1 1 420px`. That is a WIDTH while the toolbar lays out in a row. The
+ * `max-width: 640px` media query switches the toolbar to
+ * `flex-direction: column`, and in a column container the main axis is vertical
+ * — so the same declaration silently became a 420px HEIGHT. `.filter-bar` is a
+ * grid, so its rows stretched to fill the surplus.
+ *
+ * The assertion here is deliberately not "the bar is shorter than N pixels". A
+ * cap would pass for the wrong reason and would have to be re-tuned every time
+ * the controls change. Instead it measures the bar against the content it
+ * actually contains: padding, plus each visible child, plus the row gaps. A
+ * content-driven box matches that sum; a stretched one exceeds it. That is the
+ * property that broke, so it is the property under test.
+ */
+const FILTER_BAR_WIDTHS = [
+  { name: 'mobile-320x568', width: 320, height: 568 },
+  { name: 'mobile-360x800', width: 360, height: 800 },
+  { name: 'mobile-375x667', width: 375, height: 667 },
+  { name: 'mobile-390x844', width: 390, height: 844 },
+  { name: 'mobile-412x915', width: 412, height: 915 },
+  { name: 'mobile-414x896', width: 414, height: 896 },
+  { name: 'mobile-430x932', width: 430, height: 932 },
+  // Landscape and a short viewport: the cases where a stretched bar costs the
+  // most, because there is the least vertical room to waste.
+  { name: 'mobile-landscape-844x390', width: 844, height: 390 },
+  { name: 'short-360x480', width: 360, height: 480 },
+];
+
+test('the dataset preview filter bar is sized by its content on every mobile width', async ({ page }) => {
+  test.setTimeout(300_000);
+  const problems = [];
+  observe(page, problems);
+  await login(page);
+
+  const failures = [];
+  for (const viewport of FILTER_BAR_WIDTHS) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto(`/datasets/${fixture.datasetId}`);
+    await page.waitForSelector('.filter-bar', { timeout: 45_000 });
+
+    const measured = await page.evaluate(() => {
+      const bar = document.querySelector('.filter-bar');
+      if (!bar) return null;
+
+      const box = bar.getBoundingClientRect();
+
+      /*
+        Measure the height the bar *wants*, not the height its children report.
+
+        Summing the children does not work here, and the reason is the defect
+        itself. `.filter-bar` is `display: grid` with a single row, and grid's
+        initial `align-content` is `normal`, which behaves as `stretch`: when the
+        container is inflated to 420px the row stretches to fill it, so the child
+        reports ~392px and the sum comes back to ~420px. The comparison would then
+        match and the test would pass against the very bug it exists to catch.
+
+        So ask the element directly. Removing the flex basis makes the container
+        content-sized, and what it reports is the intrinsic height — which is
+        exactly the property under test. The style is restored immediately, inside
+        a finally, so a throw cannot leave the page dirty.
+      */
+      const previousFlex = bar.style.flex;
+      let intrinsic;
+      try {
+        bar.style.flex = '0 0 auto';
+        intrinsic = bar.getBoundingClientRect().height;
+      } finally {
+        bar.style.flex = previousFlex;
+      }
+
+
+      // Every control the user named must be inside the bar's own box. A bar
+      // that grew around its controls rather than because of them would still
+      // contain them, so this is a check on clipping, not on height.
+      const controls = [...bar.querySelectorAll('button, input, select')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        })
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 28),
+            inside: r.top >= box.top - 1 && r.bottom <= box.bottom + 1,
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          };
+        });
+
+      return {
+        barHeight: box.height,
+        // The height the bar would take if it were sized by its content.
+        intrinsic,
+        controls,
+        // Where the records actually start, relative to the viewport: the
+        // symptom the user described was records pushed below the fold.
+        tableTop: (document.querySelector('.preview-table-scroll')
+          || document.querySelector('.preview-table'))?.getBoundingClientRect().top ?? null,
+      };
+    });
+
+    if (!measured) {
+      failures.push(`${viewport.name}: no .filter-bar on the dataset preview page`);
+      continue;
+    }
+
+    // 1px tolerance for sub-pixel rounding between getBoundingClientRect and the
+    // computed box.
+    if (measured.barHeight > measured.intrinsic + 1) {
+      failures.push(`${viewport.name}: filter bar is ${measured.barHeight.toFixed(0)}px tall but wants `
+        + `only ${measured.intrinsic.toFixed(0)}px — `
+        + `${(measured.barHeight - measured.intrinsic).toFixed(0)}px of stretched blank space`);
+    }
+
+    const clipped = measured.controls.filter((c) => !c.inside);
+    if (clipped.length) {
+      failures.push(`${viewport.name}: filter controls outside the bar — `
+        + clipped.map((c) => c.label).join(', '));
+    }
+
+    // Touch targets: 24x24 minimum (WCAG 2.5.8) for the controls in this bar.
+    const small = measured.controls.filter((c) => c.height < 24 || c.width < 24);
+    if (small.length) {
+      failures.push(`${viewport.name}: undersized filter controls — `
+        + small.map((c) => `${c.label} ${c.width}x${c.height}`).join(', '));
+    }
+  }
+
+  if (problems.length) failures.push(...problems);
+  expect(failures, failures.join('\n')).toEqual([]);
+});
+
+/**
+ * Dialog focus management, in a real browser.
+ *
+ * The audit found that no dialog in the app trapped Tab or restored focus on
+ * close. The delete confirmation was one of two still hand-rolling its own
+ * markup; it now renders through the shared DialogShell.
+ *
+ * This is a browser test rather than a unit test on purpose. jsdom has no real
+ * focus model: it reports `document.activeElement` as whatever was assigned
+ * last, which is exactly the property a trap has to get right. Only Chromium can
+ * answer "after twelve Tabs, is focus still inside the modal".
+ */
+test('a confirm dialog traps Tab and hands focus back to its opener', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await login(page);
+  await page.goto('/');
+  await page.waitForSelector('.welcome-row', { timeout: 30_000 });
+
+  const opener = page.getByRole('button', { name: /^Delete / }).first();
+  await opener.focus();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  const dialog = page.locator('.sheet-dialog');
+  await expect(dialog).toBeVisible();
+
+  // Focus must move into the dialog. A modal that leaves focus on the page
+  // behind it is not modal from the keyboard's point of view: the first
+  // keystroke still goes to whatever sits underneath.
+  const insideDialog = () => page.evaluate(() => {
+    const d = document.querySelector('.sheet-dialog');
+    return Boolean(d) && d.contains(document.activeElement);
+  });
+  expect(await insideDialog(), 'focus must move into the dialog on open').toBe(true);
+
+  // Tabbing must never escape behind the backdrop. Twelve presses is well past
+  // the dialog's two buttons, so a missing wrap shows up immediately.
+  // `insideDialog()` must stay true on every pass: the assertion is that focus
+  // is still inside the modal, not that it has left it. Twelve presses is well
+  // past the dialog's two buttons, so a missing wrap shows up immediately.
+  for (let i = 0; i < 12; i += 1) {
+    await page.keyboard.press('Tab');
+    expect(await insideDialog(), `focus escaped the dialog after Tab #${i + 1}`).toBe(true);
+  }
+
+  // Escape belongs to the modal wherever focus currently is.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // Focus returns to the control that opened the dialog, not the top of the
+  // document. This is what makes Escape feel like "undo" rather than "jump".
+  await expect(opener).toBeFocused();
 });
 
 /**

@@ -149,6 +149,14 @@ const PAIRS = [
   ['warning as text', token('--warning'), graphite, 4.5, 'status labels'],
   ['error as text', token('--error'), graphite, 4.5, 'validation and error messages'],
   ['primary button label', '#FFFFFF', token('--accent-primary-solid'), 4.5, '14px/600 white on the fill'],
+  // Added after the mobile filter-bar audit. Both of these used `--text-inverse`
+  // (obsidian, for text on a LIGHT fill) on `--surface-4` and measured 1.54:1,
+  // so the selected "Match all" / "Match any" segment and the active filter
+  // count were effectively invisible. They are asserted here so the pairing
+  // cannot come back: `--text-inverse` on a dark surface is a token misuse that
+  // no other check in this project looks for.
+  ['selected filter segment label', token('--text-primary'), token('--surface-4'), 4.5, '11px/700 label on the active segment'],
+  ['active filter count badge', '#FFFFFF', token('--accent-primary-solid'), 4.5, 'micro numeric badge on the fill'],
   ['primary button label (hover)', '#FFFFFF', token('--accent-primary-solid-hover'), 4.5, 'the state a user lingers in'],
   ['primary button label (active)', '#FFFFFF', token('--accent-primary-solid-active'), 4.5, 'pressed'],
   ['button border vs surface', token('--accent-primary-solid'), graphite, 3.0, 'non-text UI component boundary'],

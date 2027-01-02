@@ -99,7 +99,7 @@ function datasetPages(base) {
     { name: 'datacore', path: base, ready: '.profile-page' },
     { name: 'visualiq', path: `${base}/dashboard`, ready: '.visualiq-page' },
     { name: 'insightai', path: `${base}/ask`, ready: '.ask-page' },
-    { name: 'report', path: `${base}/report`, ready: '.report-page' },
+    { name: 'report', path: `${base}/report`, ready: '.report-page', requiredContrast: ['.stat-card-value'] },
     { name: 'vozgrid', path: `${base}/spreadsheet`, ready: '[role="grid"]' },
   ];
 }
@@ -194,7 +194,11 @@ test('every page renders without overflow, clipped controls or invisible borders
         await page.goto(route.path);
       await waitForReady(page, route);
 
-      const measured = await page.evaluate((routeName) => {
+      // Everything the browser needs must be passed in as an argument. A
+      // `page.evaluate` callback is serialised and run in the page, so it cannot
+      // close over Node-side values — referencing `route` inside it throws
+      // `ReferenceError: route is not defined` at runtime, in CI, not here.
+      const measured = await page.evaluate(({ routeName, requiredContrast }) => {
         const root = document.documentElement;
         const limit = root.clientWidth;
 
@@ -234,7 +238,7 @@ test('every page renders without overflow, clipped controls or invisible borders
         };
 
         const contrastChecks = [];
-        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-item-info p', '.ask-answer-copy p', '.report-stat > strong']) {
+        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-item-info p', '.ask-answer-copy p', '.stat-card-value']) {
           const el = document.querySelector(sel);
           if (!el || !el.textContent?.trim()) continue;
           const style = getComputedStyle(el);
@@ -365,14 +369,21 @@ test('every page renders without overflow, clipped controls or invisible borders
           contrastChecks,
           smallTargets,
           ribbonShare,
+          missingContrast: (requiredContrast || [])
+            .filter((sel) => !contrastChecks.some((c) => c.selector === sel)),
         };
-      }, route.name);
+      }, { routeName: route.name, requiredContrast: route.requiredContrast || [] });
 
       const label = `${viewport.name} ${route.name}`;
 
       if (measured.scrollWidth > measured.clientWidth + 1) {
         failures.push(`${label}: page is ${measured.scrollWidth}px wide in a ${measured.clientWidth}px viewport`
           + (measured.offenders.length ? ` — ${measured.offenders.slice(0, 4).map((o) => `${o.label}@${o.right}`).join(', ')}` : ''));
+      }
+
+      if (measured.missingContrast?.length) {
+        failures.push(`${label}: expected to measure contrast for ${measured.missingContrast.join(', ')} `
+          + 'but the selector matched nothing — the class was renamed or the element is missing');
       }
 
       for (const check of measured.contrastChecks) {
