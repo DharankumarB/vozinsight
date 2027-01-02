@@ -174,7 +174,7 @@ test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
   // those too would hold the preflight instead of the request, which is exactly
   // how this test first observed the race it exists to prevent. Only POSTs count.
   let askCount = 0;
-  await page.route(/\/datasets\/[^/]+\/ask$/, async (route) => {
+  await page.route('**/datasets/*/ask*', async (route) => {
     if (route.request().method() !== 'POST') { await route.continue(); return; }
     askCount += 1;
     // Abort the first POST outright: it never resolves, so the newer answer can
