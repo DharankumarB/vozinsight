@@ -390,6 +390,12 @@ test('the mobile drawer lists every destination, locks the page behind it, and c
  * short viewport the centred dialog was clipped at both ends and its own action
  * buttons sat outside the visible area with no way to scroll to them. A dialog
  * whose "Delete dataset" button cannot be reached is worse than no dialog.
+ *
+ * The delete confirmation now renders through the shared `DialogShell`, so it is
+ * `.sheet-dialog` rather than `.confirm-modal`. The property under test is
+ * unchanged and still asserted against the real element: the shell's backdrop
+ * scrolls and the dialog is capped at 88vh, so both actions stay reachable on a
+ * 320x568 viewport.
  */
 test('a confirm dialog keeps its actions reachable on a short viewport', async ({ page }) => {
   // The shortest viewport the product claims to support.
@@ -399,7 +405,7 @@ test('a confirm dialog keeps its actions reachable on a short viewport', async (
   await page.waitForSelector('.welcome-row', { timeout: 30_000 });
 
   await page.getByRole('button', { name: /^Delete / }).first().click();
-  const dialog = page.locator('.confirm-modal');
+  const dialog = page.locator('.sheet-dialog');
   await expect(dialog).toBeVisible();
 
   const viewport = page.viewportSize();
@@ -419,6 +425,57 @@ test('a confirm dialog keeps its actions reachable on a short viewport', async (
     expect((buttonBox?.y ?? 0) + (buttonBox?.height ?? 0), `${name} must end inside the viewport`)
       .toBeLessThanOrEqual(viewport.height);
   }
+});
+
+/**
+ * Dialog focus management, in a real browser.
+ *
+ * The audit found that no dialog in the app trapped Tab or restored focus on
+ * close. The delete confirmation was one of two still hand-rolling its own
+ * markup; it now renders through the shared DialogShell.
+ *
+ * This is a browser test rather than a unit test on purpose. jsdom has no real
+ * focus model: it reports `document.activeElement` as whatever was assigned
+ * last, which is exactly the property a trap has to get right. Only Chromium can
+ * answer "after twelve Tabs, is focus still inside the modal".
+ */
+test('a confirm dialog traps Tab and hands focus back to its opener', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await login(page);
+  await page.goto('/');
+  await page.waitForSelector('.welcome-row', { timeout: 30_000 });
+
+  const opener = page.getByRole('button', { name: /^Delete / }).first();
+  await opener.focus();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  const dialog = page.locator('.sheet-dialog');
+  await expect(dialog).toBeVisible();
+
+  // Focus must move into the dialog. A modal that leaves focus on the page
+  // behind it is not modal from the keyboard's point of view: the first
+  // keystroke still goes to whatever sits underneath.
+  const insideDialog = () => page.evaluate(() => {
+    const d = document.querySelector('.sheet-dialog');
+    return Boolean(d) && d.contains(document.activeElement);
+  });
+  expect(await insideDialog(), 'focus must move into the dialog on open').toBe(true);
+
+  // Tabbing must never escape behind the backdrop. Twelve presses is well past
+  // the dialog's two buttons, so a missing wrap shows up immediately.
+  for (let i = 0; i < 12; i += 1) {
+    await page.keyboard.press('Tab');
+    expect(await insideDialog(), `focus escaped the dialog after Tab #${i + 1}`).toBe(false);
+  }
+
+  // Escape belongs to the modal wherever focus currently is.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // Focus returns to the control that opened the dialog, not the top of the
+  // document. This is what makes Escape feel like "undo" rather than "jump".
+  await expect(opener).toBeFocused();
 });
 
 /**

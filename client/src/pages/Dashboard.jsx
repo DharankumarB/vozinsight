@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import DialogShell from '../components/spreadsheet/DialogShell.jsx';
 import api from '../services/api.js';
 
 function formatDate(value) {
@@ -340,48 +341,62 @@ export default function Dashboard() {
         )}
       </section>
 
+      {/*
+        Both dialogs below use the shared DialogShell rather than their own
+        markup. They were the only two in the app still hand-rolled, and neither
+        trapped Tab, restored focus on close, or answered Escape — a keyboard user
+        could tab out of an open delete confirmation into the page behind it, and
+        after dismissing it land at the top of the document.
+
+        `busy` carries the one behaviour that must not be lost in translation: a
+        deletion in flight cannot be dismissed. The old markup guarded only the
+        backdrop click and the two buttons; Escape had no handler at all, so it
+        could not have closed it either. The shell now blocks all three routes
+        through one guarded close.
+      */}
       {datasetToDelete && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !deletingId) setDatasetToDelete(null);
-        }}>
-          <section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
-            <div className="eyebrow">DATASET MANAGEMENT</div>
-            <h2 id="delete-title">Delete this dataset?</h2>
-            <p><strong>{datasetToDelete.name}</strong> and all its stored rows will be permanently deleted.</p>
-            <div className="confirm-actions">
-              <button type="button" className="secondary-button" onClick={() => setDatasetToDelete(null)} disabled={Boolean(deletingId)}>Cancel</button>
-              <button type="button" className="danger-button" onClick={confirmDelete} disabled={Boolean(deletingId)}>
-                {deletingId ? 'Deleting…' : 'Delete dataset'}
-              </button>
-            </div>
-          </section>
-        </div>
+        <DialogShell
+          title="Delete this dataset?"
+          eyebrow="DATASET MANAGEMENT"
+          description={<><strong>{datasetToDelete.name}</strong> and all its stored rows will be permanently deleted.</>}
+          submitLabel={deletingId ? 'Deleting…' : 'Delete dataset'}
+          submitVariant="danger"
+          size="compact"
+          busy={Boolean(deletingId)}
+          onClose={() => setDatasetToDelete(null)}
+          onSubmit={confirmDelete}
+        />
       )}
 
       {workbookSelection && (
-        <div className="modal-backdrop" role="presentation">
-          <section className="confirm-modal workbook-modal" role="dialog" aria-modal="true" aria-labelledby="worksheet-title">
-            <div className="eyebrow">EXCEL WORKBOOK</div>
-            <h2 id="worksheet-title">Choose a worksheet</h2>
-            <p>{workbookSelection.file.name} contains {workbookSelection.sheets.length} worksheets. Select one to analyze.</p>
-            <label className="dataset-sort workbook-sheet-select">
-              <span>Worksheet</span>
-              <select
-                value={workbookSelection.selected}
-                onChange={(event) => setWorkbookSelection((current) => ({ ...current, selected: event.target.value }))}
-                disabled={uploading}
-              >
-                {workbookSelection.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
-              </select>
-            </label>
-            <div className="confirm-actions">
-              <button type="button" className="secondary-button" onClick={() => setWorkbookSelection(null)} disabled={uploading}>Cancel</button>
-              <button type="button" className="primary-button upload-button" onClick={handleWorkbookUpload} disabled={uploading || !workbookSelection.selected}>
-                {uploading ? 'Analyzing…' : 'Analyze worksheet'}
-              </button>
-            </div>
-          </section>
-        </div>
+        <DialogShell
+          title="Choose a worksheet"
+          eyebrow="EXCEL WORKBOOK"
+          description={<>{workbookSelection.file.name} contains {workbookSelection.sheets.length} worksheets. Select one to analyze.</>}
+          submitLabel={uploading ? 'Analyzing…' : 'Analyze worksheet'}
+          submitDisabled={uploading || !workbookSelection.selected}
+          submitDisabledReason="Select a worksheet to analyze"
+          size="compact"
+          busy={uploading}
+          onClose={() => setWorkbookSelection(null)}
+          onSubmit={handleWorkbookUpload}
+        >
+          {/*
+            The select owns Enter: picking a worksheet with the keyboard and then
+            pressing Enter must not submit the dialog from inside the dropdown.
+            DialogShell already excludes `select` from its Enter handling.
+          */}
+          <label className="dataset-sort workbook-sheet-select">
+            <span>Worksheet</span>
+            <select
+              value={workbookSelection.selected}
+              onChange={(event) => setWorkbookSelection((current) => ({ ...current, selected: event.target.value }))}
+              disabled={uploading}
+            >
+              {workbookSelection.sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
+            </select>
+          </label>
+        </DialogShell>
       )}
 
       <footer className="page-footer">

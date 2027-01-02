@@ -51,15 +51,49 @@ function focusableWithin(node) {
 export default function DialogShell({
   title,
   description,
+  /** Rendered above the title as a section marker, e.g. "DATASET MANAGEMENT". */
+  eyebrow,
   onClose,
   onSubmit,
   submitLabel = 'Apply',
   submitDisabled = false,
   submitDisabledReason = '',
+  /** `danger` for a destructive confirmation; `primary` for everything else. */
+  submitVariant = 'primary',
+  /**
+   * An operation is in flight, so the dialog must not be dismissed.
+   *
+   * This is a safety property, not a styling one. Deleting a dataset is not
+   * reversible, and a dialog that could be closed mid-request would leave the
+   * user unsure whether the deletion completed. `busy` therefore blocks Escape
+   * and the backdrop click as well as disabling both buttons — all three routes
+   * out of the dialog, so there is no way to dismiss it that bypasses the guard.
+   */
+  busy = false,
   extraActions = null,
-  wide = false,
+  /**
+   * How wide the dialog is: `compact` for a two-line confirmation, `default` for
+   * a form, `wide` for a form with a table in it.
+   *
+   * These were three separate rules scattered across two stylesheets — the
+   * dashboard's confirmations were 400px, the sheet dialogs 520px and 660px —
+   * expressed as a boolean that could only reach one of them. Naming the three
+   * sizes makes the choice explicit at the call site and keeps a confirmation
+   * from inheriting the width of a chart editor.
+   */
+  size = 'default',
   children,
 }) {
+  /**
+   * The single guarded close.
+   *
+   * Every dismissal route goes through this rather than calling `onClose`
+   * directly, so the busy guard cannot be forgotten at one of them.
+   */
+  const requestClose = useCallback(() => {
+    if (busy) return;
+    onClose();
+  }, [busy, onClose]);
   const dialogRef = useRef(null);
 
   // Focus moves into the dialog when it opens. Without this the first keystroke
@@ -137,12 +171,14 @@ export default function DialogShell({
     const handleEscape = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        // preventDefault still runs while busy: the keystroke belongs to the
+        // dialog either way, it just must not dismiss it.
+        requestClose();
       }
     };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [onClose]);
+  }, [requestClose]);
 
   const handleKeyDown = useCallback((event) => {
     if (event.key !== 'Enter') return;
@@ -153,14 +189,14 @@ export default function DialogShell({
     if (tag === 'textarea' || tag === 'select') return;
     if (target?.dataset?.enterClaimed === 'true') return;
     event.preventDefault();
-    if (!submitDisabled) onSubmit();
-  }, [onSubmit, submitDisabled]);
+    if (!submitDisabled && !busy) onSubmit();
+  }, [onSubmit, submitDisabled, busy]);
 
   return (
-    <div className="sheet-dialog-backdrop" role="presentation" onClick={onClose}>
+    <div className="sheet-dialog-backdrop" role="presentation" onClick={requestClose}>
       <div
         ref={dialogRef}
-        className={wide ? 'sheet-dialog sheet-dialog-wide' : 'sheet-dialog'}
+        className={['sheet-dialog', size === 'default' ? '' : `sheet-dialog-${size}`].filter(Boolean).join(' ')}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -168,17 +204,18 @@ export default function DialogShell({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
+        {eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
         <h2>{title}</h2>
         {description ? <p>{description}</p> : null}
         {children}
         <div className="sheet-dialog-actions">
           {extraActions}
-          <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
+          <button type="button" className="secondary-button" onClick={requestClose} disabled={busy}>Cancel</button>
           <button
             type="button"
-            className="primary-button"
+            className={submitVariant === 'danger' ? 'danger-button' : 'primary-button'}
             onClick={onSubmit}
-            disabled={submitDisabled}
+            disabled={submitDisabled || busy}
             title={submitDisabled && submitDisabledReason ? submitDisabledReason : submitLabel}
           >
             {submitLabel}

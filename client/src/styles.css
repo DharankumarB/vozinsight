@@ -1024,19 +1024,17 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
 .dataset-pagination, .preview-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 19px; border-top: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: var(--type-label); }
 .dataset-pagination > div, .preview-pagination > div { display: flex; align-items: center; gap: 10px; }
 .dataset-pagination .secondary-button, .preview-pagination .secondary-button { padding: 6px 8px; }
-/* A confirm dialog must stay reachable on a short screen — a phone in landscape,
-   or any phone with the on-screen keyboard up. `.confirm-modal` had no height
-   limit and the backdrop had no overflow, so a dialog taller than the viewport
-   was centred and clipped at both ends: the Cancel and destructive buttons sat
-   outside the visible area with no way to scroll to them. `.sheet-dialog`
-   already capped its height; this makes the confirm dialog match it.
-   The backdrop's 18px padding on each side is what the `36px` below accounts for. */
-.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: var(--overlay-backdrop); overflow: auto; overscroll-behavior: contain; }
-.confirm-modal { width: min(100%, 400px); max-height: calc(100vh - 36px); max-height: calc(100dvh - 36px); overflow-y: auto; overscroll-behavior: contain; padding: 23px; border: 1px solid var(--border-default); border-radius: 9px; background: var(--surface-1); box-shadow: var(--shadow-lg); }
-.confirm-modal h2 { margin: 11px 0 7px; color: var(--text-primary); font-size: 17px; font-weight: 550; }
-.confirm-modal p { margin: 0; color: var(--text-secondary); font-size: var(--type-caption); line-height: 1.7; }
-.confirm-modal p strong { color: var(--text-primary); font-weight: 550; }
-.confirm-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; }
+/* `.modal-backdrop`, `.confirm-modal`, `.confirm-actions` and `.workbook-modal`
+   are retired. The dashboard's delete confirmation and worksheet picker were the
+   last two dialogs still hand-rolling their own markup; both now render through
+   the shared DialogShell, so they use `.sheet-dialog-backdrop` / `.sheet-dialog`.
+
+   The responsive property that `.confirm-modal` existed to provide is kept by
+   construction rather than by a second rule: a dialog must stay reachable on a
+   short screen — a phone in landscape, or any phone with the keyboard up. The
+   shell's backdrop scrolls and the dialog is capped at 88vh, so the Cancel and
+   destructive buttons cannot end up outside the visible area with no way to
+   reach them. `e2e/responsive.spec.js` still asserts this at 320x568. */
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
 
@@ -2067,6 +2065,10 @@ body.sheet-resizing { user-select: none; cursor: col-resize; }
 /* --- Number format dialog (Phase 3.5) ---------------------------------- */
 
 .sheet-dialog.sheet-dialog-wide { width: min(660px, 100%); }
+/* A confirmation asks one question and takes one answer. 520px would leave the
+   sentence stranded in empty space, so it uses the 400px the dashboard's own
+   confirmations already used. */
+.sheet-dialog.sheet-dialog-compact { width: min(400px, 100%); }
 .sheet-dialog-field { display: flex; flex-direction: column; gap: 6px; }
 .sheet-dialog-field > span { color: var(--text-tertiary); font-size: var(--type-micro); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .sheet-dialog-input { width: 100%; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--surface-1); color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--type-caption); }

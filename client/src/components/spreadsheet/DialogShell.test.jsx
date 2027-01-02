@@ -14,7 +14,7 @@
  */
 import React, { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import DialogShell from './DialogShell.jsx';
@@ -229,9 +229,22 @@ describe('the dialog surface', () => {
     expect(screen.getByText('Choose how numbers are displayed.')).toBeTruthy();
   });
 
-  it('uses the wide variant when asked', () => {
-    renderDialog({ wide: true });
+  it('uses the wide size when asked', () => {
+    renderDialog({ size: 'wide' });
     expect(screen.getByRole('dialog').className).toContain('sheet-dialog-wide');
+  });
+
+  it('uses the compact size for a confirmation', () => {
+    renderDialog({ size: 'compact' });
+    expect(screen.getByRole('dialog').className).toContain('sheet-dialog-compact');
+  });
+
+  it('carries no size modifier by default, so the five form dialogs are unchanged', () => {
+    renderDialog({});
+    const cls = screen.getByRole('dialog').className;
+    expect(cls).toContain('sheet-dialog');
+    expect(cls).not.toContain('sheet-dialog-wide');
+    expect(cls).not.toContain('sheet-dialog-compact');
   });
 
   it('renders extra actions before the standard ones', () => {
@@ -243,5 +256,108 @@ describe('the dialog surface', () => {
   it('explains a disabled submit through its title', () => {
     renderDialog({ submitDisabled: true, submitDisabledReason: 'Enter a valid pattern' });
     expect(screen.getByRole('button', { name: 'Apply' }).getAttribute('title')).toBe('Enter a valid pattern');
+  });
+});
+
+describe('DialogShell while an operation is in flight (busy)', () => {
+  function busyHarness({ busy = true, label = 'Delete dataset' } = {}) {
+    const onSubmit = vi.fn();
+    const onClose = vi.fn();
+    const view = render(
+      <DialogShell
+        title="Delete this dataset?"
+        description={<span><strong>Quarterly</strong> and its rows will be deleted.</span>}
+        eyebrow="DATASET MANAGEMENT"
+        submitLabel={label}
+        submitVariant="danger"
+        busy={busy}
+        onClose={onClose}
+        onSubmit={onSubmit}
+      />,
+    );
+    return { ...view, onSubmit, onClose };
+  }
+
+  it('blocks Escape, because a deletion must not be dismissible mid-request', async () => {
+    const { onClose } = busyHarness();
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('blocks the backdrop click', async () => {
+    const { onClose } = busyHarness();
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.click(document.querySelector('.sheet-dialog-backdrop'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('disables Cancel, the third way out', async () => {
+    busyHarness();
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true);
+  });
+
+  it('disables the destructive submit and keeps its busy label', async () => {
+    const { onSubmit } = busyHarness({ label: 'Deleting…' });
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    const submit = screen.getByRole('button', { name: 'Deleting…' });
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+    fireEvent.keyDown(document.querySelector('.sheet-dialog'), { key: 'Enter' });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('still swallows Escape while busy, so the page behind does not react', async () => {
+    busyHarness();
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('allows every dismissal route once the operation finishes', async () => {
+    const { rerender, onClose, onSubmit } = busyHarness({ busy: false });
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+
+    expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(false);
+    fireEvent.click(document.querySelector('.sheet-dialog-backdrop'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete dataset' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    rerender(null);
+  });
+
+  it('renders the eyebrow and the danger variant', async () => {
+    busyHarness({ busy: false });
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.querySelector('.eyebrow').textContent).toBe('DATASET MANAGEMENT');
+    const submit = screen.getByRole('button', { name: 'Delete dataset' });
+    expect(submit.className).toContain('danger-button');
+    expect(submit.className).not.toContain('primary-button');
+  });
+
+  it('accepts a description that is markup, not just a string', async () => {
+    busyHarness({ busy: false });
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    expect(document.querySelector('.sheet-dialog').textContent).toContain('Quarterly');
+  });
+
+  it('defaults to the primary variant and no eyebrow, as the five existing callers expect', async () => {
+    render(
+      <DialogShell title="Insert chart" description="Pick a range." submitLabel="Insert" onClose={vi.fn()} onSubmit={vi.fn()} />,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    expect(screen.getByRole('button', { name: 'Insert' }).className).toContain('primary-button');
+    expect(document.querySelector('.sheet-dialog .eyebrow')).toBeNull();
   });
 });
