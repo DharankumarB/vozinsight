@@ -61,6 +61,15 @@ export default function DialogShell({
   /** `danger` for a destructive confirmation; `primary` for everything else. */
   submitVariant = 'primary',
   /**
+   * Extra classes for the submit button, for modifiers that are not variants.
+   *
+   * `submitVariant` picks the skin; this appends to it. Migrating the dashboard's
+   * worksheet picker dropped `.upload-button` in the first pass, which silently
+   * cost that button its gold hover and its `cursor: wait` while analyzing — the
+   * kind of loss that no test catches because the button still works.
+   */
+  submitClassName = '',
+  /**
    * An operation is in flight, so the dialog must not be dismissed.
    *
    * This is a safety property, not a styling one. Deleting a dataset is not
@@ -213,7 +222,10 @@ export default function DialogShell({
           <button type="button" className="secondary-button" onClick={requestClose} disabled={busy}>Cancel</button>
           <button
             type="button"
-            className={submitVariant === 'danger' ? 'danger-button' : 'primary-button'}
+            className={[
+              submitVariant === 'danger' ? 'danger-button' : 'primary-button',
+              submitClassName,
+            ].filter(Boolean).join(' ')}
             onClick={onSubmit}
             disabled={submitDisabled || busy}
             title={submitDisabled && submitDisabledReason ? submitDisabledReason : submitLabel}

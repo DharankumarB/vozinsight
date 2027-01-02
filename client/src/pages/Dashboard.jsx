@@ -388,6 +388,9 @@ export default function Dashboard() {
           submitLabel={uploading ? 'Analyzing…' : 'Analyze worksheet'}
           submitDisabled={uploading || !workbookSelection.selected}
           submitDisabledReason="Select a worksheet to analyze"
+          /* Restores the modifier the inline markup had: the gold hover and the
+             `cursor: wait` that tell the user an upload is running. */
+          submitClassName="upload-button"
           size="compact"
           busy={uploading}
           onClose={() => setWorkbookSelection(null)}

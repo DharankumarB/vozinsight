@@ -351,6 +351,29 @@ describe('DialogShell while an operation is in flight (busy)', () => {
     expect(document.querySelector('.sheet-dialog').textContent).toContain('Quarterly');
   });
 
+  it('appends extra submit classes without losing the variant skin', async () => {
+    render(
+      <DialogShell
+        title="Choose a worksheet"
+        submitLabel="Analyze worksheet"
+        submitClassName="upload-button"
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const submit = screen.getByRole('button', { name: 'Analyze worksheet' });
+    // Both must be present: the variant is the skin, the modifier is the
+    // behaviour on top of it. Dropping either is silent.
+    expect(submit.className).toContain('primary-button');
+    expect(submit.className).toContain('upload-button');
+  });
+
+  it('adds no trailing modifier class when none is given', async () => {
+    renderDialog({});
+    const submit = screen.getByRole('button', { name: 'Apply' });
+    expect(submit.className.split(/\s+/)).toEqual(['primary-button']);
+  });
+
   it('defaults to the primary variant and no eyebrow, as the five existing callers expect', async () => {
     render(
       <DialogShell title="Insert chart" description="Pick a range." submitLabel="Insert" onClose={vi.fn()} onSubmit={vi.fn()} />,
