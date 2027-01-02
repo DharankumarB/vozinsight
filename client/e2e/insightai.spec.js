@@ -166,14 +166,16 @@ test('record results render in a table that scrolls inside itself, never the pag
 });
 
 test('a slow earlier answer cannot overwrite a newer one', async ({ page }) => {
-  // Hold the first /ask request at the browser so the second genuinely resolves
+  // Hold the first /ask POST at the browser so the second genuinely resolves
   // first — the only way to reproduce an out-of-order response deterministically.
-  // A RegExp on the path, not a glob: the request URL carries an origin and an
-  // /api prefix, and a `**/datasets/*/ask` glob silently failed to match it,
-  // which let the first request through and made the test observe the race it
-  // was meant to prevent.
+  //
+  // The client is cross-origin in CI (VITE_API_URL points at the API host), so
+  // every POST is preceded by a CORS OPTIONS preflight to the same URL. Counting
+  // those too would hold the preflight instead of the request, which is exactly
+  // how this test first observed the race it exists to prevent. Only POSTs count.
   let askCount = 0;
   await page.route(/\/datasets\/[^/]+\/ask$/, async (route) => {
+    if (route.request().method() !== 'POST') { await route.continue(); return; }
     askCount += 1;
     if (askCount === 1) await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue();
