@@ -10,6 +10,7 @@ import {
 } from '../components/filterEngine.js';
 import FilterBar from '../components/FilterBar.jsx';
 import ColumnFilterMenu from '../components/ColumnFilterMenu.jsx';
+import StatCard from '../components/ui/StatCard.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 
 function formatValue(value) {
@@ -312,24 +313,12 @@ export default function DatasetProfile() {
       {error && <p className="dataset-message dataset-message-error" role="alert">{error}</p>}
 
       <div className="profile-overview-grid">
-        <article className="profile-overview-card">
-          <span>Total rows</span><strong>{summary.totalRows.toLocaleString()}</strong>
-        </article>
-        <article className="profile-overview-card">
-          <span>Total columns</span><strong>{summary.totalColumns.toLocaleString()}</strong>
-        </article>
-        <article className="profile-overview-card">
-          <span>Missing cells</span><strong>{summary.totalMissingCells.toLocaleString()}</strong>
-        </article>
-        <article className="profile-overview-card">
-          <span>Duplicate rows</span><strong>{summary.duplicateRowCount.toLocaleString()}</strong>
-        </article>
-        <article className="profile-overview-card">
-          <span>Health score</span><strong>{healthScore}<small>/100</small></strong>
-        </article>
-        <article className="profile-overview-card">
-          <span>Uploaded</span><strong className="overview-date">{new Date(dataset?.createdAt).toLocaleDateString()}</strong>
-        </article>
+        <StatCard label="Total rows" value={summary.totalRows.toLocaleString()} />
+        <StatCard label="Total columns" value={summary.totalColumns.toLocaleString()} />
+        <StatCard label="Missing cells" value={summary.totalMissingCells.toLocaleString()} />
+        <StatCard label="Duplicate rows" value={summary.duplicateRowCount.toLocaleString()} />
+        <StatCard label="Health score" value={healthScore} suffix="/100" />
+        <StatCard label="Uploaded" value={new Date(dataset?.createdAt).toLocaleDateString()} variant="date" />
       </div>
 
       <article className="profile-section preview-section">

@@ -99,7 +99,7 @@ function datasetPages(base) {
     { name: 'datacore', path: base, ready: '.profile-page' },
     { name: 'visualiq', path: `${base}/dashboard`, ready: '.visualiq-page' },
     { name: 'insightai', path: `${base}/ask`, ready: '.ask-page' },
-    { name: 'report', path: `${base}/report`, ready: '.report-page' },
+    { name: 'report', path: `${base}/report`, ready: '.report-page', requiredContrast: ['.stat-card-value'] },
     { name: 'vozgrid', path: `${base}/spreadsheet`, ready: '[role="grid"]' },
   ];
 }
@@ -234,7 +234,7 @@ test('every page renders without overflow, clipped controls or invisible borders
         };
 
         const contrastChecks = [];
-        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-item-info p', '.ask-answer-copy p', '.report-stat > strong']) {
+        for (const sel of ['h1', 'h2', '.metric-label', '.metric-value', '.dataset-item-info p', '.ask-answer-copy p', '.stat-card-value']) {
           const el = document.querySelector(sel);
           if (!el || !el.textContent?.trim()) continue;
           const style = getComputedStyle(el);
@@ -365,6 +365,8 @@ test('every page renders without overflow, clipped controls or invisible borders
           contrastChecks,
           smallTargets,
           ribbonShare,
+          missingContrast: (route.requiredContrast || [])
+            .filter((sel) => !contrastChecks.some((c) => c.selector === sel)),
         };
       }, route.name);
 
@@ -373,6 +375,11 @@ test('every page renders without overflow, clipped controls or invisible borders
       if (measured.scrollWidth > measured.clientWidth + 1) {
         failures.push(`${label}: page is ${measured.scrollWidth}px wide in a ${measured.clientWidth}px viewport`
           + (measured.offenders.length ? ` — ${measured.offenders.slice(0, 4).map((o) => `${o.label}@${o.right}`).join(', ')}` : ''));
+      }
+
+      if (measured.missingContrast?.length) {
+        failures.push(`${label}: expected to measure contrast for ${measured.missingContrast.join(', ')} `
+          + 'but the selector matched nothing — the class was renamed or the element is missing');
       }
 
       for (const check of measured.contrastChecks) {

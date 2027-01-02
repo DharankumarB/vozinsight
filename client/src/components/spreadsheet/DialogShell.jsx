@@ -1,6 +1,31 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 /**
+ * The elements a keyboard user can tab to, in document order.
+ *
+ * Mirrors the browser's own tab order closely enough to be useful: links with an
+ * href, enabled form controls, and anything explicitly made focusable. Elements
+ * hidden with `display: none` or `visibility: hidden` are excluded because the
+ * browser skips them too, and a trap that cycles onto an invisible control strands
+ * focus where the user cannot see it.
+ */
+const FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+function focusableWithin(node) {
+  return [...node.querySelectorAll(FOCUSABLE)].filter((el) => {
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
+}
+
+/**
  * The common shell for a Phase 3.7 worksheet dialog.
  *
  * Five dialogs would otherwise each repeat the backdrop, the dialog element, the
@@ -40,7 +65,13 @@ export default function DialogShell({
   // Focus moves into the dialog when it opens. Without this the first keystroke
   // still goes to whatever was focused underneath, which is how a modal stops being
   // modal from the keyboard's point of view.
+  //
+  // The element that had focus is remembered so it can be handed back on close.
+  // Restoring focus is what makes Escape feel like "undo" rather than "jump": a
+  // keyboard user who opens a dialog from a ribbon button and dismisses it should
+  // land back on that button, ready to try again, not at the top of the document.
   useEffect(() => {
+    const opener = document.activeElement;
     const node = dialogRef.current;
     if (node && typeof node.focus === 'function') {
       try {
@@ -49,6 +80,56 @@ export default function DialogShell({
         node.focus();
       }
     }
+    return () => {
+      // The opener may have been removed from the DOM while the dialog was open —
+      // a row deleted, a menu closed. Focusing a detached node throws in some
+      // browsers and silently does nothing in others, so check first.
+      if (opener && opener.isConnected && typeof opener.focus === 'function') {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  // Tab is trapped inside the dialog.
+  //
+  // Without this, tabbing past the last control moves focus to whatever sits
+  // behind the backdrop — a modal that a keyboard user can tab out of is not
+  // modal. The trap only intervenes at the boundaries, so normal tab order inside
+  // the dialog is untouched.
+  useEffect(() => {
+    const handleTab = (event) => {
+      if (event.key !== 'Tab') return;
+      const node = dialogRef.current;
+      if (!node) return;
+
+      const focusable = focusableWithin(node);
+      if (focusable.length === 0) {
+        // Nothing to move to: keep focus on the dialog itself rather than letting
+        // it escape behind the backdrop.
+        event.preventDefault();
+        node.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+
+      if (event.shiftKey) {
+        // Shift+Tab from the first control wraps to the last. Also wrap when focus
+        // is on the dialog element itself, which is where it starts.
+        if (active === first || active === node || !node.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || active === node || !node.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleTab);
+    return () => document.removeEventListener('keydown', handleTab);
   }, []);
 
   // Escape belongs to the modal, wherever the user's focus currently is.
