@@ -337,9 +337,25 @@ a { color: inherit; text-decoration: none; }
 .sidebar-collapsed .main-column { margin-left: 72px; }
 .sidebar-collapsed .brand { justify-content: center; padding: 0; }
 .sidebar-collapsed .brand-logo { width: 40px; }
-.sidebar-collapsed .workspace-label, .sidebar-collapsed .nav-label,
+/* Collapsing the rail hides the text but must not remove it from the
+   accessibility tree. `.nav-label` used to be in this `display: none` group, and
+   `display: none` takes an element out of the accessible name computation — so a
+   collapsed nav link was left with an `aria-hidden` glyph and nothing else. The
+   only name it had was the `title` attribute, which never appears on a touch
+   device and cannot be reached by a keyboard user.
+
+   The clip technique keeps the label readable by assistive technology while
+   taking no space, which is what a 72px rail actually needs. */
+.sidebar-collapsed .workspace-label,
 .sidebar-collapsed .workspace-card span:last-child, .sidebar-collapsed .company-lockup-name,
 .sidebar-collapsed .company-lockup small { display: none; }
+.sidebar-collapsed .nav-label {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .sidebar-collapsed .sidebar-nav { width: 100%; }
 .sidebar-collapsed .nav-link { justify-content: center; width: 48px; padding: 0; }
 .sidebar-collapsed .nav-link.active::before { left: 50%; top: auto; bottom: 3px; width: 16px; height: 3px; transform: translateX(-50%); border-radius: 3px; }
@@ -1035,6 +1051,41 @@ h1 { margin: 12px 0 7px; color: var(--text-primary); font-size: clamp(26px, 3vw,
    shell's backdrop scrolls and the dialog is capped at 88vh, so the Cancel and
    destructive buttons cannot end up outside the visible area with no way to
    reach them. `e2e/responsive.spec.js` still asserts this at 320x568. */
+
+/* --------------------------------------------------------------------------
+   Tooltip
+   --------------------------------------------------------------------------
+   The bubble is `position: fixed`, not `absolute`, and that is a correctness
+   requirement rather than a preference. The controls that need explaining here
+   — a truncated dataset name, a long column header — live inside containers with
+   `overflow: hidden` (`.dataset-panel` clips to its rounded corners), and an
+   absolutely positioned bubble would be cut off by that ancestor and never
+   become visible. Fixed positioning escapes the clipping context, and
+   `placeTooltip` in Tooltip.jsx keeps the bubble inside the viewport, which also
+   means it can never widen the document.
+
+   `pointer-events: none` so a bubble that overlaps the trigger cannot steal the
+   hover that opened it and flicker.
+   ------------------------------------------------------------------------ */
+.tooltip-wrap { position: relative; display: inline-flex; max-width: 100%; }
+/* Block variant: keeps a truncated heading's own box, so `text-overflow:
+   ellipsis` still has a definite width to work against. */
+.tooltip-wrap-block { display: block; min-width: 0; }
+.tooltip-bubble {
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 6px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-primary);
+  font-size: var(--type-label);
+  line-height: 1.45;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
 

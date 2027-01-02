@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import DialogShell from '../components/spreadsheet/DialogShell.jsx';
+import Tooltip from '../components/ui/Tooltip.jsx';
 import api from '../services/api.js';
 
 function formatDate(value) {
@@ -302,9 +303,20 @@ export default function Dashboard() {
             {datasets.map((dataset) => (
               <article className="dataset-item" key={dataset.id}>
                 <div className="dataset-file-icon" aria-hidden="true">CSV</div>
+                {/*
+                  Both of these are truncated with `text-overflow: ellipsis`, so a
+                  long dataset name or upload filename was unreadable in full. The
+                  `block` variant keeps each element's own box, which is what
+                  `ellipsis` needs — an `inline-flex` wrapper would shrink-wrap the
+                  child and drop the truncation.
+                */}
                 <div className="dataset-item-info">
-                  <h3>{dataset.name}</h3>
-                  <p>{dataset.originalFileName}</p>
+                  <Tooltip label={dataset.name} block>
+                    <h3>{dataset.name}</h3>
+                  </Tooltip>
+                  <Tooltip label={dataset.originalFileName} block>
+                    <p>{dataset.originalFileName}</p>
+                  </Tooltip>
                 </div>
                 <div className="dataset-item-meta">
                   <span>{dataset.rowCount.toLocaleString()} rows</span>

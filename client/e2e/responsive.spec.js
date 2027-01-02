@@ -464,9 +464,12 @@ test('a confirm dialog traps Tab and hands focus back to its opener', async ({ p
 
   // Tabbing must never escape behind the backdrop. Twelve presses is well past
   // the dialog's two buttons, so a missing wrap shows up immediately.
+  // `insideDialog()` must stay true on every pass: the assertion is that focus
+  // is still inside the modal, not that it has left it. Twelve presses is well
+  // past the dialog's two buttons, so a missing wrap shows up immediately.
   for (let i = 0; i < 12; i += 1) {
     await page.keyboard.press('Tab');
-    expect(await insideDialog(), `focus escaped the dialog after Tab #${i + 1}`).toBe(false);
+    expect(await insideDialog(), `focus escaped the dialog after Tab #${i + 1}`).toBe(true);
   }
 
   // Escape belongs to the modal wherever focus currently is.
